@@ -1,0 +1,213 @@
+import SwiftUI
+
+@main struct BillsOSApp: App {
+    @StateObject private var store = BillsStore()
+    @Environment(\.scenePhase) private var phase
+    var body: some Scene {
+        WindowGroup {
+            Group {
+                if store.signedIn { WorkspaceView() }
+                else { LoginView() }
+            }
+            .environmentObject(store)
+            .preferredColorScheme(.dark)
+            .tint(Theme.mint)
+            .task { await store.restore() }
+            .onChange(of:phase) { next in
+                if next == .active && store.signedIn { Task { await store.refresh() } }
+            }
+            .overlay {
+                if phase != .active { Theme.navy.ignoresSafeArea().overlay(Text("BillsOS").font(.largeTitle.bold()).foregroundStyle(.white)) }
+            }
+        }
+    }
+}
+enum Theme {
+    static let navy = Color(red:0.035,green:0.075,blue:0.12)
+    static let teal = Color(red:0.025,green:0.23,blue:0.21)
+    static let mint = Color(red:0.43,green:0.89,blue:0.72)
+    static let coral = Color(red:1,green:0.55,blue:0.40)
+    static var background: some View { LinearGradient(colors:[navy,teal],startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea() }
+}
+struct Panel<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        VStack(alignment:.leading,spacing:14,content:content)
+            .frame(maxWidth:.infinity,alignment:.leading).padding(20)
+            .background(.white.opacity(0.07),in:RoundedRectangle(cornerRadius:24))
+            .overlay(RoundedRectangle(cornerRadius:24).stroke(.white.opacity(0.12)))
+    }
+}
+struct LoginView: View {
+    @EnvironmentObject private var store: BillsStore
+    @State private var username = ""
+    @State private var password = ""
+    var body: some View {
+        ZStack {
+            Theme.background
+            ScrollView {
+                VStack(alignment:.leading,spacing:28) {
+                    Image(systemName:"calendar.badge.clock").font(.system(size:42)).foregroundStyle(Theme.mint)
+                    Text("BillsOS").font(.system(size:44,weight:.bold))
+                    Text("A little more breathing room.").font(.title3).foregroundStyle(.secondary)
+                    Panel {
+                        Text("Sign in").font(.title2.bold())
+                        TextField("Username",text:$username).textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        SecureField("Password",text:$password).textContentType(.password)
+                        if let error = store.error { Text(error).foregroundStyle(Theme.coral).accessibilityLabel("Error: \(error)") }
+                        Button { Task { await store.login(username:username,password:password); password = "" } } label: {
+                            HStack { Spacer(); if store.loading { ProgressView() } else { Text("Continue").bold() }; Spacer() }.padding(8)
+                        }.buttonStyle(.borderedProminent).disabled(store.loading || username.isEmpty || password.isEmpty)
+                    }.textFieldStyle(.roundedBorder)
+                    Button("Explore with sample data",systemImage:"sparkles") { store.showDemo() }
+                    Text("Use the same login as your BillsOS website.").font(.footnote).foregroundStyle(.secondary)
+                }.padding(28).padding(.top,40)
+            }
+        }
+    }
+}
+struct WorkspaceView: View {
+    @EnvironmentObject private var store: BillsStore
+    var body: some View {
+        TabView {
+            DashboardView().tabItem { Label("Today",systemImage:"house.fill") }
+            PaymentCalendarView().tabItem { Label("Calendar",systemImage:"calendar") }
+            SettingsView().tabItem { Label("More",systemImage:"slider.horizontal.3") }
+        }
+    }
+}
+struct StatusBanner: View {
+    @EnvironmentObject private var store: BillsStore
+    var body: some View {
+        if store.demo { Label("Sample data · changes disabled",systemImage:"sparkles").font(.footnote).foregroundStyle(Theme.mint) }
+        if let error = store.error {
+            VStack(alignment:.leading,spacing:8) {
+                Label(error,systemImage:"exclamationmark.circle").foregroundStyle(Theme.coral)
+                Button("Refresh calendar") { Task { await store.refresh() } }
+            }.font(.footnote)
+        }
+        if store.snapshot?.viewOnly == true && !store.demo { Label("View only",systemImage:"eye").font(.footnote) }
+    }
+}
+struct DashboardView: View {
+    @EnvironmentObject private var store: BillsStore
+    private var future: [CashDay] { store.snapshot?.days.filter { store.demo || $0.date >= Dates.today } ?? [] }
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.background
+                ScrollView {
+                    VStack(alignment:.leading,spacing:20) {
+                        StatusBanner()
+                        if let day = future.first {
+                            Panel {
+                                Text(store.demo ? "SAMPLE OUTLOOK" : "TODAY’S OUTLOOK").font(.caption.bold()).tracking(2).foregroundStyle(Theme.mint)
+                                Text(day.ending.dollars).font(.system(size:42,weight:.bold)).minimumScaleFactor(0.5).lineLimit(1)
+                                Text("Projected end of \(Dates.label(day.date))").foregroundStyle(.secondary)
+                                Text("Calendar forecast · not a bank balance").font(.caption).foregroundStyle(.secondary)
+                            }
+                            if let low = future.prefix(14).min(by:{$0.ending < $1.ending}) {
+                                Panel {
+                                    Label("Next 14 days",systemImage:"waveform.path.ecg").font(.headline)
+                                    Text("Lowest projected cash: \(low.ending.dollars)").foregroundStyle(low.ending < 0 ? Theme.coral : Theme.mint)
+                                    Text(Dates.label(low.date)).font(.footnote).foregroundStyle(.secondary)
+                                }
+                            }
+                            Text("Upcoming payments").font(.title2.bold())
+                            ForEach(Array(future.filter{!$0.items.filter{$0.amount < 0 && !$0.completed}.isEmpty}.prefix(5))) { day in
+                                Panel {
+                                    Text(Dates.label(day.date)).font(.headline)
+                                    ForEach(day.items.filter{$0.amount < 0 && !$0.completed}) { payment in PaymentRow(payment:payment) }
+                                }
+                            }
+                        } else if store.snapshot != nil {
+                            ContentUnavailableView("No forecast available",systemImage:"calendar.badge.exclamationmark",description:Text("Refresh, or review the forecast range on the website."))
+                        } else { ProgressView("Loading your calendar…").frame(maxWidth:.infinity) }
+                    }.padding(20)
+                }.refreshable { await store.refresh() }
+            }.navigationTitle("BillsOS")
+        }
+    }
+}
+struct PaymentRow: View {
+    @EnvironmentObject private var store: BillsStore
+    let payment: Payment
+    var body: some View {
+        HStack(spacing:14) {
+            if payment.canComplete {
+                Button { Task { await store.toggle(payment) } } label: {
+                    if store.saving == payment.id { ProgressView().frame(width:28,height:28) }
+                    else { Image(systemName:payment.completed ? "checkmark.circle.fill" : "circle").font(.title2).frame(width:44,height:44) }
+                }.buttonStyle(.plain).disabled(store.demo || store.snapshot?.viewOnly != false || store.saving != nil)
+                .accessibilityLabel("\(payment.completed ? "Mark unpaid" : "Mark paid"): \(payment.name)")
+            } else { Image(systemName:payment.amount > 0 ? "arrow.down.circle" : "arrow.up.circle").foregroundStyle(.secondary).frame(width:44) }
+            VStack(alignment:.leading,spacing:4) {
+                Text(payment.name).font(.body.weight(.medium))
+                Text(payment.completed ? "Marked paid" : payment.amount > 0 ? "Expected income" : "Scheduled payment").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength:8)
+            Text(abs(payment.amount).dollars).font(.body.monospacedDigit()).foregroundStyle(payment.amount > 0 ? Theme.mint : .white)
+        }
+    }
+}
+struct PaymentCalendarView: View {
+    @EnvironmentObject private var store: BillsStore
+    @State private var month = ""
+    private var months: [String] { Array(Set(store.snapshot?.days.map{String($0.date.prefix(7))} ?? [])).sorted() }
+    private var days: [CashDay] { store.snapshot?.days.filter{$0.date.hasPrefix(month)} ?? [] }
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.background
+                ScrollView {
+                    VStack(alignment:.leading,spacing:18) {
+                        StatusBanner()
+                        Picker("Month",selection:$month) { ForEach(months,id:\.self) { Text(Dates.monthLabel($0)).tag($0) } }.pickerStyle(.menu)
+                        if let end = days.last {
+                            Panel {
+                                Text("MONTH-END OUTLOOK").font(.caption.bold()).tracking(2)
+                                Text(end.ending.dollars).font(.largeTitle.bold()).foregroundStyle(end.ending < 0 ? Theme.coral : Theme.mint)
+                                Text("All scheduled items included, whether marked paid or not.").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        ForEach(days.filter{!$0.items.isEmpty || $0.ending < 0}) { day in
+                            Panel {
+                                HStack { Text(Dates.label(day.date)).font(.headline); Spacer(); Text(day.ending.dollars).font(.subheadline.monospacedDigit()).foregroundStyle(day.ending < 0 ? Theme.coral : Theme.mint) }
+                                ForEach(day.items) { payment in PaymentRow(payment:payment) }
+                            }
+                        }
+                    }.padding(20)
+                }.refreshable { await store.refresh() }
+            }.navigationTitle("Calendar")
+            .onAppear { selectMonth() }
+            .onChange(of:months) { _ in selectMonth() }
+        }
+    }
+    private func selectMonth() {
+        if !months.contains(month) { let current = String(Dates.today.prefix(7)); month = months.contains(current) ? current : months.first ?? "" }
+    }
+}
+struct SettingsView: View {
+    @EnvironmentObject private var store: BillsStore
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.background
+                List {
+                    Section("Planning workspace") {
+                        Link(destination:BillsStore.base.appendingPathComponent("control")) { Label("Larger edits on the web",systemImage:"desktopcomputer") }
+                        Link(destination:URL(string:"https://billsos-production.up.railway.app/?view=bonus")!) { Label("Bonus Sandbox",systemImage:"gift") }
+                        Link(destination:URL(string:"https://billsos-production.up.railway.app/?view=credit-cards")!) { Label("Debt planning",systemImage:"creditcard") }
+                    }
+                    Section {
+                        Text("Both versions use the same saved calendar. Web links open in your browser and may need a separate sign-in.").font(.footnote)
+                        Text("Marking a payment paid updates its status. It does not send money or change the forecast amount.").font(.footnote)
+                    }
+                    Section {
+                        Button(store.demo ? "Leave demo" : "Sign out",role:.destructive) { Task { await store.logout() } }
+                    }
+                }.scrollContentBackground(.hidden)
+            }.navigationTitle("More")
+        }
+    }
+}

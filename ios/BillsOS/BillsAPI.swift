@@ -1,0 +1,112 @@
+import Foundation
+import Security
+import Combine
+
+private enum SessionVault {
+    static let service = "BillsOS.session"
+    static var query: [String: Any] { [kSecClass as String:kSecClassGenericPassword, kSecAttrService as String:service, kSecAttrAccount as String:"railway-owner-session"] }
+    static func read() -> String? {
+        var request = query
+        request[kSecReturnData as String] = true
+        request[kSecMatchLimit as String] = kSecMatchLimitOne
+        var value: CFTypeRef?
+        guard SecItemCopyMatching(request as CFDictionary, &value) == errSecSuccess, let data = value as? Data else { return nil }
+        return String(data:data,encoding:.utf8)
+    }
+    static func write(_ token: String) throws {
+        clear()
+        var request = query
+        request[kSecValueData as String] = Data(token.utf8)
+        request[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        guard SecItemAdd(request as CFDictionary,nil) == errSecSuccess else { throw APIError.message("Could not securely save your session.") }
+    }
+    static func clear() { SecItemDelete(query as CFDictionary) }
+}
+private final class StopRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
+}
+enum APIError: LocalizedError {
+    case message(String)
+    var errorDescription: String? { switch self { case .message(let text): return text } }
+}
+@MainActor final class BillsStore: ObservableObject {
+    static let base = URL(string:"https://billsos-production.up.railway.app")!
+    @Published var signedIn = false
+    @Published var loading = false
+    @Published var saving: String?
+    @Published var snapshot: CalendarSnapshot?
+    @Published var error: String?
+    @Published var demo = false
+    private let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.timeoutIntervalForRequest = 25
+        return URLSession(configuration:config,delegate:StopRedirects(),delegateQueue:nil)
+    }()
+    private func request(_ path: String, method: String = "GET", body: Data? = nil, contentType: String = "application/json") async throws -> (Data,HTTPURLResponse) {
+        var request = URLRequest(url:Self.base.appendingPathComponent(path))
+        request.httpMethod = method
+        request.httpBody = body
+        request.setValue(contentType,forHTTPHeaderField:"Content-Type")
+        if let token = SessionVault.read() { request.setValue("billsos_session=\(token)",forHTTPHeaderField:"Cookie") }
+        let (data,response) = try await session.data(for:request)
+        guard let http = response as? HTTPURLResponse else { throw APIError.message("Could not reach BillsOS.") }
+        if http.statusCode == 401 { SessionVault.clear(); signedIn = false; snapshot = nil; throw APIError.message("Please sign in again.") }
+        if !(200...399).contains(http.statusCode) {
+            throw APIError.message((try? JSONDecoder().decode(APIMessage.self,from:data).error) ?? "BillsOS could not complete this request.")
+        }
+        return (data,http)
+    }
+    func restore() async {
+        guard SessionVault.read() != nil else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            let (data,_) = try await request("api/session")
+            signedIn = try JSONDecoder().decode(SessionInfo.self,from:data).authenticated
+            await refresh()
+        } catch { self.error = error.localizedDescription }
+    }
+    func login(username: String,password: String) async {
+        guard !loading else { return }
+        loading = true; error = nil
+        defer { loading = false }
+        do {
+            func encode(_ value: String) -> String { value.addingPercentEncoding(withAllowedCharacters:.alphanumerics) ?? "" }
+            let body = Data("username=\(encode(username))&password=\(encode(password))".utf8)
+            let (_,response) = try await request("login",method:"POST",body:body,contentType:"application/x-www-form-urlencoded")
+            let fields = response.allHeaderFields.reduce(into:[String:String]()) { result,pair in result[String(describing:pair.key)] = String(describing:pair.value) }
+            guard let cookie = HTTPCookie.cookies(withResponseHeaderFields:fields,for:Self.base).first(where:{$0.name == "billsos_session"}) else { throw APIError.message("Sign-in failed. Check your username and password.") }
+            try SessionVault.write(cookie.value)
+            let (data,_) = try await request("api/session")
+            signedIn = try JSONDecoder().decode(SessionInfo.self,from:data).authenticated
+            await refresh()
+        } catch { self.error = error.localizedDescription }
+    }
+    func refresh() async {
+        guard !demo else { return }
+        do {
+            let (data,_) = try await request("api/mobile/calendar")
+            snapshot = try JSONDecoder().decode(CalendarSnapshot.self,from:data)
+            error = nil
+        } catch { self.error = error.localizedDescription }
+    }
+    func toggle(_ payment: Payment) async {
+        guard !demo, let snapshot, !snapshot.viewOnly, saving == nil else { return }
+        saving = payment.id
+        defer { saving = nil }
+        do {
+            let body = try JSONSerialization.data(withJSONObject:["id":payment.id,"completed":!payment.completed,"revision":snapshot.revision])
+            let (data,_) = try await request("api/mobile/completion",method:"POST",body:body)
+            self.snapshot = try JSONDecoder().decode(CalendarSnapshot.self,from:data)
+            error = nil
+        } catch { self.error = error.localizedDescription }
+    }
+    func showDemo() { demo = true; snapshot = .demo; signedIn = true; error = nil }
+    func logout() async {
+        if !demo { _ = try? await request("logout",method:"POST") }
+        SessionVault.clear(); snapshot = nil; signedIn = false; demo = false; error = nil
+    }
+}
