@@ -269,7 +269,7 @@ struct RecentChangesView: View {
                 let entry = entries[i]
                 VStack(alignment:.leading,spacing:8) {
                     Text(entry["label"].text).bold()
-                    Text(entry["at"].text).font(.caption).foregroundStyle(.secondary)
+                    Text(Dates.timestamp(entry["at"].text)?.formatted(date:.abbreviated,time:.shortened) ?? entry["at"].text).font(.caption).foregroundStyle(.secondary)
                     if entry["undone"].flag { Text("Undone").foregroundStyle(Theme.mint) }
                     else { AsyncAction(title:"Undo this change",disabled:store.snapshot?.viewOnly != false || store.saving != nil) { try await store.mutate("undo",values:["id":entry["id"].text]) } }
                 }
@@ -298,7 +298,14 @@ struct SuggestionsView: View {
             if let message { Text(message) }
             ForEach(choices.indices,id:\.self) { i in SuggestionCard(choice:choices[i]) { choices = []; message = "Suggestion applied. Find suggestions again to review the updated calendar." } }
         }.navigationTitle("Plan ahead")
-        .task { floor = store.workspace["floor"] == .null ? 950 : store.workspace["floor"].number }
+        .task {
+            await store.refreshWorkspace()
+            floor = store.workspace["floor"] == .null ? 950 : store.workspace["floor"].number
+            if !store.demo {
+                do { let result = try await store.json("api/mobile/suggestions?floor=\(Int(floor))"); choices = result["choices"].list; if choices.isEmpty { message = "No eligible payment changes improve the forecast at this cushion." } }
+                catch { message = error.localizedDescription }
+            }
+        }
     }
 }
 struct SuggestionCard: View {

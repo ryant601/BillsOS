@@ -91,7 +91,7 @@ struct CalendarWidgetView: View {
                 if let low = summary.lowest { Text("Week’s low: "+low.formatted(.currency(code:"USD"))).font(.caption).foregroundStyle(low < 0 ? .orange : .mint) }
                 Text("Updated "+entry.date.formatted(date:.omitted,time:.shortened)).font(.caption2).foregroundStyle(.secondary)
             } else { Text(entry.message).font(.subheadline) }
-        }.frame(maxWidth:.infinity,alignment:.leading).privacySensitive()
+        }.frame(maxWidth:.infinity,alignment:.leading).foregroundStyle(.white).privacySensitive()
         .containerBackground(for:.widget) { LinearGradient(colors:[Color(red:0.035,green:0.075,blue:0.12),Color(red:0.025,green:0.23,blue:0.21)],startPoint:.topLeading,endPoint:.bottomTrailing) }
         .widgetURL(URL(string:"billsos://calendar"))
     }

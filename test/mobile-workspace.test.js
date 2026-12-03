@@ -59,3 +59,9 @@ test('an older full web save cannot erase the server-owned undo journal',()=>{
  const before=fixture(),after=history.record(before,api.editOccurrence(before,{id,date:'2026-12-12',amount:100,notes:''}),'Moved');
  const merged=prepareFullWrite(after,before);assert.equal(history.entries(merged).length,1);
 });
+
+test('changing a monthly due day retains the paid flag on its new occurrence key',()=>{
+ const data=applyCalendarStatePatch(fixture(),{baseRevision:0,calendarState:{completed:{[id]:1}}});
+ const after=api.editSource(data,{collection:'bills',id:'card',amount:100,dueDay:15});
+ const moved=snapshot(after).days.find(d=>d.date==='2026-12-15').items[0];assert.equal(moved.completed,true);
+});

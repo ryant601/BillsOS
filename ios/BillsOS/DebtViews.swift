@@ -12,6 +12,8 @@ struct DebtPlannerView: View {
     @AppStorage("bonus-mode") private var netMode = "actual"
     @AppStorage("bonus-date") private var payout = "2027-03-10"
     @AppStorage("bonus-lmcc") private var lmcc = true
+    @AppStorage("bonus-allocations") private var savedAllocations = "{}"
+    @AppStorage("bonus-floor") private var savedFloor = "950"
     @AppStorage("bonus-local-edited") private var localEdited = 0.0
     @AppStorage("bonus-scheduled") private var scheduled = false
     @State private var extra = "0"
@@ -68,10 +70,13 @@ struct DebtPlannerView: View {
             }
         }.navigationTitle(bonus ? "Bonus Sandbox" : "Debt planning")
         .environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
-        .onChange(of:signature) { _ in result = .null; message = nil; if bonus { localEdited = Date().timeIntervalSince1970 } }
-        .task { do { cards = try await store.json("api/credit-cards")
+        .onChange(of:signature) { _ in result = .null; message = nil; if bonus { localEdited = Date().timeIntervalSince1970; savedFloor = floor; if let data = try? JSONEncoder().encode(allocations) { savedAllocations = String(data:data,encoding:.utf8) ?? "{}" } } }
+        .task {
+            let previousLocalEdit = localEdited
+            if bonus { floor = savedFloor; if let data = savedAllocations.data(using:.utf8), let values = try? JSONDecoder().decode([String:String].self,from:data) { allocations = values } }
+            do { cards = try await store.json("api/credit-cards")
             let draft = cards["bonusDraft"]
-            if bonus, let edited = Dates.timestamp(draft["updatedAt"].text), edited.timeIntervalSince1970 > localEdited {
+            if bonus, let edited = Dates.timestamp(draft["updatedAt"].text), edited.timeIntervalSince1970 > previousLocalEdit {
                 let b = draft["sandbox"]
                 gross = b["gross"].text; net = b["net"].text; reno = b["reno"].text; reserve = b["reserve"].text; cushion = b["cushion"].text; withholding = b["withholding"].text; netMode = b["netMode"].text
                 payout = draft["start"].text.isEmpty ? "2027-03-10" : draft["start"].text
