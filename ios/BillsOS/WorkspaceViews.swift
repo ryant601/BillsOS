@@ -131,6 +131,9 @@ struct OccurrenceEditor: View {
                         if signature == version { preview = result["impact"]; fingerprint = result["fingerprint"].text }
                     }
                 }
+                Section {
+                    AsyncAction(title:"Refresh calendar, keep these details") { await store.refresh(); preview = .null }
+                }
                 if preview != .null {
                     Section { ImpactView(value:preview) }
                     Section { AsyncAction(title:"Save to calendar",disabled:store.saving != nil) { var body = payload; body["fingerprint"] = fingerprint; try await store.mutate("occurrence",values:body); dismiss() } }
@@ -176,10 +179,10 @@ struct ControlCenterView: View {
                 }.disabled(store.demo || store.snapshot?.viewOnly != false)
             }
         }.navigationTitle("Control Center").searchable(text:$search,prompt:"Search saved items")
-        .refreshable { await store.refreshWorkspace() }
+        .refreshable { await store.refresh() }
         .sheet(item:$selected) { SourceEditor(row:$0.value) }
         .sheet(isPresented:$income) { IncomeForm() }
-        .task { await store.refreshWorkspace() }
+        .task { await store.refresh() }
     }
 }
 struct SourceEditor: View {
@@ -227,6 +230,7 @@ struct SourceEditor: View {
                     TextField("Notes",text:$notes,axis:.vertical)
                     Text("Schedule changes affect all eligible occurrences. Separate date and amount adjustments remain attached to their original occurrences.").font(.footnote).foregroundStyle(.secondary)
                 }
+                Section { AsyncAction(title:"Refresh calendar, keep these details") { await store.refresh() } }
                 Section { AsyncAction(title:"Save schedule",disabled:store.saving != nil) {
                     try await store.mutate("source",values:["collection":row["collection"].text,"id":row["id"].text,"amount":Double(amount) ?? -1,"notes":notes,"active":active,"dueDay":dueDay,"date":Dates.iso(date),"startDate":Dates.iso(date),"schedule":schedule,"payMethod":payMethod,"startMonth":start,"endMonth":end]); dismiss()
                 } }
@@ -274,7 +278,7 @@ struct RecentChangesView: View {
                     else { AsyncAction(title:"Undo this change",disabled:store.snapshot?.viewOnly != false || store.saving != nil) { try await store.mutate("undo",values:["id":entry["id"].text]) } }
                 }
             }
-        }.navigationTitle("Recent changes").task { await store.refreshWorkspace() }
+        }.navigationTitle("Recent changes").refreshable { await store.refresh() }.task { await store.refresh() }
     }
 }
 struct SuggestionsView: View {
@@ -299,7 +303,7 @@ struct SuggestionsView: View {
             ForEach(choices.indices,id:\.self) { i in SuggestionCard(choice:choices[i]) { choices = []; message = "Suggestion applied. Find suggestions again to review the updated calendar." } }
         }.navigationTitle("Plan ahead")
         .task {
-            await store.refreshWorkspace()
+            await store.refresh()
             floor = store.workspace["floor"] == .null ? 950 : store.workspace["floor"].number
             if !store.demo {
                 do { let result = try await store.json("api/mobile/suggestions?floor=\(Int(floor))"); choices = result["choices"].list; if choices.isEmpty { message = "No eligible payment changes improve the forecast at this cushion." } }

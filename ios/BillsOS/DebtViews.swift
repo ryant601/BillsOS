@@ -31,7 +31,15 @@ struct DebtPlannerView: View {
     private var date: Binding<Date> { Binding(get:{Dates.date(payout)},set:{payout = Dates.iso($0)}) }
     private var takeHome: Double { netMode == "estimate" ? ((Double(gross) ?? 0)*(1-(Double(withholding) ?? 0)/100)*100).rounded()/100 : Double(net) ?? 0 }
     private var debtBudget: Double { takeHome-(Double(reno) ?? 0)-(Double(reserve) ?? 0)-(Double(cushion) ?? 0) }
-    private var signature: String { [gross,net,reno,reserve,cushion,withholding,netMode,payout,String(lmcc),String(scheduled),extra,lump,String(months),Dates.iso(start),floor,String(describing:allocations.sorted{$0.key<$1.key})].joined(separator:"|") }
+    private var signature: String {
+        let amounts: [String] = [gross,net,reno,reserve,cushion,withholding]
+        let timing: [String] = [netMode,payout,floor,Dates.iso(start)]
+        let regular: [String] = [extra,lump,String(months)]
+        let flags = "\(lmcc)|\(scheduled)"
+        let keys = allocations.keys.sorted()
+        let custom = keys.map { key in key+"="+(allocations[key] ?? "") }.joined(separator:";")
+        return amounts.joined(separator:"|")+"|"+timing.joined(separator:"|")+"|"+regular.joined(separator:"|")+"|"+flags+"|"+custom
+    }
     private var input: [String:Any] {
         var value: [String:Any] = ["planId":planId,"start":bonus ? payout : Dates.iso(start),"buffer":Double(floor) ?? -1,"months":months,"extra":Double(extra) ?? -1,"lump":Double(lump) ?? -1,"bonus":0,"includeLmcc":bonus && lmcc,"alreadyScheduled":bonus && scheduled]
         if bonus {
