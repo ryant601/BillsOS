@@ -295,7 +295,7 @@ const widgetDependencies = {
   readStore:()=>readJsonFile(path.join(DATA_DIR,'widget-links.json'),{links:[]}),
   writeStore:data=>writeJsonFile(path.join(DATA_DIR,'widget-links.json'),data),
   readBills:readBillsData, readCompleted:()=>readCheckmarks().completed,
-  credential:()=>require('node:crypto').createHash('sha256').update(String(access.owner.password)+String(process.env.BILLS_SESSION_SECRET||process.env.SESSION_SECRET||'')).digest('hex')
+  credential:()=>require('node:crypto').createHash('sha256').update(JSON.stringify([access.owner.password,process.env.BILLS_SESSION_SECRET||process.env.SESSION_SECRET||''])).digest('hex')
 };
 require('./mobile-widget').registerPublic(app,widgetDependencies);
 

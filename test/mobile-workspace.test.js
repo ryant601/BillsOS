@@ -65,3 +65,23 @@ test('changing a monthly due day retains the paid flag on its new occurrence key
  const after=api.editSource(data,{collection:'bills',id:'card',amount:100,dueDay:15});
  const moved=snapshot(after).days.find(d=>d.date==='2026-12-15').items[0];assert.equal(moved.completed,true);
 });
+
+test('both native split parts count toward card estimates and debt scenarios',()=>{
+ const {estimateBalances,debtScenarios}=require('../credit-card-manager');
+ const data=api.editOccurrence(fixture(),{id,date:'2026-12-05',amount:33.33,notes:'Split',split:{date:'2026-12-10',amount:66.67}});
+ // Most bills are linked by tracker sourceBillId rather than an inline creditCardId.
+ delete data.bills[0].creditCardId;
+ const extra=data.oneTimeEvents.find(r=>r.splitSourceBillId);delete extra.creditCardId;
+ const cards=[{id:'card-tracker',name:'Citi',sourceBillId:'card',balance:1000,balanceAsOf:'2026-12-01',apr:0,payment:100}];
+ const estimates=estimateBalances(data,cards,{},'2026-12-03');
+ assert.equal(estimates[0].months.find(m=>m.month==='2026-12').ending,900);
+ const plans=debtScenarios(data,cards,{start:'2026-12-04',months:1,extra:0,lump:0,buffer:0},{},'2026-12-03');
+ assert.equal(plans.scenarios[0].monthly.find(m=>m.month==='2026-12').debt,900);
+});
+
+test('legacy income anchors and one-time date aliases are normalized without duplicate outflows',()=>{
+ const data=fixture();data.income=[{id:'legacy-pay',name:'Salary',schedule:'biweekly',anchorDate:'2026-12-04',amount:2000}];data.oneTimeEvents.push({id:'legacy-expense',name:'Expense',iso:'2026-12-05',type:'expense',amount:-10});
+ const workspace=api.workspace(data,{},'2026-12-03');assert.equal(workspace.sources.find(r=>r.id==='legacy-pay').startDate,'2026-12-04');assert.equal(workspace.sources.find(r=>r.id==='legacy-expense').date,'2026-12-05');
+ const after=api.editSource(data,{collection:'oneTimeEvents',id:'legacy-expense',date:'2026-12-06',amount:10});
+ const rows=snapshot(after).days.flatMap(d=>d.items).filter(r=>r.sourceId==='legacy-expense');assert.equal(rows.length,1);assert.equal(rows[0].date,'2026-12-06');
+});

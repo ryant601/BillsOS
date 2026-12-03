@@ -24,18 +24,18 @@ function editOccurrence(data,input,legacy={}){
   const amount2=money(input.split.amount),date2=validDate(input.split.date);
   if(!amount||cents(amount)+cents(amount2)!==cents(-row.amount))throw Error('Both split payments must add up to the current payment amount.');
   const source=[...(data.bills||[]),...(data.oneTimeEvents||[])].find(r=>r.id===row.sourceId)||{};
-  next.oneTimeEvents.push({id:'mobile-split-'+crypto.randomUUID(),name:row.name,date:date2,amount:-amount2,type:'adjustment',category:source.category||'',notes,payMethod:source.payMethod||'manual',suggestionSourceKey:key,...Object.fromEntries(['creditCardId','liabilityId','liabilityPeriod','debtAccountId'].filter(k=>source[k]!=null).map(k=>[k,source[k]]))});
+  next.oneTimeEvents.push({id:'mobile-split-'+crypto.randomUUID(),name:row.name,date:date2,amount:-amount2,type:'adjustment',category:source.category||'',notes,payMethod:source.payMethod||'manual',suggestionSourceKey:key,...((data.bills||[]).some(b=>b.id===row.sourceId)?{splitSourceBillId:row.sourceId}:{}),...Object.fromEntries(['creditCardId','liabilityId','liabilityPeriod','debtAccountId'].filter(k=>source[k]!=null).map(k=>[k,source[k]]))});
  }
  return next;
 }
-function sources(data){return ['bills','income','oneTimeEvents'].flatMap(collection=>(data[collection]||[]).filter(r=>!String(r.id).startsWith('__billsos_')).map(r=>({...r,collection})));}
+function sources(data){return ['bills','income','oneTimeEvents'].flatMap(collection=>(data[collection]||[]).filter(r=>!String(r.id).startsWith('__billsos_')&&r.type!=='balance-opening-adjustment').map(r=>({...r,collection,amount:Number(r.amount??r.value??0),...(collection==='income'?{startDate:r.startDate||r.start||r.anchorDate||''}:{}),...(collection==='oneTimeEvents'?{date:r.date||r.iso||r.startDate||r.effectiveDate||''}:{})})));}
 function editSource(data,input){
  const {collection,id}=input;if(!['bills','income','oneTimeEvents'].includes(collection)||String(id).startsWith('__billsos_'))throw Error('Choose an editable item.');
  const old=(data[collection]||[]).find(r=>r.id===id);if(!old)throw Error('Item no longer exists.');
  // Preserve links, special types, excluded dates and occurrence identities. Names stay stable.
  const row={...old,notes:String(input.notes??old.notes??'').trim(),active:input.active!==false};
  if(row.notes.length>1000)throw Error('Keep notes under 1,000 characters.');
- row.amount=money(input.amount);if(collection==='oneTimeEvents')row.amount=(Number(old.amount)<0?-1:1)*row.amount;
+ row.amount=money(input.amount);if(collection==='oneTimeEvents')row.amount=(Number(old.amount??old.value??0)<0?-1:1)*row.amount;
  if(collection==='bills'){
   row.dueDay=Number(input.dueDay);if(!Number.isInteger(row.dueDay)||row.dueDay<1||row.dueDay>31)throw Error('Choose a due day from 1–31.');
   row.payMethod=input.payMethod==='auto'?'auto':'manual';
@@ -43,8 +43,8 @@ function editSource(data,input){
   if(row.endMonth&&row.startMonth>row.endMonth)throw Error('End month must follow start month.');
  }else if(collection==='income'){
   row.schedule=input.schedule||old.schedule||'manual';if(!['monthly','biweekly','semi-monthly-15-30','manual'].includes(row.schedule))throw Error('Choose a supported income schedule.');
-  row.startDate=validDate(input.startDate||old.startDate);row.dueDay=Number(input.dueDay||old.dueDay||1);if(!Number.isInteger(row.dueDay)||row.dueDay<1||row.dueDay>31)throw Error('Choose a valid income day.');
- }else row.date=validDate(input.date||old.date);
+  row.startDate=validDate(input.startDate||old.startDate||old.start||old.anchorDate);row.dueDay=Number(input.dueDay||old.dueDay||1);if(!Number.isInteger(row.dueDay)||row.dueDay<1||row.dueDay>31)throw Error('Choose a valid income day.');
+ }else{const dates=[...new Set([old.date,old.iso,old.startDate,old.effectiveDate].filter(d=>/^20\d\d-\d\d-\d\d$/.test(d||'')))];if(dates.length>1)throw Error('This entry covers several dates. Edit each occurrence in Calendar.');row.date=validDate(input.date||dates[0]);for(const key of ['iso','startDate','effectiveDate'])if(old[key])row[key]=row.date;}
  const next={...data,[collection]:data[collection].map(r=>r.id===id?row:r)};
  // Migrate occurrence keys when repricing a source so its saved overrides and paid flags remain attached.
  if(cents(row.amount)!==cents(old.amount)||(collection==='bills'&&row.dueDay!==old.dueDay)){const s=calendarState(data),before=projection(data).flatMap(d=>d.items).filter(r=>r.sourceId===id);for(const original of before){const parts=original.originalKey.split('|');if(collection==='bills'&&row.dueDay!==old.dueDay){const month=parts[0].slice(0,7),[year,m]=month.split('-').map(Number),last=new Date(Date.UTC(year,m,0)).getUTCDate();parts[0]=month+'-'+String(Math.min(row.dueDay,last)).padStart(2,'0');}parts[parts.length-1]=String((Number(parts.at(-1))<0?-1:1)*Math.abs(row.amount));const key=parts.join('|');for(const map of ['dateAdjustments','amountAdjustments','notesAdjustments','completed']){if(Object.prototype.hasOwnProperty.call(s[map],original.originalKey))s[map][key]=s[map][original.originalKey];}}return applyCalendarStatePatch(next,{baseRevision:s.revision,calendarState:s});}

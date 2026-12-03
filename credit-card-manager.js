@@ -95,7 +95,7 @@ function estimateBalances(data, cards, legacyDone = {}, asOf = today(), days = p
     const hasLinkedBill = card.sourceBillId && (data.bills || []).some(bill => bill.id === card.sourceBillId);
     const payments = allRows.filter(row => row.amount < 0 && row.iso > card.balanceAsOf &&
       (sources.get(row.sourceId)?.creditCardId === (card.originCardId || card.id) ||
-       (card.liabilitySourceId && sources.get(row.sourceId)?.liabilityId === card.liabilitySourceId) || ids.has(row.sourceId) ||
+       (card.liabilitySourceId && sources.get(row.sourceId)?.liabilityId === card.liabilitySourceId) || ids.has(row.sourceId) || ids.has(sources.get(row.sourceId)?.splitSourceBillId) ||
        (!hasLinkedBill && String(row.name || '').trim().toLowerCase() === card.name.trim().toLowerCase())))
       .map(row => ({ date: row.iso, amount: cents(-row.amount), paid: !!done[row.originalKey] }));
     const byDate = new Map(); payments.forEach(p => { const a = byDate.get(p.date) || []; a.push(p); byDate.set(p.date, a); });
@@ -244,7 +244,7 @@ function debtScenarios(data, cards, input, completed = {}, date = today()) {
   const debtId = (row, day) => {
     const source = sources.get(row.sourceId);
     if (includeLmcc && isDuesDay(day) && (scheduledIds.has(row.sourceId) || source?.debtAccountId === lmccId)) return lmccId;
-    return linked.get(row.sourceId) || source?.creditCardId;
+    return linked.get(row.sourceId) || linked.get(source?.splitSourceBillId) || source?.creditCardId;
   };
   const future = days.filter(day => day.date >= date);
   const starting = modeled.reduce((sum, card) => sum + cents(estimates.get(card.id)), 0);

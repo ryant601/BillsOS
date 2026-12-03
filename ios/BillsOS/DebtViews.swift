@@ -29,8 +29,20 @@ struct DebtPlannerView: View {
     @State private var selected: SourceSelection?
     @State private var message: String?
     private var date: Binding<Date> { Binding(get:{Dates.date(payout)},set:{payout = Dates.iso($0)}) }
-    private var takeHome: Double { netMode == "estimate" ? ((Double(gross) ?? 0)*(1-(Double(withholding) ?? 0)/100)*100).rounded()/100 : Double(net) ?? 0 }
-    private var debtBudget: Double { takeHome-(Double(reno) ?? 0)-(Double(reserve) ?? 0)-(Double(cushion) ?? 0) }
+    private var takeHome: Double {
+        if netMode != "estimate" { return Double(net) ?? 0.0 }
+        let grossAmount: Double = Double(gross) ?? 0.0
+        let rate: Double = Double(withholding) ?? 0.0
+        let factor: Double = 1.0 - rate / 100.0
+        let cents: Double = (grossAmount * factor * 100.0).rounded()
+        return cents / 100.0
+    }
+    private var debtBudget: Double {
+        let renovation: Double = Double(reno) ?? 0.0
+        let savings: Double = Double(reserve) ?? 0.0
+        let buffer: Double = Double(cushion) ?? 0.0
+        return takeHome - renovation - savings - buffer
+    }
     private var signature: String {
         let amounts: [String] = [gross,net,reno,reserve,cushion,withholding]
         let timing: [String] = [netMode,payout,floor,Dates.iso(start)]
@@ -38,7 +50,12 @@ struct DebtPlannerView: View {
         let flags = "\(lmcc)|\(scheduled)"
         let keys = allocations.keys.sorted()
         let custom = keys.map { key in key+"="+(allocations[key] ?? "") }.joined(separator:";")
-        return amounts.joined(separator:"|")+"|"+timing.joined(separator:"|")+"|"+regular.joined(separator:"|")+"|"+flags+"|"+custom
+        var parts: [String] = amounts
+        parts.append(contentsOf:timing)
+        parts.append(contentsOf:regular)
+        parts.append(flags)
+        parts.append(custom)
+        return parts.joined(separator:"|")
     }
     private var input: [String:Any] {
         var value: [String:Any] = ["planId":planId,"start":bonus ? payout : Dates.iso(start),"buffer":Double(floor) ?? -1,"months":months,"extra":Double(extra) ?? -1,"lump":Double(lump) ?? -1,"bonus":0,"includeLmcc":bonus && lmcc,"alreadyScheduled":bonus && scheduled]
