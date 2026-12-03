@@ -1,0 +1,12 @@
+{
+  "Simulator Target Bundle": "com.billsos.personal",
+  "aps": {
+    "alert": {
+      "title": "BillsOS · Sample bill reminder",
+      "body": "A household bill is scheduled for tomorrow. Tap to review your calendar."
+    },
+    "sound": "default"
+  },
+  "destination": "calendar",
+  "date": "2027-03-10"
+}

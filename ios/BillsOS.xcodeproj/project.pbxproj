@@ -2,6 +2,8 @@
 {
 archiveVersion = 1; classes = {}; objectVersion = 56;
 objects = {
+000000000000000000000068 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notifications.swift; sourceTree = "<group>";};
+0000000000000000000000CC = {isa = PBXBuildFile; fileRef = 000000000000000000000068;};
 000000000000000000000067 = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>";};
 0000000000000000000000CB = {isa = PBXBuildFile; fileRef = 000000000000000000000067;};
 000000000000000000000064 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BillsOSApp.swift; sourceTree = "<group>";};
@@ -14,9 +16,9 @@ objects = {
 000000000000000000000001 = {isa = PBXProject; attributes = {LastUpgradeCheck = 1600; TargetAttributes = {000000000000000000000004 = {CreatedOnToolsVersion = 16.0;};};}; buildConfigurationList = 000000000000000000000014; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = 000000000000000000000002; productRefGroup = 000000000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (000000000000000000000004);};
 000000000000000000000002 = {isa = PBXGroup; children = (000000000000000000000005, 000000000000000000000003); sourceTree = "<group>";};
 000000000000000000000003 = {isa = PBXGroup; children = (00000000000000000000000A); name = Products; sourceTree = "<group>";};
-000000000000000000000005 = {isa = PBXGroup; children = (000000000000000000000064, 000000000000000000000065, 000000000000000000000066, 000000000000000000000067); path = BillsOS; sourceTree = "<group>";};
+000000000000000000000005 = {isa = PBXGroup; children = (000000000000000000000064, 000000000000000000000065, 000000000000000000000066, 000000000000000000000067, 000000000000000000000068); path = BillsOS; sourceTree = "<group>";};
 000000000000000000000004 = {isa = PBXNativeTarget; buildConfigurationList = 000000000000000000000015; buildPhases = (000000000000000000000006, 000000000000000000000007, 000000000000000000000008); buildRules = (); dependencies = (); name = BillsOS; productName = BillsOS; productReference = 00000000000000000000000A; productType = "com.apple.product-type.application";};
-000000000000000000000006 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (0000000000000000000000C8, 0000000000000000000000C9, 0000000000000000000000CA); runOnlyForDeploymentPostprocessing = 0;};
+000000000000000000000006 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (0000000000000000000000C8, 0000000000000000000000C9, 0000000000000000000000CA, 0000000000000000000000CC); runOnlyForDeploymentPostprocessing = 0;};
 000000000000000000000007 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
 000000000000000000000008 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (0000000000000000000000CB); runOnlyForDeploymentPostprocessing = 0;};
 000000000000000000000014 = {isa = XCConfigurationList; buildConfigurations = (00000000000000000000001E, 00000000000000000000001F); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};

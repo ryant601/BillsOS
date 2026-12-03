@@ -1,6 +1,7 @@
 import SwiftUI
 
 @main struct BillsOSApp: App {
+    @UIApplicationDelegateAdaptor(NotificationDelegate.self) private var notificationDelegate
     @StateObject private var store = BillsStore()
     @Environment(\.scenePhase) private var phase
     var body: some Scene {
@@ -67,12 +68,13 @@ struct LoginView: View {
     }
 }
 struct WorkspaceView: View {
+    @ObservedObject private var route = NotificationRoute.shared
     @EnvironmentObject private var store: BillsStore
     var body: some View {
-        TabView {
-            DashboardView().tabItem { Label("This Week",systemImage:"calendar.badge.clock") }
-            PaymentCalendarView().tabItem { Label("Calendar",systemImage:"calendar") }
-            SettingsView().tabItem { Label("More",systemImage:"slider.horizontal.3") }
+        TabView(selection:$route.tab) {
+            DashboardView().tabItem { Label("This Week",systemImage:"calendar.badge.clock") }.tag(0)
+            PaymentCalendarView().tabItem { Label("Calendar",systemImage:"calendar") }.tag(1)
+            SettingsView().tabItem { Label("More",systemImage:"slider.horizontal.3") }.tag(2)
         }
     }
 }
@@ -161,6 +163,7 @@ struct PaymentRow: View {
     }
 }
 struct PaymentCalendarView: View {
+    @ObservedObject private var route = NotificationRoute.shared
     @EnvironmentObject private var store: BillsStore
     @State private var month = ""
     private var months: [String] { Array(Set(store.snapshot?.days.map{String($0.date.prefix(7))} ?? [])).sorted() }
@@ -195,9 +198,15 @@ struct PaymentCalendarView: View {
                     Button { Task { await store.refresh() } } label: { Label("Refresh calendar",systemImage:"arrow.clockwise") }
                 }
             }
-            .onAppear { selectMonth() }
-            .onChange(of:months) { _ in selectMonth() }
+            .onAppear { selectMonth(); openNotificationMonth() }
+            .onChange(of:months) { _ in selectMonth(); openNotificationMonth() }
+            .onChange(of:route.requestID) { _ in openNotificationMonth() }
         }
+    }
+    private func openNotificationMonth() {
+        guard let date = route.date else { return }
+        let requested = String(date.prefix(7))
+        if months.contains(requested) { month = requested; route.date = nil }
     }
     private func selectMonth() {
         if !months.contains(month) { let current = String(Dates.today.prefix(7)); month = months.contains(current) ? current : months.first ?? "" }
@@ -210,6 +219,9 @@ struct SettingsView: View {
             ZStack {
                 Theme.background
                 List {
+                    Section {
+                        NavigationLink { NotificationSettingsView() } label: { Label("Notifications",systemImage:"bell.badge") }
+                    }
                     Section("Planning workspace") {
                         Link(destination:BillsStore.base.appendingPathComponent("control")) { Label("Larger edits on the web",systemImage:"desktopcomputer") }
                         Link(destination:URL(string:"https://billsos-production.up.railway.app/?view=bonus")!) { Label("Bonus Sandbox",systemImage:"gift") }
