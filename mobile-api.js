@@ -22,6 +22,17 @@ function snapshot(data,legacy={}) {
  return {revision:state.revision,generatedAt:new Date().toISOString(),through:days.at(-1)?.date,days};
 }
 function register(app,{readBills,readCompleted,writeBills}) {
+ app.get('/api/mobile/payment-status',(req,res)=>{
+  res.setHeader('Cache-Control','no-store');
+  try {
+   const date=String(req.query.date || ''),name=String(req.query.name || '').trim();
+   if(!/^20\d{2}-\d{2}-\d{2}$/.test(date)||!name||name.length>100)return res.status(400).json({error:'Choose a date and payment name.'});
+   const data=readBills(),legacy=readCompleted(),state=calendarState(data,legacy);
+   const day=snapshot(data,legacy).days.find(day=>day.date===date);
+   const matches=(day?.items || []).filter(row=>row.name.toLowerCase().includes(name.toLowerCase())).map(row=>({name:row.name,date,paid:row.completed,webPaid:!!completionSnapshot(data,{completed:legacy}).completed[row.id],paymentId:row.id}));
+   res.json({statusCheck:'shared-checkmarks-20261203',revision:state.revision,matches});
+  }catch(_){res.status(500).json({error:'Could not read payment status.'});}
+ });
  app.get('/api/mobile/calendar',(req,res)=>{
   res.setHeader('Cache-Control','no-store');
   try{res.json({...snapshot(readBills(),readCompleted()),viewOnly:req.billsosSession.role!=='owner'});}catch(_){res.status(500).json({error:'Could not load the calendar.'});}
