@@ -37,6 +37,7 @@ enum APIError: LocalizedError {
     @Published var snapshot: CalendarSnapshot?
     @Published var error: String?
     @Published var demo = false
+    @Published var notice: String?
     private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
@@ -104,9 +105,21 @@ enum APIError: LocalizedError {
             error = nil
         } catch { self.error = error.localizedDescription }
     }
+    func addItem(_ input: NewItemInput) async throws {
+        guard !demo, let snapshot, !snapshot.viewOnly, saving == nil else { throw APIError.message("Sign in with an owner account to add calendar items.") }
+        saving = input.requestId
+        defer { saving = nil }
+        var payload = input
+        payload.revision = snapshot.revision
+        let body = try JSONEncoder().encode(payload)
+        let (data,_) = try await request("api/mobile/items",method:"POST",body:body)
+        self.snapshot = try JSONDecoder().decode(CalendarSnapshot.self,from:data)
+        error = nil
+        notice = "Added \(input.name) · \(Dates.label(input.date))"
+    }
     func showDemo() { demo = true; snapshot = .demo; signedIn = true; error = nil }
     func logout() async {
         if !demo { _ = try? await request("logout",method:"POST") }
-        SessionVault.clear(); snapshot = nil; signedIn = false; demo = false; error = nil
+        SessionVault.clear(); snapshot = nil; signedIn = false; demo = false; error = nil; notice = nil
     }
 }

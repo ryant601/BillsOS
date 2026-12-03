@@ -79,6 +79,7 @@ struct WorkspaceView: View {
 struct StatusBanner: View {
     @EnvironmentObject private var store: BillsStore
     var body: some View {
+        if let notice = store.notice { Label(notice,systemImage:"checkmark.circle").font(.footnote).foregroundStyle(Theme.mint) }
         if store.demo { Label("Sample data · changes disabled",systemImage:"sparkles").font(.footnote).foregroundStyle(Theme.mint) }
         if let error = store.error {
             VStack(alignment:.leading,spacing:8) {
@@ -126,6 +127,7 @@ struct DashboardView: View {
                     }.padding(20)
                 }.refreshable { await store.refresh() }
             }.navigationTitle("BillsOS")
+            .toolbar { ToolbarItem(placement:.topBarTrailing) { AddItemMenu() } }
         }
     }
 }
@@ -180,7 +182,8 @@ struct PaymentCalendarView: View {
                 }.refreshable { await store.refresh() }
             }.navigationTitle("Calendar")
             .toolbar {
-                ToolbarItem(placement:.topBarTrailing) {
+                ToolbarItemGroup(placement:.topBarTrailing) {
+                    AddItemMenu()
                     Button { Task { await store.refresh() } } label: { Label("Refresh calendar",systemImage:"arrow.clockwise") }
                 }
             }
@@ -214,5 +217,113 @@ struct SettingsView: View {
                 }.scrollContentBackground(.hidden)
             }.navigationTitle("More")
         }
+    }
+}
+
+enum AddItemKind: String, Identifiable {
+    case expense, bill
+    var id: String { rawValue }
+    var title: String { self == .bill ? "Monthly bill" : "One-time expense" }
+}
+struct AddItemMenu: View {
+    @EnvironmentObject private var store: BillsStore
+    @State private var kind: AddItemKind?
+    var body: some View {
+        Menu {
+            Button("One-time expense",systemImage:"plus.rectangle") { kind = .expense }
+            Button("Monthly bill",systemImage:"arrow.triangle.2.circlepath") { kind = .bill }
+        } label: { Label("Add calendar item",systemImage:"plus.circle.fill") }
+        .disabled(store.demo || store.snapshot?.viewOnly != false || store.saving != nil)
+        .sheet(item:$kind) { selected in AddItemForm(kind:selected) }
+    }
+}
+struct AddItemForm: View {
+    @EnvironmentObject private var store: BillsStore
+    @Environment(\.dismiss) private var dismiss
+    let kind: AddItemKind
+    @State private var requestId = UUID().uuidString
+    @State private var name = ""
+    @State private var amount = ""
+    @State private var date = Date()
+    @State private var category = "Other"
+    @State private var payMethod = "manual"
+    @State private var notes = ""
+    @State private var submitting = false
+    @State private var formError: String?
+    @State private var message: String?
+    private var value: Double? { Double(amount.replacingOccurrences(of:",",with:".")) }
+    private var valid: Bool {
+        let clean = name.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !clean.isEmpty, clean.count <= 100, notes.count <= 1000, let value, value > 0, value <= 1_000_000 else { return false }
+        return abs(value * 100 - (value * 100).rounded()) < 0.00001
+    }
+    private var dateString: String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier:"en_US_POSIX")
+        formatter.calendar = Calendar(identifier:.gregorian)
+        formatter.timeZone = TimeZone(identifier:"America/New_York")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from:date)
+    }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Details") {
+                    TextField(kind == .bill ? "Bill name" : "Expense name",text:$name)
+                    TextField("Amount ($)",text:$amount).keyboardType(.decimalPad)
+                    DatePicker(kind == .bill ? "First due date" : "Payment date",selection:$date,displayedComponents:.date)
+                        .environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
+                    if kind == .bill {
+                        Text("Repeats monthly on this day, or month-end in shorter months. Manage an end date and other schedule changes in the web Control Center.").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                Section("Organization") {
+                    Picker("Category",selection:$category) {
+                        ForEach(["Other","Housing","Utilities","Transportation","Credit Cards","Insurance","Subscriptions","Travel","Household"],id:\.self) { Text($0).tag($0) }
+                    }
+                    Picker("Payment method",selection:$payMethod) {
+                        Text("Manual").tag("manual")
+                        Text("Auto pay").tag("auto")
+                    }
+                    TextField("Notes (optional)",text:$notes,axis:.vertical).lineLimit(2...5)
+                }
+                Section {
+                    Text("Adds this item to the shared BillsOS forecast. No money is sent. Dates are in New York time; the current forecast runs through December 2027.").font(.footnote).foregroundStyle(.secondary)
+                }
+                if let formError {
+                    Section {
+                        Text(formError).foregroundStyle(Theme.coral)
+                        Button("Refresh calendar, keep these details") {
+                            Task {
+                                await store.refresh()
+                                if let error = store.error { self.formError = error }
+                                else { self.formError = nil; message = "Calendar refreshed. Review your details, then tap Add again." }
+                            }
+                        }
+                    }
+                }
+                if let message { Section { Text(message).font(.footnote) } }
+            }
+            .disabled(submitting)
+            .navigationTitle(kind.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() }.disabled(submitting) }
+                ToolbarItem(placement:.confirmationAction) {
+                    Button {
+                        submitting = true; formError = nil; message = nil
+                        let input = NewItemInput(requestId:requestId,kind:kind.rawValue,name:name,amount:value ?? 0,date:dateString,category:category,payMethod:payMethod,notes:notes)
+                        Task {
+                            do { try await store.addItem(input); dismiss() }
+                            catch { formError = error.localizedDescription }
+                            submitting = false
+                        }
+                    } label: {
+                        if submitting { ProgressView() } else { Text("Add").bold() }
+                    }.disabled(!valid || submitting || store.saving != nil)
+                }
+            }
+            .interactiveDismissDisabled(submitting)
+        }.tint(Theme.mint)
     }
 }

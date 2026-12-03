@@ -65,3 +65,15 @@ extension CalendarSnapshot {
         CashDay(date: "2027-03-31", beginning: 4700, ending: 3200, items: [Payment(id: "demo-3", name: "Household bills", amount: -1500, completed: false, canComplete: true)])
     ], viewOnly: true)
 }
+
+struct NewItemInput: Encodable {
+    let requestId: String
+    let kind: String
+    let name: String
+    let amount: Double
+    let date: String
+    let category: String
+    let payMethod: String
+    let notes: String
+    var revision: Int = 0
+}

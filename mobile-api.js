@@ -1,5 +1,6 @@
 'use strict';
 const {projection}=require('./credit-card-manager');
+const crypto=require('node:crypto');
 const {applyCalendarStatePatch,cleanCalendarState,findSystemRow}=require('./bills-data-integrity');
 function calendarState(data,legacy={}) {
  const row=findSystemRow(data);let rules={};
@@ -21,6 +22,21 @@ function snapshot(data,legacy={}) {
   items:day.items.filter(row=>row.type!=='balance-opening-adjustment').map(row=>({id:row.originalKey,name:row.name,amount:row.amount,completed:!!state.completed[row.originalKey],canComplete:true}))}));
  return {revision:state.revision,generatedAt:new Date().toISOString(),through:days.at(-1)?.date,days};
 }
+function newCalendarItem(input) {
+ input=input || {};
+ const {kind,date,requestId}=input || {};
+ const name=String(input.name || '').trim(),amount=Number(input.amount),notes=String(input.notes || '').trim();
+ if(!['expense','bill'].includes(kind)||!name||name.length>100||!Number.isFinite(amount)||amount<=0||amount>1000000||Math.abs(amount*100-Math.round(amount*100))>0.00001||notes.length>1000) throw new Error('Enter a name, a positive amount with at most two decimals, and notes up to 1,000 characters.');
+ if(!/^20\d{2}-\d{2}-\d{2}$/.test(date || '')||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date||date<'2026-06-01'||date>'2027-12-31')throw new Error('Choose a date within the calendar through December 2027.');
+ if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(requestId || ''))throw new Error('Reopen the form before saving.');
+ const payMethod=input.payMethod === 'auto'?'auto':'manual';
+ const category=String(input.category || 'Other').trim();
+ if(!category || category.length>80)throw new Error('Choose a category.');
+ const normalized={kind,date,name,amount:Math.round(amount*100)/100,notes,payMethod,category};
+ const mobileRequestHash=crypto.createHash('sha256').update(JSON.stringify(normalized)).digest('hex');
+ const row={id:'mobile-'+requestId.toLowerCase(),name,amount:normalized.amount,notes,payMethod,category,mobileRequestHash};
+ return {kind,row:kind==='bill'?{...row,active:true,frequency:'monthly',dueDay:Number(date.slice(8)),startMonth:date.slice(0,7)}:{...row,date,amount:-normalized.amount,type:'expense'}};
+}
 function register(app,{readBills,readCompleted,writeBills}) {
  app.get('/api/mobile/payment-status',(req,res)=>{
   res.setHeader('Cache-Control','no-store');
@@ -36,6 +52,26 @@ function register(app,{readBills,readCompleted,writeBills}) {
  app.get('/api/mobile/calendar',(req,res)=>{
   res.setHeader('Cache-Control','no-store');
   try{res.json({...snapshot(readBills(),readCompleted()),viewOnly:req.billsosSession.role!=='owner'});}catch(_){res.status(500).json({error:'Could not load the calendar.'});}
+ });
+ app.post('/api/mobile/items',(req,res)=>{
+  res.setHeader('Cache-Control','no-store');
+  if(req.billsosSession.role!=='owner')return res.status(403).json({error:'View only access cannot add items.'});
+  let item;
+  try{item=newCalendarItem(req.body);}catch(error){return res.status(400).json({error:error.message});}
+  try{
+   const data=readBills(),legacy=readCompleted(),state=calendarState(data,legacy);
+   const existing=[...(data.bills || []),...(data.oneTimeEvents || [])].find(row=>row.id===item.row.id);
+   if(existing){
+    if(existing.mobileRequestHash!==item.row.mobileRequestHash)return res.status(409).json({error:'This submission was already saved with different details. Close and reopen the form to add another item.'});
+    return res.json({...snapshot(data,legacy),viewOnly:false});
+   }
+   if(!Number.isInteger(req.body.revision)||req.body.revision!==state.revision)return res.status(409).json({error:'The calendar changed. Refresh from this form, review the details, and save again.'});
+   const field=item.kind==='bill'?'bills':'oneTimeEvents';
+   const next={...data,[field]:[...(data[field] || []),item.row]};
+   // Increment the same calendar revision used by both clients, preserving all maps.
+   const saved=writeBills(applyCalendarStatePatch(next,{baseRevision:state.revision,calendarState:state}));
+   res.json({...snapshot(saved,legacy),viewOnly:false});
+  }catch(_){res.status(500).json({error:'Could not confirm this item. Refresh and retry; repeated saves do not add duplicates.'});}
  });
  app.post('/api/mobile/completion',(req,res)=>{
   res.setHeader('Cache-Control','no-store');
@@ -53,4 +89,4 @@ function register(app,{readBills,readCompleted,writeBills}) {
   }catch(_){res.status(500).json({error:'Payment was not confirmed. Refresh before retrying.'});}
  });
 }
-module.exports={register,snapshot,calendarState,completionSnapshot,applyWebCompletion};
+module.exports={register,snapshot,calendarState,completionSnapshot,applyWebCompletion,newCalendarItem};
