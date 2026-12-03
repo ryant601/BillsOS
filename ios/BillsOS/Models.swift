@@ -6,6 +6,10 @@ struct Payment: Codable, Identifiable {
     let amount: Double
     let completed: Bool
     let canComplete: Bool
+    var notes: String? = nil
+    var date: String? = nil
+    var sourceId: String? = nil
+    var incomeSource: Bool? = nil
 }
 struct CashDay: Codable, Identifiable {
     var id: String { date }
@@ -20,6 +24,7 @@ struct CalendarSnapshot: Codable {
     let through: String
     let days: [CashDay]
     let viewOnly: Bool
+    var sourceVersion: String? = nil
 }
 struct SessionInfo: Decodable {
     let authenticated: Bool

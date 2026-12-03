@@ -38,6 +38,7 @@ enum APIError: LocalizedError {
     @Published var error: String?
     @Published var demo = false
     @Published var notice: String?
+    @Published var workspace: JSONValue = .null
     private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
@@ -47,7 +48,7 @@ enum APIError: LocalizedError {
         return URLSession(configuration:config,delegate:StopRedirects(),delegateQueue:nil)
     }()
     private func request(_ path: String, method: String = "GET", body: Data? = nil, contentType: String = "application/json") async throws -> (Data,HTTPURLResponse) {
-        var request = URLRequest(url:Self.base.appendingPathComponent(path))
+        var request = URLRequest(url:URL(string:path,relativeTo:Self.base)!.absoluteURL)
         request.httpMethod = method
         request.httpBody = body
         request.setValue(contentType,forHTTPHeaderField:"Content-Type")
@@ -92,6 +93,7 @@ enum APIError: LocalizedError {
             let (data,_) = try await request("api/mobile/calendar")
             snapshot = try JSONDecoder().decode(CalendarSnapshot.self,from:data)
             error = nil
+            await refreshWorkspace()
         } catch { self.error = error.localizedDescription }
     }
     func toggle(_ payment: Payment) async {
@@ -103,6 +105,7 @@ enum APIError: LocalizedError {
             let (data,_) = try await request("api/mobile/completion",method:"POST",body:body)
             self.snapshot = try JSONDecoder().decode(CalendarSnapshot.self,from:data)
             error = nil
+            await refreshWorkspace()
         } catch { self.error = error.localizedDescription }
     }
     func addItem(_ input: NewItemInput) async throws {
@@ -115,11 +118,34 @@ enum APIError: LocalizedError {
         let (data,_) = try await request("api/mobile/items",method:"POST",body:body)
         self.snapshot = try JSONDecoder().decode(CalendarSnapshot.self,from:data)
         error = nil
+        await refreshWorkspace()
         notice = "Added \(input.name) · \(Dates.label(input.date))"
+    }
+    func json(_ path: String, body: [String:Any]? = nil) async throws -> JSONValue {
+        guard !demo else { throw APIError.message("Planning changes are unavailable with sample data.") }
+        let bytes = try body.map { try JSONSerialization.data(withJSONObject:$0) }
+        let (data,_) = try await request(path,method:body == nil ? "GET" : "POST",body:bytes)
+        return try JSONDecoder().decode(JSONValue.self,from:data)
+    }
+    func refreshWorkspace() async {
+        guard !demo, signedIn else { return }
+        do { workspace = try await json("api/mobile/workspace") }
+        catch { self.error = error.localizedDescription }
+    }
+    func mutate(_ action: String, values: [String:Any]) async throws {
+        guard !demo, snapshot?.viewOnly == false, saving == nil else { throw APIError.message("Sign in with an owner account to make changes.") }
+        saving = action
+        defer { saving = nil }
+        var body = values; body["revision"] = values["revision"] ?? snapshot?.revision ?? -1
+        body["sourceVersion"] = values["sourceVersion"] ?? (snapshot?.sourceVersion.map { $0 as Any } ?? NSNull())
+        let result = try await json("api/mobile/"+action,body:body)
+        snapshot = try JSONDecoder().decode(CalendarSnapshot.self,from:JSONEncoder().encode(result))
+        error = nil
+        await refreshWorkspace()
     }
     func showDemo() { demo = true; snapshot = .demo; signedIn = true; error = nil }
     func logout() async {
         if !demo { _ = try? await request("logout",method:"POST") }
-        SessionVault.clear(); snapshot = nil; signedIn = false; demo = false; error = nil; notice = nil
+        workspace = .null; SessionVault.clear(); snapshot = nil; signedIn = false; demo = false; error = nil; notice = nil
     }
 }

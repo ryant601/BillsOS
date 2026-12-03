@@ -32,7 +32,7 @@ app.use((req, res, next) => {
   const file = req.path;
   if (/^\/(?:data|history|backups?|test|scripts|node_modules|docs|ios)(?:\/|$)/i.test(file) ||
       /(?:^|\/)\./.test(file) || /\.(?:json|jsonl|env|log|bak|sql|md)$/i.test(file) ||
-      /^\/(?:server|mobile-api|calendar-suggestion-manager|payment-plan-migration|liability-manager|credit-card-manager|access-control|assistant-api|bills-data-integrity|calendar-note-cleanup|calendar-adjustment-recovery|html-hotfix-loader|[^/]*-preload)\.js$/i.test(file)) {
+      /^\/(?:server|mobile-api|calendar-suggestion-manager|mobile-workspace|mobile-history|mobile-widget|payment-plan-migration|liability-manager|credit-card-manager|access-control|assistant-api|bills-data-integrity|calendar-note-cleanup|calendar-adjustment-recovery|html-hotfix-loader|[^/]*-preload)\.js$/i.test(file)) {
     res.setHeader("Cache-Control", "no-store");
     return res.status(404).end();
   }
@@ -291,6 +291,14 @@ function logout(_req, res) {
 app.get("/logout", logout);
 app.post("/logout", logout);
 
+const widgetDependencies = {
+  readStore:()=>readJsonFile(path.join(DATA_DIR,'widget-links.json'),{links:[]}),
+  writeStore:data=>writeJsonFile(path.join(DATA_DIR,'widget-links.json'),data),
+  readBills:readBillsData, readCompleted:()=>readCheckmarks().completed,
+  credential:()=>require('node:crypto').createHash('sha256').update(String(access.owner.password)+String(process.env.BILLS_SESSION_SECRET||process.env.SESSION_SECRET||'')).digest('hex')
+};
+require('./mobile-widget').registerPublic(app,widgetDependencies);
+
 app.get("/api/session", (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const session = access.sessionFromRequest(req);
@@ -349,6 +357,11 @@ function syncFixedPaymentPlans() {
   });
 }
 try { syncFixedPaymentPlans(); } catch (_err) { console.error('Payment plan migration could not complete; original tracker data is retained.'); }
+require('./mobile-widget').registerOwner(app,widgetDependencies);
+require('./mobile-workspace').register(app, {
+  readBills:readBillsData, readCompleted:()=>readCheckmarks().completed,
+  writeBills:data=>{const saved=writeBillsData(data);writeReadonlySnapshot(saved);return saved;}
+});
 require('./mobile-api').register(app, {
   readBills:readBillsData, readCompleted:()=>readCheckmarks().completed,
   writeBills:data=>{const saved=writeBillsData(data);writeReadonlySnapshot(saved);return saved;}

@@ -10,6 +10,11 @@ import SwiftUI
                 if store.signedIn { WorkspaceView() }
                 else { LoginView() }
             }
+            .onOpenURL { url in
+                guard url.scheme == "billsos", url.host == "calendar" else { return }
+                let date = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.first(where:{$0.name == "date"})?.value
+                NotificationRoute.shared.open(["destination":"calendar","date":date ?? Dates.today])
+            }
             .environmentObject(store)
             .preferredColorScheme(.dark)
             .tint(Theme.mint)
@@ -108,6 +113,7 @@ struct DashboardView: View {
                 ScrollView {
                     VStack(alignment:.leading,spacing:20) {
                         StatusBanner()
+                        PaydayPanel()
                         if let day = weekDays.last {
                             Panel {
                                 Text(store.demo ? "SAMPLE WEEK" : "THIS WEEK").font(.caption.bold()).tracking(2).foregroundStyle(Theme.mint)
@@ -123,6 +129,7 @@ struct DashboardView: View {
                                     Text(Dates.label(low.date)).font(.footnote).foregroundStyle(.secondary)
                                 }
                             }
+                            CashChart(days:weekDays,floor:store.workspace["floor"] == .null ? 950 : store.workspace["floor"].number)
                             Text("This week’s items").font(.title2.bold())
                             if weekItems.isEmpty { Text("No calendar items this week.").foregroundStyle(.secondary) }
                             ForEach(weekItems) { day in
@@ -144,6 +151,7 @@ struct DashboardView: View {
 struct PaymentRow: View {
     @EnvironmentObject private var store: BillsStore
     let payment: Payment
+    @State private var editing = false
     var body: some View {
         HStack(spacing:14) {
             if payment.canComplete {
@@ -154,18 +162,22 @@ struct PaymentRow: View {
                 .accessibilityLabel("\(payment.completed ? "Mark unpaid" : "Mark paid"): \(payment.name)")
             } else { Image(systemName:payment.amount > 0 ? "arrow.down.circle" : "arrow.up.circle").foregroundStyle(.secondary).frame(width:44) }
             VStack(alignment:.leading,spacing:4) {
-                Text(payment.name).font(.body.weight(.medium))
+                Button { editing = true } label: { Text(payment.name).font(.body.weight(.medium)).multilineTextAlignment(.leading) }.buttonStyle(.plain)
+                .accessibilityLabel("Edit \(payment.name)")
                 Text(payment.completed ? "Marked paid" : payment.amount > 0 ? "Expected income" : "Scheduled payment").font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength:8)
             Text(abs(payment.amount).dollars).font(.body.monospacedDigit()).foregroundStyle(payment.amount > 0 ? Theme.mint : .white)
-        }
+        }.sheet(isPresented:$editing) { OccurrenceEditor(payment:payment) }
     }
 }
 struct PaymentCalendarView: View {
     @ObservedObject private var route = NotificationRoute.shared
     @EnvironmentObject private var store: BillsStore
     @State private var month = ""
+    @State private var search = ""
+    @AppStorage("calendar-unpaid-only") private var unpaidOnly = false
+    private func visible(_ day: CashDay) -> [Payment] { day.items.filter { (!unpaidOnly || !$0.completed) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)) } }
     private var months: [String] { Array(Set(store.snapshot?.days.map{String($0.date.prefix(7))} ?? [])).sorted() }
     private var days: [CashDay] { store.snapshot?.days.filter{$0.date.hasPrefix(month)} ?? [] }
     var body: some View {
@@ -175,6 +187,7 @@ struct PaymentCalendarView: View {
                 ScrollView {
                     VStack(alignment:.leading,spacing:18) {
                         StatusBanner()
+                        Toggle("Unpaid only",isOn:$unpaidOnly)
                         Picker("Month",selection:$month) { ForEach(months,id:\.self) { Text(Dates.monthLabel($0)).tag($0) } }.pickerStyle(.menu)
                         if let end = days.last {
                             Panel {
@@ -183,15 +196,19 @@ struct PaymentCalendarView: View {
                                 Text("All scheduled items included, whether marked paid or not.").font(.caption).foregroundStyle(.secondary)
                             }
                         }
-                        ForEach(days.filter{!$0.items.isEmpty || $0.ending < 0}) { day in
+                        CashChart(days:days,floor:store.workspace["floor"] == .null ? 950 : store.workspace["floor"].number)
+                        if !search.isEmpty {
+                            Text("Search results across all months").font(.headline)
+                        }
+                        ForEach((search.isEmpty ? days : store.snapshot?.days ?? []).filter{!visible($0).isEmpty || (search.isEmpty && $0.ending < 0)}) { day in
                             Panel {
                                 HStack { Text(Dates.label(day.date)).font(.headline); Spacer(); Text(day.ending.dollars).font(.subheadline.monospacedDigit()).foregroundStyle(day.ending < 0 ? Theme.coral : Theme.mint) }
-                                ForEach(day.items) { payment in PaymentRow(payment:payment) }
+                                ForEach(visible(day)) { payment in PaymentRow(payment:payment) }
                             }
                         }
                     }.padding(20)
                 }.refreshable { await store.refresh() }
-            }.navigationTitle("Calendar")
+            }.navigationTitle("Calendar").searchable(text:$search,prompt:"Search all calendar items")
             .toolbar {
                 ToolbarItemGroup(placement:.topBarTrailing) {
                     AddItemMenu()
@@ -222,10 +239,17 @@ struct SettingsView: View {
                     Section {
                         NavigationLink { NotificationSettingsView() } label: { Label("Notifications",systemImage:"bell.badge") }
                     }
-                    Section("Planning workspace") {
+                    Section("Planning") {
+                        NavigationLink { ControlCenterView() } label: { Label("Control Center",systemImage:"slider.horizontal.3") }
+                        NavigationLink { PaymentDayView() } label: { Label("Find a payment day",systemImage:"calendar.badge.plus") }
+                        NavigationLink { SuggestionsView() } label: { Label("Plan ahead",systemImage:"arrow.triangle.branch") }
+                        NavigationLink { DebtPlannerView(bonus:false) } label: { Label("Debt planning",systemImage:"creditcard") }
+                        NavigationLink { DebtPlannerView(bonus:true) } label: { Label("Bonus Sandbox",systemImage:"gift") }
+                        NavigationLink { RecentChangesView() } label: { Label("Recent changes",systemImage:"clock.arrow.circlepath") }
+                        NavigationLink { WidgetSetupView() } label: { Label("Home Screen widget",systemImage:"rectangle.on.rectangle") }
+                    }
+                    Section("Web workspace") {
                         Link(destination:BillsStore.base.appendingPathComponent("control")) { Label("Larger edits on the web",systemImage:"desktopcomputer") }
-                        Link(destination:URL(string:"https://billsos-production.up.railway.app/?view=bonus")!) { Label("Bonus Sandbox",systemImage:"gift") }
-                        Link(destination:URL(string:"https://billsos-production.up.railway.app/?view=credit-cards")!) { Label("Debt planning",systemImage:"creditcard") }
                     }
                     Section {
                         Text("Both versions use the same saved calendar. Web links open in your browser and may need a separate sign-in.").font(.footnote)

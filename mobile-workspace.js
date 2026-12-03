@@ -1,0 +1,78 @@
+'use strict';
+const crypto=require('node:crypto');
+const {projection}=require('./credit-card-manager');
+const {calendarState,snapshot,newCalendarItem}=require('./mobile-api');
+const {applyCalendarStatePatch}=require('./bills-data-integrity');
+const history=require('./mobile-history');
+const recommendations=require('./negative-balance-recommendations');
+const {accept}=require('./calendar-suggestion-manager');
+const engine=require('./cashflow-engine');
+const cents=n=>Math.round(Number(n)*100);
+const today=()=>new Date().toLocaleDateString('en-CA',{timeZone:'America/New_York'});
+function validDate(d){if(!/^20\d\d-\d\d-\d\d$/.test(d||'')||!Number.isFinite(Date.parse(d))||new Date(d).toISOString().slice(0,10)!==d||d<'2026-06-01'||d>'2027-12-31')throw Error('Choose a date within the forecast through December 2027.');return d;}
+function money(n,zero=false){if(!Number.isFinite(Number(n))||Number(n)<(zero?0:0.01)||Number(n)>1000000||Math.abs(Number(n)*100-cents(n))>0.00001)throw Error('Enter a valid amount with at most two decimals.');return cents(n)/100;}
+function rowFor(data,id){const rows=projection(data).flatMap(d=>d.items).filter(r=>r.originalKey===id);if(rows.length!==1)throw Error('This occurrence is no longer unique. Refresh the calendar.');return rows[0];}
+function impact(before,after,start){const a=projection(before).filter(d=>d.date>=start),b=projection(after).filter(d=>d.date>=start);const low=rows=>rows.reduce((x,y)=>y.ending<x.ending?y:x,rows[0]);const months=[...new Set(a.map(d=>d.date.slice(0,7)))].map(month=>{const x=a.filter(d=>d.date.startsWith(month)),y=b.filter(d=>d.date.startsWith(month));return {month,before:x.at(-1).ending,after:y.at(-1).ending,lowestBefore:low(x).ending,lowestAfter:low(y).ending};}).filter(m=>cents(m.before)!==cents(m.after)||cents(m.lowestBefore)!==cents(m.lowestAfter));return {lowestBefore:low(a)?.ending||0,lowestAfter:low(b)?.ending||0,negativeBefore:a.filter(d=>d.ending<0).length,negativeAfter:b.filter(d=>d.ending<0).length,months};}
+function editOccurrence(data,input,legacy={}){
+ const row=rowFor(data,input.id),s=calendarState(data,legacy),date=validDate(input.date),amount=money(input.amount,true),notes=String(input.notes||'').trim();
+ if(notes.length>1000)throw Error('Keep notes under 1,000 characters.');
+ const now=new Date().toISOString(),key=row.originalKey;
+ const patch={...s,dateAdjustments:{...s.dateAdjustments,[key]:{date,originalDate:key.slice(0,10),status:'moved',updatedAt:now}},amountAdjustments:{...s.amountAdjustments,[key]:{amount,updatedAt:now}},notesAdjustments:{...s.notesAdjustments,[key]:{notes,updatedAt:now}}};
+ let next=applyCalendarStatePatch(data,{baseRevision:s.revision,calendarState:patch});
+ if(input.split){
+  if(row.amount>=0||s.completed[key])throw Error('Only unpaid outflows can be split.');
+  const amount2=money(input.split.amount),date2=validDate(input.split.date);
+  if(!amount||cents(amount)+cents(amount2)!==cents(-row.amount))throw Error('Both split payments must add up to the current payment amount.');
+  const source=[...(data.bills||[]),...(data.oneTimeEvents||[])].find(r=>r.id===row.sourceId)||{};
+  next.oneTimeEvents.push({id:'mobile-split-'+crypto.randomUUID(),name:row.name,date:date2,amount:-amount2,type:'adjustment',category:source.category||'',notes,payMethod:source.payMethod||'manual',suggestionSourceKey:key,...Object.fromEntries(['creditCardId','liabilityId','liabilityPeriod','debtAccountId'].filter(k=>source[k]!=null).map(k=>[k,source[k]]))});
+ }
+ return next;
+}
+function sources(data){return ['bills','income','oneTimeEvents'].flatMap(collection=>(data[collection]||[]).filter(r=>!String(r.id).startsWith('__billsos_')).map(r=>({...r,collection})));}
+function editSource(data,input){
+ const {collection,id}=input;if(!['bills','income','oneTimeEvents'].includes(collection)||String(id).startsWith('__billsos_'))throw Error('Choose an editable item.');
+ const old=(data[collection]||[]).find(r=>r.id===id);if(!old)throw Error('Item no longer exists.');
+ // Preserve links, special types, excluded dates and occurrence identities. Names stay stable.
+ const row={...old,notes:String(input.notes??old.notes??'').trim(),active:input.active!==false};
+ if(row.notes.length>1000)throw Error('Keep notes under 1,000 characters.');
+ row.amount=money(input.amount);if(collection==='oneTimeEvents')row.amount=(Number(old.amount)<0?-1:1)*row.amount;
+ if(collection==='bills'){
+  row.dueDay=Number(input.dueDay);if(!Number.isInteger(row.dueDay)||row.dueDay<1||row.dueDay>31)throw Error('Choose a due day from 1–31.');
+  row.payMethod=input.payMethod==='auto'?'auto':'manual';
+  for(const key of ['startMonth','endMonth']){const value=String(input[key]??old[key]??'');if(value&&!/^202[67]-(0[1-9]|1[0-2])$/.test(value))throw Error('Use YYYY-MM for start and end months.');row[key]=value;}
+  if(row.endMonth&&row.startMonth>row.endMonth)throw Error('End month must follow start month.');
+ }else if(collection==='income'){
+  row.schedule=input.schedule||old.schedule||'manual';if(!['monthly','biweekly','semi-monthly-15-30','manual'].includes(row.schedule))throw Error('Choose a supported income schedule.');
+  row.startDate=validDate(input.startDate||old.startDate);row.dueDay=Number(input.dueDay||old.dueDay||1);if(!Number.isInteger(row.dueDay)||row.dueDay<1||row.dueDay>31)throw Error('Choose a valid income day.');
+ }else row.date=validDate(input.date||old.date);
+ const next={...data,[collection]:data[collection].map(r=>r.id===id?row:r)};
+ // Migrate occurrence keys when repricing a source so its saved overrides and paid flags remain attached.
+ if(cents(row.amount)!==cents(old.amount)){const s=calendarState(data),before=projection(data).flatMap(d=>d.items).filter(r=>r.sourceId===id);for(const original of before){const parts=original.originalKey.split('|');parts[parts.length-1]=String((Number(parts.at(-1))<0?-1:1)*Math.abs(row.amount));const key=parts.join('|');for(const map of ['dateAdjustments','amountAdjustments','notesAdjustments','completed']){if(Object.prototype.hasOwnProperty.call(s[map],original.originalKey))s[map][key]=s[map][original.originalKey];}}return applyCalendarStatePatch(next,{baseRevision:s.revision,calendarState:s});}
+ return next;
+}
+function suggestions(data,date,floor){const s=calendarState(data),days=projection(data),rows=days.flatMap(d=>d.items);const list=[...recommendations.recommendAhead(rows,days,date,120,floor,s.recommendationPreferences),...recommendations.recommend(rows,{days:days.filter(d=>d.date.startsWith(date.slice(0,7)))},date,floor,s.recommendationPreferences)];return [...new Map(list.filter(c=>!rows.some(r=>r.name===c.name&&r.iso===c.from&&s.completed[r.originalKey])).map(c=>[JSON.stringify(c),c])).values()].slice(0,8);}
+function workspace(data,legacy,date=today()){
+ const s=calendarState(data,legacy),days=projection(data),payIds=new Set((data.income||[]).filter(r=>r.active!==false).map(r=>r.id));
+ const next=days.find(d=>d.date>=date&&d.items.some(r=>r.amount>0&&payIds.has(r.sourceId)&&(d.date>date||!s.completed[r.originalKey])));
+ const until=next?engine.addDays(next.date,-1):engine.addDays(date,13),window=days.filter(d=>d.date>=date&&d.date<=until),low=window.reduce((a,b)=>!a||b.ending<a.ending?b:a,null);
+ const floor=Number(s.recommendationPreferences?.mobileFloor?.value??950);
+ return {revision:s.revision,sources:sources(data),history:history.entries(data).slice().reverse().map(({id,label,at,undone})=>({id,label,at,undone:!!undone})),floor,
+ payday:{nextDate:next?.date||null,through:window.at(-1)?.date||date,income:window.flatMap(d=>d.items).filter(r=>r.amount>0).reduce((a,r)=>a+r.amount,0),outflow:-window.flatMap(d=>d.items).filter(r=>r.amount<0).reduce((a,r)=>a+r.amount,0),lowest:low?.ending??days.find(d=>d.date===date)?.beginning??0,lowestDate:low?.date||date,paydayToday:next?.date===date},viewOnly:false};
+}
+function fingerprint(data){return crypto.createHash('sha256').update(JSON.stringify(data)).digest('hex');}
+function register(app,{readBills,readCompleted,writeBills,currentDate=today}){
+ function route(path,fn,read=false){app[read?'get':'post']('/api/mobile/'+path,(req,res)=>{res.setHeader('Cache-Control','no-store');if(!read&&req.billsosSession.role!=='owner')return res.status(403).json({error:'View only access cannot make changes.'});try{const data=readBills(),legacy=readCompleted(),input=req.body||{};if(!read&&!['plan-expense'].includes(path)&&input.revision!==calendarState(data,legacy).revision)return res.status(409).json({error:'The calendar changed. Refresh and review before saving.'});if(!read&&!['plan-expense'].includes(path)&&input.sourceVersion!==(data.updatedAt||null))return res.status(409).json({error:'Schedules changed on another device. Refresh and review before saving.'});res.json(fn(data,legacy,input,req));}catch(e){res.status(400).json({error:e.message});}});}
+ function save(data,next,label,legacy){const bumped=calendarState(next).revision===calendarState(data).revision?applyCalendarStatePatch(next,{baseRevision:calendarState(data).revision,calendarState:calendarState(next,legacy)}):next;return {...snapshot(writeBills(history.record(data,bumped,label,legacy)),legacy),viewOnly:false};}
+ route('workspace',(data,legacy,_,req)=>({...workspace(data,legacy,currentDate()),viewOnly:req.billsosSession.role!=='owner'}),true);
+ route('suggestions',(data,_,__,req)=>({choices:suggestions(data,currentDate(),Math.min(2000,Math.max(0,(req.query.floor==null?950:Number(req.query.floor)))))}),true);
+ route('occurrence-preview',(data,legacy,input)=>({fingerprint:fingerprint(data),impact:impact(data,editOccurrence(data,input,legacy),currentDate())}));
+ route('occurrence',(data,legacy,input)=>{if(input.fingerprint!==fingerprint(data))throw Error('Preview the current calendar impact again before saving.');return save(data,editOccurrence(data,input,legacy),'Edited '+rowFor(data,input.id).name,legacy);});
+ route('source',(data,legacy,input)=>save(data,editSource(data,input),'Updated '+((data[input.collection]||[]).find(r=>r.id===input.id)?.name||'schedule'),legacy));
+ route('income',(data,legacy,input)=>{const name=String(input.name||'').trim(),requestId=String(input.requestId||'');if(!name||name.length>100||!/^[a-f0-9-]{36}$/i.test(requestId))throw Error('Enter an income name.');const date=validDate(input.date),amount=money(input.amount),id='mobile-income-'+requestId;const old=(data.oneTimeEvents||[]).find(r=>r.id===id);if(old){if(old.name!==name||old.date!==date||old.amount!==amount)throw Error('This submission already has different saved details.');return {...snapshot(data,legacy),viewOnly:false};}return save(data,{...data,oneTimeEvents:[...(data.oneTimeEvents||[]),{id,name,date,amount,type:'income',category:'Income',notes:String(input.notes||'').slice(0,1000)}]},'Added '+name,legacy);});
+ route('floor',(data,legacy,input)=>{const value=Number(input.floor);if(!Number.isFinite(value)||value<0||value>2000)throw Error('Choose a cushion from $0–$2,000.');return save(data,applyCalendarStatePatch(data,{baseRevision:input.revision,calendarState:{...calendarState(data,legacy),recommendationPreferences:{...calendarState(data,legacy).recommendationPreferences,mobileFloor:{value,updatedAt:new Date().toISOString()}}}}),'Changed cash cushion',legacy);});
+ route('accept',(data,legacy,input)=>save(data,accept(data,{choice:input.choice},currentDate(),legacy).data,'Applied payment suggestion',legacy));
+ route('undo',(data,legacy,input)=>({...snapshot(writeBills(history.undo(data,input.id)),legacy),viewOnly:false}));
+ route('plan-expense',(data,_,input)=>{const start=validDate(input.start),end=validDate(input.end),amount=money(input.amount);if(start<currentDate()||end<start||end>engine.addDays(start,119))throw Error('Choose a window of up to 120 future days.');return {choices:recommendations.planExpense(projection(data),amount,start,end,120,false),revision:calendarState(data).revision,sourceVersion:data.updatedAt||null};});
+ route('plan-expense/save',(data,legacy,input)=>{const date=validDate(input.date),amount=money(input.amount);if(date<currentDate())throw Error('Choose a future payment date.');const item=newCalendarItem({...input,kind:'expense'});if((data.oneTimeEvents||[]).some(r=>r.id===item.row.id))return {...snapshot(data,legacy),viewOnly:false};return save(data,{...data,oneTimeEvents:[...(data.oneTimeEvents||[]),item.row]},'Scheduled '+item.row.name,legacy);});
+}
+module.exports={register,editOccurrence,editSource,workspace,impact,suggestions};

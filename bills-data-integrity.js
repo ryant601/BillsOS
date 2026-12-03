@@ -122,6 +122,8 @@ function mergeSystemRow(existingRow, incomingRow, options = {}) {
   };
   const mergedState = mergeCalendarState(currentState, incomingState, options);
   const rules = { ...currentRules, ...incomingRules };
+  // The mobile undo journal is server-owned; a cached full Control Center save cannot replace it.
+  if (currentRules.mobileHistory) rules.mobileHistory = currentRules.mobileHistory;
   rules.calendarState = mergedState;
   rules.dateAdjustments = mergedState.dateAdjustments;
   rules.amountAdjustments = mergedState.amountAdjustments;

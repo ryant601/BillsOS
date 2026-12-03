@@ -1,5 +1,6 @@
 'use strict';
 const {projection}=require('./credit-card-manager');
+const history=require('./mobile-history');
 const crypto=require('node:crypto');
 const {applyCalendarStatePatch,cleanCalendarState,findSystemRow}=require('./bills-data-integrity');
 function calendarState(data,legacy={}) {
@@ -19,8 +20,8 @@ function applyWebCompletion(data,completed,legacy={}) {
 function snapshot(data,legacy={}) {
  const state=calendarState(data,legacy);
  const days=projection(data).map(day=>({date:day.date,beginning:day.beginning,ending:day.ending,
-  items:day.items.filter(row=>row.type!=='balance-opening-adjustment').map(row=>({id:row.originalKey,name:row.name,amount:row.amount,completed:!!state.completed[row.originalKey],canComplete:true}))}));
- return {revision:state.revision,generatedAt:new Date().toISOString(),through:days.at(-1)?.date,days};
+  items:day.items.filter(row=>row.type!=='balance-opening-adjustment').map(row=>({id:row.originalKey,name:row.name,amount:row.amount,completed:!!state.completed[row.originalKey],canComplete:true,notes:state.notesAdjustments[row.originalKey]?.notes??row.notes??'',date:day.date,sourceId:row.sourceId||null,incomeSource:(data.income||[]).some(i=>i.id===row.sourceId)}))}));
+ return {sourceVersion:data.updatedAt||null,revision:state.revision,generatedAt:new Date().toISOString(),through:days.at(-1)?.date,days};
 }
 function newCalendarItem(input) {
  input=input || {};
@@ -69,7 +70,7 @@ function register(app,{readBills,readCompleted,writeBills}) {
    const field=item.kind==='bill'?'bills':'oneTimeEvents';
    const next={...data,[field]:[...(data[field] || []),item.row]};
    // Increment the same calendar revision used by both clients, preserving all maps.
-   const saved=writeBills(applyCalendarStatePatch(next,{baseRevision:state.revision,calendarState:state}));
+   const saved=writeBills(history.record(data,applyCalendarStatePatch(next,{baseRevision:state.revision,calendarState:state}),'Added '+item.row.name,legacy));
    res.json({...snapshot(saved,legacy),viewOnly:false});
   }catch(_){res.status(500).json({error:'Could not confirm this item. Refresh and retry; repeated saves do not add duplicates.'});}
  });
@@ -84,7 +85,7 @@ function register(app,{readBills,readCompleted,writeBills}) {
    const rows=snapshot(data,readCompleted()).days.flatMap(day=>day.items).filter(row=>row.id===id);
    if(rows.length!==1 || !rows[0].canComplete)return res.status(400).json({error:'This payment is no longer available. Refresh the calendar.'});
    // Patch one flag into the latest complete state; never replace other devices’ edits.
-   const saved=writeBills(applyCalendarStatePatch(data,{baseRevision:state.revision,calendarState:{...state,completed:{...state.completed,[id]:completed?1:0}}}));
+   const saved=writeBills(history.record(data,applyCalendarStatePatch(data,{baseRevision:state.revision,calendarState:{...state,completed:{...state.completed,[id]:completed?1:0}}}),'Changed paid status: '+rows[0].name,readCompleted()));
    res.json({...snapshot(saved,readCompleted()),viewOnly:false});
   }catch(_){res.status(500).json({error:'Payment was not confirmed. Refresh before retrying.'});}
  });
