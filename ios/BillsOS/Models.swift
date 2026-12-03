@@ -31,12 +31,14 @@ extension Double {
     var dollars: String { formatted(.currency(code: "USD")) }
 }
 enum Dates {
-    static var today: String {
+    static var today: String { iso(Date()) }
+    static func iso(_ date: Date) -> String {
         let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = TimeZone(identifier: "America/New_York")
+        formatter.locale = Locale(identifier:"en_US_POSIX")
+        formatter.calendar = Calendar(identifier:.gregorian)
+        formatter.timeZone = TimeZone(identifier:"America/New_York")
         formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.string(from: Date())
+        return formatter.string(from:date)
     }
     static func label(_ iso: String) -> String {
         let formatter = DateFormatter()
@@ -76,4 +78,21 @@ struct NewItemInput: Encodable {
     let payMethod: String
     let notes: String
     var revision: Int = 0
+}
+
+
+struct WeekWindow {
+    let start: String
+    let end: String
+    init(containing date: Date = Date()) {
+        var calendar = Calendar(identifier:.gregorian)
+        calendar.timeZone = TimeZone(identifier:"America/New_York")!
+        let day = calendar.startOfDay(for:date)
+        let sunday = calendar.date(byAdding:.day,value:1-calendar.component(.weekday,from:day),to:day)!
+        let saturday = calendar.date(byAdding:.day,value:6,to:sunday)!
+        start = Dates.iso(sunday)
+        end = Dates.iso(saturday)
+    }
+    func contains(_ date: String) -> Bool { date >= start && date <= end }
+    var label: String { "\(Dates.label(start)) – \(Dates.label(end))" }
 }

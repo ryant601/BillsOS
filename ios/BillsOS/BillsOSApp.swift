@@ -70,7 +70,7 @@ struct WorkspaceView: View {
     @EnvironmentObject private var store: BillsStore
     var body: some View {
         TabView {
-            DashboardView().tabItem { Label("Today",systemImage:"house.fill") }
+            DashboardView().tabItem { Label("This Week",systemImage:"calendar.badge.clock") }
             PaymentCalendarView().tabItem { Label("Calendar",systemImage:"calendar") }
             SettingsView().tabItem { Label("More",systemImage:"slider.horizontal.3") }
         }
@@ -92,7 +92,13 @@ struct StatusBanner: View {
 }
 struct DashboardView: View {
     @EnvironmentObject private var store: BillsStore
-    private var future: [CashDay] { store.snapshot?.days.filter { store.demo || $0.date >= Dates.today } ?? [] }
+    private var week: WeekWindow {
+        let date = store.demo ? ISO8601DateFormatter().date(from:"2027-03-10T12:00:00Z")! : Date()
+        return WeekWindow(containing:date)
+    }
+    private var weekDays: [CashDay] { store.snapshot?.days.filter { week.contains($0.date) } ?? [] }
+    private var weekItems: [CashDay] { weekDays.filter { !$0.items.isEmpty } }
+    private var remainingDays: [CashDay] { weekDays.filter { store.demo || $0.date >= Dates.today } }
     var body: some View {
         NavigationStack {
             ZStack {
@@ -100,33 +106,35 @@ struct DashboardView: View {
                 ScrollView {
                     VStack(alignment:.leading,spacing:20) {
                         StatusBanner()
-                        if let day = future.first {
+                        if let day = weekDays.last {
                             Panel {
-                                Text(store.demo ? "SAMPLE OUTLOOK" : "TODAY’S OUTLOOK").font(.caption.bold()).tracking(2).foregroundStyle(Theme.mint)
+                                Text(store.demo ? "SAMPLE WEEK" : "THIS WEEK").font(.caption.bold()).tracking(2).foregroundStyle(Theme.mint)
+                                Text(week.label).font(.subheadline).foregroundStyle(.secondary)
                                 Text(day.ending.dollars).font(.system(size:42,weight:.bold)).minimumScaleFactor(0.5).lineLimit(1)
-                                Text("Projected end of \(Dates.label(day.date))").foregroundStyle(.secondary)
+                                Text("Projected cash at end of \(Dates.label(day.date))").foregroundStyle(.secondary)
                                 Text("Calendar forecast · not a bank balance").font(.caption).foregroundStyle(.secondary)
                             }
-                            if let low = future.prefix(14).min(by:{$0.ending < $1.ending}) {
+                            if let low = remainingDays.min(by:{$0.ending < $1.ending}) {
                                 Panel {
-                                    Label("Next 14 days",systemImage:"waveform.path.ecg").font(.headline)
+                                    Label("Rest of this week",systemImage:"waveform.path.ecg").font(.headline)
                                     Text("Lowest projected cash: \(low.ending.dollars)").foregroundStyle(low.ending < 0 ? Theme.coral : Theme.mint)
                                     Text(Dates.label(low.date)).font(.footnote).foregroundStyle(.secondary)
                                 }
                             }
-                            Text("Upcoming payments").font(.title2.bold())
-                            ForEach(Array(future.filter{!$0.items.filter{$0.amount < 0 && !$0.completed}.isEmpty}.prefix(5))) { day in
+                            Text("This week’s items").font(.title2.bold())
+                            if weekItems.isEmpty { Text("No calendar items this week.").foregroundStyle(.secondary) }
+                            ForEach(weekItems) { day in
                                 Panel {
                                     Text(Dates.label(day.date)).font(.headline)
-                                    ForEach(day.items.filter{$0.amount < 0 && !$0.completed}) { payment in PaymentRow(payment:payment) }
+                                    ForEach(day.items) { payment in PaymentRow(payment:payment) }
                                 }
                             }
                         } else if store.snapshot != nil {
-                            ContentUnavailableView("No forecast available",systemImage:"calendar.badge.exclamationmark",description:Text("Refresh, or review the forecast range on the website."))
+                            ContentUnavailableView("No forecast available",systemImage:"calendar.badge.exclamationmark",description:Text("No forecast is available for this week. Open Calendar to review another month."))
                         } else { ProgressView("Loading your calendar…").frame(maxWidth:.infinity) }
                     }.padding(20)
                 }.refreshable { await store.refresh() }
-            }.navigationTitle("BillsOS")
+            }.navigationTitle("This Week")
             .toolbar { ToolbarItem(placement:.topBarTrailing) { AddItemMenu() } }
         }
     }

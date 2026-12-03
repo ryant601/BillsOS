@@ -5,9 +5,9 @@ Open `BillsOS.xcodeproj` on a Mac with Xcode. Target: iOS 17+, SwiftUI, no third
 ## Included
 
 - Native login using the same BillsOS username/password; the session cookie is stored in the device Keychain. Passwords are never saved by the app.
-- Today: projected daily ending cash, the next 14 days’ low, upcoming payments.
+- This Week: Sunday–Saturday date range in New York time, projected week-end cash, the remaining week’s low, and all current-week calendar items (including income and already completed items). No next-week rows are included.
 - Calendar: month picker, projected month end, payment/income rows and paid/unpaid checkoffs.
-- Add menu on Today and Calendar: native one-time expense and monthly bill forms with name, amount, first/payment date, category, payment method and notes. Saved entries update the shared forecast and web Control Center. Repeated submissions are deduplicated; stale revisions keep the form details available for refresh/retry.
+- Add menu on This Week and Calendar: native one-time expense and monthly bill forms with name, amount, first/payment date, category, payment method and notes. Saved entries update the shared forecast and web Control Center. Repeated submissions are deduplicated; stale revisions keep the form details available for refresh/retry.
 - Household app icon with a dollar sign on each figure, supplied as an opaque 1024px AppIcon asset.
 - Read-only demo available without a login, with clearly marked fictional data.
 - Pull to refresh and refresh when the app becomes active. Server version conflicts require refresh before retrying; no silent offline writes.
@@ -30,7 +30,7 @@ Apple setup references:
 
 ## Validation
 
-The GitHub Actions workflow builds the app for the simulator on macOS without a signing identity. This is a compilation check, not a device or TestFlight release. Backend behavior is covered by `test/mobile-api.test.js`; run `npm test` at the repo root. The Linux development workspace cannot run Xcode or the iOS simulator.
+The GitHub Actions workflow builds the app for the simulator on macOS without a signing identity. This is a compilation check, not a device or TestFlight release. Weekly date-boundary checks run via `ios/Tests/WeekWindowTests.swift` in the macOS workflow before the app build. Backend behavior is covered by `test/mobile-api.test.js`; run `npm test` at the repo root. The Linux development workspace cannot run Xcode or the iOS simulator.
 
 Before a beta release: validate live login/logout/session expiry on a device, compare projections with the website, verify payment flags in both directions, test background/foreground and failed requests, and test Dynamic Type/VoiceOver on small and large iPhones. Choose the owner’s signing team, and complete Apple’s distribution setup. TestFlight distribution requires an Apple Developer Program team. No signed build or App Store submission is created here.
 
