@@ -85,3 +85,11 @@ test('legacy income anchors and one-time date aliases are normalized without dup
  const after=api.editSource(data,{collection:'oneTimeEvents',id:'legacy-expense',date:'2026-12-06',amount:10});
  const rows=snapshot(after).days.flatMap(d=>d.items).filter(r=>r.sourceId==='legacy-expense');assert.equal(rows.length,1);assert.equal(rows[0].date,'2026-12-06');
 });
+test('retrying a planned expense cannot duplicate it or silently accept different details',()=>{
+ let data=fixture();const routes=new Map();api.register({get(p,f){routes.set(p,f);},post(p,f){routes.set(p,f);}},{readBills:()=>structuredClone(data),readCompleted:()=>({}),writeBills:s=>(data=s),currentDate:()=> '2026-12-03'});
+ const call=body=>{const res={code:200,setHeader(){},status(n){this.code=n;return this;},json(v){this.value=v;}};routes.get('/api/mobile/plan-expense/save')({body,billsosSession:{role:'owner'}},res);return res;};
+ const input={name:'Planned expense',requestId:'d6fa60a7-d5e5-4c08-a979-de82795860f2',date:'2026-12-20',amount:25,revision:0,sourceVersion:null};
+ assert.equal(call(input).code,200);input.revision=calendarState(data).revision;
+ assert.equal(call(input).code,200);assert.equal(call({...input,amount:30}).code,400);
+ assert.equal(data.oneTimeEvents.filter(r=>r.name===input.name).length,1);
+});
