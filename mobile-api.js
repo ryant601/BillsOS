@@ -4,7 +4,16 @@ const {applyCalendarStatePatch,cleanCalendarState,findSystemRow}=require('./bill
 function calendarState(data,legacy={}) {
  const row=findSystemRow(data);let rules={};
  if(row){try{rules=JSON.parse(row.notes||'{}');}catch(_){throw new Error('Calendar settings could not be read');}}
- return cleanCalendarState({...rules.calendarState,completed:rules.calendarState?.completed || legacy});
+ const saved = rules.calendarState || rules;
+ return cleanCalendarState({...saved,completed:saved.completed || legacy});
+}
+function completionSnapshot(data,legacy={}) {
+ const state=calendarState(data,legacy.completed || {});
+ return {completed:state.completed,updatedAt:state.updatedAt || legacy.updatedAt || null};
+}
+function applyWebCompletion(data,completed,legacy={}) {
+ const state=calendarState(data,legacy);
+ return applyCalendarStatePatch(data,{baseRevision:state.revision,calendarState:{...state,completed}});
 }
 function snapshot(data,legacy={}) {
  const state=calendarState(data,legacy);
@@ -33,4 +42,4 @@ function register(app,{readBills,readCompleted,writeBills}) {
   }catch(_){res.status(500).json({error:'Payment was not confirmed. Refresh before retrying.'});}
  });
 }
-module.exports={register,snapshot,calendarState};
+module.exports={register,snapshot,calendarState,completionSnapshot,applyWebCompletion};

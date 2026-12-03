@@ -80,10 +80,7 @@ function writeJsonFile(filePath, payload) {
 
 function readCheckmarks() {
   const parsed = readJsonFile(CHECKMARK_FILE, { completed: {}, updatedAt: null });
-  return {
-    completed: parsed && typeof parsed.completed === "object" && !Array.isArray(parsed.completed) ? parsed.completed : {},
-    updatedAt: parsed.updatedAt || null
-  };
+  return require('./mobile-api').completionSnapshot(readBillsData(), parsed);
 }
 
 function writeCheckmarks(completed) {
@@ -91,7 +88,12 @@ function writeCheckmarks(completed) {
   Object.keys(completed || {}).forEach(key => {
     if (completed[key]) clean[key] = 1;
   });
-  return writeJsonFile(CHECKMARK_FILE, { completed: clean, updatedAt: new Date().toISOString() });
+  const current = readBillsData();
+  const saved = writeBillsData(require('./mobile-api').applyWebCompletion(current, clean, readCheckmarks().completed));
+  writeReadonlySnapshot(saved);
+  // Retain the legacy export for older readers, while both apps use calendar state.
+  writeJsonFile(CHECKMARK_FILE, { completed: clean, updatedAt: new Date().toISOString() });
+  return readCheckmarks();
 }
 
 function normalizeBillsData(input) {
