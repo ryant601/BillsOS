@@ -28,7 +28,8 @@
     var sentVersion=changeVersion,succeeded=false;
     setStatus('Syncing…');
     try{
-      var r=await fetch('/api/bills/calendar-state',{method:'PATCH',headers:{'Content-Type':'application/json'},credentials:'same-origin',keepalive:!!keepalive,body:JSON.stringify({baseRevision:lastRevision,calendarState:clean(next)})});
+      var outbound=clean(next);delete outbound.completed;
+      var r=await fetch('/api/bills/calendar-state',{method:'PATCH',headers:{'Content-Type':'application/json'},credentials:'same-origin',keepalive:!!keepalive,body:JSON.stringify({baseRevision:lastRevision,calendarState:outbound})});
       if(!r.ok)throw new Error('HTTP '+r.status);
       var data=await r.json(),remote=cloudState(data);
       lastRevision=remote.revision;
@@ -60,7 +61,7 @@
       if(changed&&initial&&document.querySelector('.month-panel,.cal'))setTimeout(function(){location.reload()},80)
     }catch(e){initialized=true;setStatus('Offline')}
   }
-  function installStorageGuard(){if(window.__billsosSyncV2Guard)return;window.__billsosSyncV2Guard=true;var original=Storage.prototype.setItem;Storage.prototype.setItem=function(key,value){var result=original.apply(this,arguments);if(this===localStorage&&!suppress&&(key===DATE_KEY||key===AMOUNT_KEY||key===NOTES_KEY||key===DONE_KEY)){rememberPending();schedulePush()}return result}}
+  function installStorageGuard(){if(window.__billsosSyncV2Guard)return;window.__billsosSyncV2Guard=true;var original=Storage.prototype.setItem;Storage.prototype.setItem=function(key,value){var result=original.apply(this,arguments);if(this===localStorage&&!suppress&&(key===DATE_KEY||key===AMOUNT_KEY||key===NOTES_KEY)){rememberPending();schedulePush()}return result}}
   function start(){installStorageGuard();restorePending();reconcile(true);clearInterval(pullTimer);pullTimer=setInterval(function(){if(!document.hidden)reconcile(false)},5000)}
   window.BillsOSForceThisDeviceSync=function(){if(!initialized)return Promise.resolve(false);dirty=true;return postState(localState(),false)};
   window.addEventListener('focus',function(){setTimeout(function(){reconcile(false)},80)});

@@ -173,7 +173,7 @@ function applyCalendarStatePatch(existing, request, now) {
   const previousNotes = cleanCalendarState(readRules(current).calendarState).notesAdjustments;
   const requestedState = object(request && request.calendarState);
   const merged = mergeSystemRow(current, null, {
-    calendarState: { ...requestedState, notesAdjustments: Object.prototype.hasOwnProperty.call(requestedState, 'notesAdjustments') ? requestedState.notesAdjustments : previousNotes },
+    calendarState: { ...requestedState, completed: Object.prototype.hasOwnProperty.call(requestedState, 'completed') ? requestedState.completed : cleanCalendarState(readRules(current).calendarState).completed, notesAdjustments: Object.prototype.hasOwnProperty.call(requestedState, 'notesAdjustments') ? requestedState.notesAdjustments : previousNotes },
     baseRevision: request && request.baseRevision,
     incrementRevision: true,
     now

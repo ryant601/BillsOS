@@ -179,6 +179,11 @@ struct PaymentCalendarView: View {
                     }.padding(20)
                 }.refreshable { await store.refresh() }
             }.navigationTitle("Calendar")
+            .toolbar {
+                ToolbarItem(placement:.topBarTrailing) {
+                    Button { Task { await store.refresh() } } label: { Label("Refresh calendar",systemImage:"arrow.clockwise") }
+                }
+            }
             .onAppear { selectMonth() }
             .onChange(of:months) { _ in selectMonth() }
         }

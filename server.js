@@ -83,11 +83,12 @@ function readCheckmarks() {
   return require('./mobile-api').completionSnapshot(readBillsData(), parsed);
 }
 
-function writeCheckmarks(completed) {
-  const clean = {};
+function writeCheckmarks(completed, changes) {
+  const clean = { ...readCheckmarks().completed };
   Object.keys(completed || {}).forEach(key => {
     if (completed[key]) clean[key] = 1;
   });
+  Object.keys(changes || {}).forEach(key => { clean[key] = changes[key] ? 1 : 0; });
   const current = readBillsData();
   const saved = writeBillsData(require('./mobile-api').applyWebCompletion(current, clean, readCheckmarks().completed));
   writeReadonlySnapshot(saved);
@@ -379,11 +380,13 @@ app.get("/api/checkmarks", (_req, res) => {
 
 app.post("/api/checkmarks", (req, res) => {
   try {
-    const completed = req.body && req.body.completed;
-    if (!completed || typeof completed !== "object" || Array.isArray(completed)) {
-      return res.status(400).json({ error: "Expected { completed: object }" });
+    const {completed, changes} = req.body || {};
+    if (changes != null) {
+      if (typeof changes !== 'object' || Array.isArray(changes) || Object.keys(changes).length !== 1 || Object.entries(changes).some(([key,value]) => key.length > 600 || typeof value !== 'boolean')) return res.status(400).json({error:'Expected one payment status change.'});
+    } else if (!completed || typeof completed !== 'object' || Array.isArray(completed)) {
+      return res.status(400).json({error:'Expected payment status changes.'});
     }
-    res.json(writeCheckmarks(completed));
+    res.json(writeCheckmarks(completed, changes));
   } catch (_err) {
     res.status(500).json({ error: "Could not save checkmarks" });
   }
@@ -415,7 +418,11 @@ app.post("/api/bills", (req, res) => {
 app.patch("/api/bills/calendar-state", (req, res) => {
   try {
     const current = readBillsData();
-    const saved = writeBillsData(applyCalendarStatePatch(current, req.body));
+    // Payment flags use the change-only checkmark endpoint. Older full-state
+    // browser syncs must not erase flags saved by the phone.
+    const calendarState = { ...(req.body.calendarState || {}) };
+    delete calendarState.completed;
+    const saved = writeBillsData(applyCalendarStatePatch(current, {...req.body, calendarState}));
     const exported = writeReadonlySnapshot(saved);
     res.json({ ...saved, revision: exported.revision, readonlyGeneratedAt: exported.generatedAt });
   } catch (_err) {
