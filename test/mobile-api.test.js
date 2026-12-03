@@ -47,3 +47,26 @@ test('web checkmark reader sees native Planet Networks checkoff and native sees 
  assert.equal(completionSnapshot(data,legacy).completed['older paid item'],1);
  assert.equal(completionSnapshot(data,{completed:{...legacy.completed,[id]:1}}).completed[id],undefined);
 });
+
+test('every displayed calendar item can be checked without changing projected cash',()=>{
+ let data=fixture();
+ data.oneTimeEvents.push(
+  {id:'tickpick',name:'Tickpick #3',date:'2026-12-02',amount:-90,type:'adjustment'},
+  {id:'kalahari',name:'Kalahari',date:'2026-12-02',amount:-120,type:'balance-correction'},
+  {id:'payday',name:'Payday',date:'2026-12-02',amount:1000,type:'income'},
+  {id:'transfer',name:'Savings transfer',date:'2026-12-02',amount:-50,type:'transfer'}
+ );
+ const before=snapshot(data),rows=before.days.find(day=>day.date==='2026-12-02').items;
+ assert.equal(rows.length,4);assert.ok(rows.every(row=>row.canComplete));
+ const routes=new Map();register({get(p,f){routes.set(p,f);},post(p,f){routes.set(p,f);}},{readBills:()=>data,readCompleted:()=>({}),writeBills:s=>{data=s;return s;}});
+ let revision=before.revision;
+ for(const row of rows){
+  const res={code:200,setHeader(){},status(code){this.code=code;return this;},json(value){this.value=value;}};
+  routes.get('/api/mobile/completion')({body:{id:row.id,completed:true,revision},billsosSession:{role:'owner'}},res);
+  assert.equal(res.code,200);revision=res.value.revision;
+  assert.equal(res.value.days.find(day=>day.date==='2026-12-02').items.find(item=>item.id===row.id).completed,true);
+ }
+ const after=snapshot(data);
+ assert.deepEqual(after.days.map(day=>day.ending),before.days.map(day=>day.ending));
+ assert.ok(after.days.find(day=>day.date==='2026-12-02').items.every(row=>row.completed));
+});

@@ -18,7 +18,7 @@ function applyWebCompletion(data,completed,legacy={}) {
 function snapshot(data,legacy={}) {
  const state=calendarState(data,legacy);
  const days=projection(data).map(day=>({date:day.date,beginning:day.beginning,ending:day.ending,
-  items:day.items.filter(row=>row.type!=='balance-opening-adjustment').map(row=>({id:row.originalKey,name:row.name,amount:row.amount,completed:!!state.completed[row.originalKey],canComplete:row.amount<0 && row.type!=='balance-correction'}))}));
+  items:day.items.filter(row=>row.type!=='balance-opening-adjustment').map(row=>({id:row.originalKey,name:row.name,amount:row.amount,completed:!!state.completed[row.originalKey],canComplete:true}))}));
  return {revision:state.revision,generatedAt:new Date().toISOString(),through:days.at(-1)?.date,days};
 }
 function register(app,{readBills,readCompleted,writeBills}) {
