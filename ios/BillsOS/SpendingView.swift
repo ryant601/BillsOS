@@ -137,6 +137,7 @@ struct SpendingView: View {
                     HStack(spacing:4) { Image(systemName:fresh ? "checkmark.circle" : "clock"); Text("Retrieved"); Text(date,style:.relative); Text("ago") }.font(.caption).foregroundStyle(.secondary)
                 }
             }.frame(maxWidth:.infinity,alignment:.leading)
+            lastTransferCard
             if !connection["lastError"].text.isEmpty { Text(connection["lastError"].text).font(.footnote).foregroundStyle(Theme.coral) }
             if connection["updateStatus"].text == "NOT_READY" { Text("Your initial history is still arriving. Sync again shortly.").font(.footnote).foregroundStyle(.secondary) }
             Divider()
@@ -168,6 +169,30 @@ struct SpendingView: View {
                 }.buttonStyle(.plain)
             } else if account["authorized"].flag && !fresh { Text("Sync for a recent balance before using a daily guide.").font(.caption).foregroundStyle(.secondary) }
         }
+    }
+    private var lastTransferCard: some View {
+        VStack(alignment:.leading,spacing:10) {
+            HStack {
+                Label("Last transfer received",systemImage:"arrow.down.circle.fill").font(.subheadline.bold()).foregroundStyle(Theme.mint)
+                Spacer()
+                if data["latestFunding"] != .null { Text("Posted").font(.caption2.bold()).padding(.horizontal,8).padding(.vertical,4).background(Theme.mint.opacity(0.14),in:Capsule()) }
+            }
+            if data["latestFunding"] != .null {
+                Text(SpendingFunding.postedDate(data["latestFunding"]["date"].text)).font(.title3.bold()).fixedSize(horizontal:false,vertical:true)
+                HStack(alignment:.firstTextBaseline) {
+                    Text(dollars(data["latestFunding"]["amountCents"]).dollars).font(.title2.bold()).monospacedDigit()
+                    Spacer()
+                    Text(SpendingFunding.age(of:data["latestFunding"]["date"].text,today:data["today"].text.isEmpty ? Dates.today : data["today"].text)).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.mint)
+                }
+                Text(data["latestFunding"]["merchant"].text).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Text("Latest posted transfer into this account · bank-posted date").font(.caption2).foregroundStyle(.secondary)
+            } else {
+                Text("No posted incoming transfer in the imported history.").font(.subheadline).foregroundStyle(.secondary)
+            }
+        }.padding(16).frame(maxWidth:.infinity,alignment:.leading)
+        .background(Theme.mint.opacity(0.08),in:RoundedRectangle(cornerRadius:18))
+        .overlay(RoundedRectangle(cornerRadius:18).stroke(Theme.mint.opacity(0.25)))
+        .accessibilityElement(children:.combine)
     }
     private var periodPicker: some View {
         VStack(alignment:.leading,spacing:12) {

@@ -1,5 +1,11 @@
 # BillsOS developer handoff
 
+## December 4, 2026: Last spending transfer and fuel classification
+
+The Spending balance card now highlights Last transfer received with full weekday/date/year, posted amount, relative age and bank description. This is the latest active, posted incoming transfer for the selected bank account across imported history, regardless of the selected chart period. `latestFunding` is independent of the period-specific `funding` anchor; pending/removed transfers, outgoing transfers and future-dated rows cannot become the latest received transfer. The label uses the bank-posted date, not an inferred initiation timestamp. Missing history has an explicit empty state. Next planned funding remains separately labeled as a calendar plan.
+
+The owner specified that whole-dollar purchases at QuickChek (including QuickCheck/Quick Chek spellings), Wawa and 7-Eleven (including 7/11) are Fuel. The category is derived for existing and future positive purchase rows, including pending holds, and does not alter provider data. Manual userCategory values take priority; fractional-dollar purchases, credits and transfers are not inferred as Fuel by this rule. The rule affects dashboard categories and drilldowns consistently.
+
 ## December 4, 2026: Spending is a primary tab
 
 The owner confirmed the real bank connection and imported transactions. The iPhone now has five tabs: This Week, Calendar, Spending, Debt, Manage. More's settings/tools are accessible via Manage's gear. Browser returns select Spending. SpendingView is a card dashboard with bank-reported availability and freshness, next planned calendar funding, an optional protected-cushion daily guide, persisted cycle/week/month/custom periods, category/daily charts, merchants and searchable detail sheets. Bank setup is moved behind the bank icon. `bank-ledger.present` computes aggregates before the 500-row cap and filters drilldowns before that cap; it never modifies calendar state. Read `docs/BANK-INTEGRATION.md` for period, comparison, guide and stale-data semantics. Keep calendar notification raw tab identity intact and validate five-tab routing in NavigationTests.

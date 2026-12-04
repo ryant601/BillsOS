@@ -94,3 +94,21 @@ test('drilldowns filter the entire ledger before the 500-row limit and match sum
  assert.equal(present({filter:'pending'}).matchingTransactionCount,1);assert.equal(present({filter:'credits'}).matchingTransactionCount,1);assert.equal(present({filter:'transfers'}).matchingTransactionCount,1);assert.equal(present({filter:'review'}).matchingTransactionCount,1);assert.equal(present({search:'quiet'}).matchingTransactionCount,1);assert.equal(present({category:'Uncategorized'}).transactions[0].providerCategory,'UNCATEGORIZED');assert.equal(present({filter:'purchases'}).matchingTransactionCount,507);
  assert.throws(()=>present({period:'invalid'}));assert.throws(()=>present({filter:'invalid'}));
 });
+
+test('latest transfer stays current outside the selected period and excludes pending, removed and outgoing rows',()=>{
+ const changes=[tx('old-fund',-2000,{date:'2026-11-20',personal_finance_category:{primary:'TRANSFER_IN'}}),tx('latest-fund',-1800,{date:'2026-12-03',personal_finance_category:{primary:'TRANSFER_IN'}}),tx('pending-fund',-500,{pending:true,personal_finance_category:{primary:'TRANSFER_IN'}}),tx('removed-fund',-1000,{personal_finance_category:{primary:'TRANSFER_IN'}}),tx('outgoing',2000,{personal_finance_category:{primary:'TRANSFER_OUT'}})];
+ const data=ledger.applySync(fixture(),connection,update(changes,[],[{transaction_id:'removed-fund'}]),[account],'2026-12-04T15:00:00Z'),config={configured:true,environment:'sandbox'},now=new Date('2026-12-04T15:00:00Z');
+ const oldRange=ledger.present(data,config,{start:'2026-11-01',end:'2026-11-30'},now);assert.equal(oldRange.funding.date,'2026-11-20');assert.equal(oldRange.latestFunding.date,'2026-12-03');assert.equal(oldRange.latestFunding.amountCents,180000);assert.equal(oldRange.latestFunding.id,ledger.accountKey('sandbox','checking')+':latest-fund');
+ assert.equal(ledger.present(fixture(),config,{},now).latestFunding,null);
+});
+
+test('whole-dollar QuickChek, Wawa and 7-Eleven purchases count as Fuel with manual overrides preserved',()=>{
+ const names=['QUICKCHEK #123','QuickCheck','Quick Chek','WAWA 0034','7-ELEVEN','7 Eleven','7ELEVEN #20','7/11','SEVEN ELEVEN'];
+ const rows=names.map((name,i)=>tx('gas-'+i,35,{merchant_name:name,personal_finance_category:{primary:'UNCATEGORIZED'}}));
+ rows.push(tx('cents',35.25,{merchant_name:'Wawa'}),tx('other',35,{merchant_name:'Other shop'}),tx('refund',-35,{merchant_name:'Wawa'}),tx('pending',20,{merchant_name:'Wawa',pending:true}),tx('manual',20,{merchant_name:'Wawa'}),tx('bank-transfer',20,{merchant_name:'Wawa',personal_finance_category:{primary:'TRANSFER_OUT'}}));
+ const data=ledger.applySync(fixture(),connection,update(rows),[account],'2026-12-04T15:00:00Z');data.transactions.find(t=>t.providerId==='manual').userCategory='Christmas gifts';
+ const result=ledger.present(data,{configured:true,environment:'sandbox'},{},new Date('2026-12-04T15:00:00Z'));for(let i=0;i<names.length;i++){const row=result.transactions.find(t=>t.id.endsWith(':gas-'+i));assert.equal(row.category,'Fuel',names[i]);assert.equal(row.needsReview,false);}
+ for(const id of ['cents','other','refund','bank-transfer'])assert.notEqual(result.transactions.find(t=>t.id.endsWith(':'+id)).category,'Fuel',id);
+ assert.equal(result.transactions.find(t=>t.id.endsWith(':pending')).category,'Fuel');assert.equal(result.transactions.find(t=>t.id.endsWith(':manual')).category,'Christmas gifts');assert.equal(result.categories.find(c=>c.name==='Fuel').amountCents,9*3500);
+ assert.equal(data.transactions.find(t=>t.providerId==='gas-0').providerCategory,'UNCATEGORIZED','Provider data must remain intact');
+});

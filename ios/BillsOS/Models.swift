@@ -119,6 +119,19 @@ struct SpendingFunding {
         guard let a = parser.date(from:start+"T12:00:00Z"), let b = parser.date(from:end+"T12:00:00Z") else { return 0 }
         return Int((b.timeIntervalSince(a)/86400).rounded())
     }
+    static func postedDate(_ value: String) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier:"en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT:0)
+        formatter.dateFormat = "yyyy-MM-dd"
+        guard let date = formatter.date(from:value) else { return value }
+        formatter.dateFormat = "EEEE, MMM d, yyyy"
+        return formatter.string(from:date)
+    }
+    static func age(of date: String,today: String) -> String {
+        let elapsed = days(from:date,to:today)
+        return elapsed == 0 ? "Today" : elapsed == 1 ? "Yesterday" : elapsed > 1 ? "\(elapsed) days ago" : "Bank-reported date"
+    }
     static func dailyGuide(availableCents: Double?,reserve: Double,days: Int,fresh: Bool) -> Double? {
         guard fresh, let availableCents, availableCents.isFinite, reserve.isFinite, days > 0 else { return nil }
         return floor(max(0,availableCents-max(0,reserve)*100)/Double(days))/100
