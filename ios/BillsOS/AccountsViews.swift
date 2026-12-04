@@ -302,6 +302,7 @@ struct LiabilityPaymentView: View {
             }
             if result != .null {
                 Section("Calendar impact") {
+                    if result["earmarked"].number > 0 { MetricLine(label:"Bill-pay earmarks protected",value:result["earmarked"].number) }
                     if result["lowest"] != .null { MetricLine(label:"Lowest cash before",value:result["beforeLowest"].number); MetricLine(label:"Lowest cash after",value:result["lowest"].number) }
                     MetricLine(label:"Payments added",value:result["total"].number)
                     if result["remainingRecorded"] != .null { MetricLine(label:"Unallocated recorded balance",value:result["remainingRecorded"].number) }

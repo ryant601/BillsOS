@@ -1,6 +1,6 @@
 'use strict';
 const crypto = require('crypto');
-const { projection } = require('./credit-card-manager');
+const { projection, protectPockets } = require('./credit-card-manager');
 const cents = n => Math.round(Number(n) * 100);
 const today = () => new Date().toLocaleDateString('en-CA', {timeZone:'America/New_York'});
 const validDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '') && Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10) === s;
@@ -116,10 +116,10 @@ function register(app,deps) {
     const s=get();if(req.body.revision!==s.revision)return res.status(409).json({error:'Liabilities changed on another device. Reload before continuing.'});
     const item=s.items.find(i=>i.id===req.body.id);if(!item)throw new Error('Liability no longer exists');item.removed=action==='remove';item.removedAt=item.removed?new Date().toISOString():null;s.revision++;writeStore(s);res.json(present(s));
   }catch(e){res.status(400).json({error:e.message});}});
-  app.post('/api/liabilities/preview',(req,res)=>{try{const s=get();res.json(preview(readBills(),s.items.find(i=>i.id===req.body.itemId),req.body,currentDate()));}catch(e){res.status(400).json({error:e.message});}});
+  app.post('/api/liabilities/preview',(req,res)=>{try{const s=get();const p=protectPockets(req.body,deps.readPlanning);res.json({...preview(readBills(),s.items.find(i=>i.id===req.body.itemId),p.input,currentDate()),earmarked:p.earmarked});}catch(e){res.status(400).json({error:e.message});}});
   app.post('/api/liabilities/payments',(req,res)=>{try{
     const s=get();if(req.body.revision!==s.revision)return res.status(409).json({error:'The liability changed. Reload and review its payments again.'});
-    const item=s.items.find(i=>i.id===req.body.itemId), data=readBills(), result=preview(data,item,req.body,currentDate());
+    const item=s.items.find(i=>i.id===req.body.itemId), data=readBills(), result=preview(data,item,protectPockets(req.body,deps.readPlanning).input,currentDate());
     if(result.payments.length&&req.body.fingerprint!==result.fingerprint)return res.status(409).json({error:'The payment list changed. Preview again before adding it to the calendar.'});
     if(!result.safe)return res.status(409).json({error:'The latest calendar falls below your buffer. Reduce the payment or buffer, or schedule fewer months.'});
     data.oneTimeEvents=data.oneTimeEvents || [];

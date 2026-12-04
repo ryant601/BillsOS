@@ -155,6 +155,8 @@ struct DebtPlannerView: View {
     private var comparison: some View {
         Group {
             Section("Coverage") {
+                MetricLine(label:"Bill-pay earmarks protected",value:result["earmarked"].number)
+                MetricLine(label:"Effective cash floor",value:result["buffer"].number)
                 Text("\(Int(result["modeled"].number)) accounts · through \(result["through"].text)")
                 ForEach(["excluded","unlinked","omitted"],id:\.self) { key in
                     if !result[key].list.isEmpty { Text("\(key.capitalized): \(result[key].list.map(\.text).joined(separator:", "))").font(.footnote).foregroundStyle(Theme.coral) }

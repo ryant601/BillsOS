@@ -58,3 +58,14 @@ test('bill details validate website and dates while preserving shared schedules'
  assert.equal(updated.bills[0].paymentAccount,'Bill-pay checking');assert.equal(updated.bills[0].billerURL,'https://example.com/pay');assert.deepEqual(updated.income,data.income);
  for(const url of ['javascript:alert(1)','https://user:password@example.com'])assert.throws(()=>editSource(data,{collection:'bills',id:'citi',amount:100,dueDay:10,billerURL:url}),/https/);
 });
+test('debt comparisons protect bill-pay pockets and reject a stale save after an earmark changes',()=>{
+ const manager=require('../credit-card-manager'),data=fixture(),cards={revision:0,cards:[{id:'cc',name:'Citi',sourceBillId:'citi',balance:1000,balanceAsOf:'2026-12-01',apr:20,payment:100}]};
+ let saved={pockets:[{id:'reserve',location:'bill-pay',balance:500},{id:'reno',location:'external',balance:9000}]},writes=0;const routes=new Map();
+ manager.register({get(p,f){routes.set(p,f);},post(p,f){routes.set(p,f);}},{readStore:()=>cards,writeStore:()=>{},readBills:()=>data,writeBills:()=>{writes++;},readPlanning:()=>saved,currentDate:()=> '2026-12-04'});
+ const input={planId:'reserve-preview-123456',start:'2026-12-04',months:1,extra:0,lump:500,buffer:950};
+ const compare=()=>manager.comparePlan(data,input,{readStore:()=>cards,readPlanning:()=>saved,currentDate:()=> '2026-12-04'});
+ const original=compare();assert.equal(original.buffer,1450);assert.equal(original.cashFloor,950);assert.equal(original.earmarked,500);
+ saved.pockets[0].balance=2500;const updated=compare();assert.equal(updated.buffer,3450);assert.notEqual(updated.fingerprint,original.fingerprint);assert.equal(updated.scenarios.find(s=>s.strategy==='relief').safe,false);
+ const res={code:200,status(n){this.code=n;return this;},json(v){this.value=v;}};
+ routes.get('/api/credit-cards/debt-scenarios/save')({body:{input,planId:input.planId,strategy:'relief',fingerprint:original.fingerprint}},res);assert.equal(res.code,409);assert.equal(writes,0);
+});

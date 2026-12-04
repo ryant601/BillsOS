@@ -415,6 +415,13 @@ function scenarioFingerprint(result) {
   return crypto.createHash('sha256').update(JSON.stringify(result)).digest('hex');
 }
 
+function protectPockets(input, readPlanning) {
+  const pockets=readPlanning?.().pockets || [];
+  const earmarked=pockets.filter(p=>p.location==='bill-pay').reduce((n,p)=>n+cents(p.balance),0)/100;
+  const cashFloor=Number(input.buffer),buffer=cents(cashFloor+earmarked)/100;
+  if(!Number.isFinite(earmarked)||earmarked<0||!Number.isFinite(cashFloor)||cashFloor<0||buffer>1000000)throw new Error('Review your cash floor and bill-pay savings pockets before planning debt payments.');
+  return {input:{...input,buffer},earmarked,cashFloor,buffer};
+}
 function comparePlan(data, input, deps) {
     const date = deps.currentDate();
     let portfolio = discover(data, deps.readStore(), date);
@@ -425,7 +432,9 @@ function comparePlan(data, input, deps) {
       if (portfolio.some(card => card.id === item.originCardId || (item.linkedBillId && card.sourceBillId === item.linkedBillId))) continue;
       portfolio.push({...item, id:'liability:' + item.id, liabilitySourceId:item.id, sourceBillId:item.linkedBillId || undefined, paymentPlan:false});
     }
-    const result = debtScenarios(data, portfolio, input, deps.readCompleted?.() || {}, date);
+    const protection=protectPockets(input,deps.readPlanning);
+    const result = debtScenarios(data, portfolio, protection.input, deps.readCompleted?.() || {}, date);
+    result.earmarked=protection.earmarked; result.cashFloor=protection.cashFloor;
     result.omitted = omitted;
     return { ...result, fingerprint: scenarioFingerprint(result) };
   }
@@ -506,7 +515,7 @@ function register(app, deps) {
     } catch (e) { res.status(400).json({ error: e.message }); }
   });
   app.post('/api/credit-cards/preview', (req, res) => {
-    try { const s = get(); res.json(quote(readBills(), s.cards.find(c => c.id === req.body.cardId), req.body, currentDate())); }
+    try { const s = get(); const p=protectPockets(req.body,deps.readPlanning); res.json({...quote(readBills(), s.cards.find(c => c.id === req.body.cardId), p.input, currentDate()),earmarked:p.earmarked,buffer:p.buffer}); }
     catch (e) { res.status(400).json({ error: e.message }); }
   });
   app.post('/api/credit-cards/payments', (req, res) => {
@@ -516,7 +525,7 @@ function register(app, deps) {
       const data = readBills(), id = 'cc-extra-' + planId;
       if ((data.oneTimeEvents || []).some(e => e.id === id)) return res.json({ saved: true, duplicate: true });
       const card = get().cards.find(c => c.id === cardId);
-      const result = quote(data, card, { amount, buffer, start: date, end: date }, currentDate());
+      const result = quote(data, card, protectPockets({ amount, buffer, start: date, end: date },deps.readPlanning).input, currentDate());
       if (!result.safe) return res.status(409).json({ error: 'The latest calendar does not support this payment at your chosen buffer. Preview again.' });
       const planned = (data.oneTimeEvents || []).filter(e => e.creditCardId === cardId && e.date >= currentDate()).reduce((sum, e) => sum + Math.abs(Number(e.amount)), 0);
       if (cents(planned + Number(amount)) > cents(card.balance)) throw new Error('Existing extra payments plus this payment exceed the recorded balance');
@@ -525,4 +534,4 @@ function register(app, deps) {
     } catch (e) { res.status(400).json({ error: e.message }); }
   });
 }
-module.exports = { comparePlan, register, projection, discover, validateCard, quote, matching, estimateBalances, isPaymentPlan, debtScenarios, bonusBudget };
+module.exports = { protectPockets, comparePlan, register, projection, discover, validateCard, quote, matching, estimateBalances, isPaymentPlan, debtScenarios, bonusBudget };

@@ -374,6 +374,7 @@ require('./mobile-api').register(app, {
   writeBills:data=>{const saved=writeBillsData(data);writeReadonlySnapshot(saved);return saved;}
 });
 require('./credit-card-manager').register(app, {
+  readPlanning:()=>readTrackerStore('planning','pockets'),
   readLiabilities:()=>readTrackerStore('liabilities','items'),
   readStore:()=>{syncFixedPaymentPlans();return readTrackerStore('credit-cards','cards');},
   writeStore:data=>writeJsonFile(path.join(DATA_DIR,'credit-cards.json'),data),
@@ -387,6 +388,7 @@ require('./calendar-suggestion-manager').register(app, {
   writeBills:data=>{const saved=writeBillsData(data);writeReadonlySnapshot(saved);return saved;}
 });
 require('./liability-manager').register(app, {
+  readPlanning:()=>readTrackerStore('planning','pockets'),
   readStore:()=>{syncFixedPaymentPlans();return readTrackerStore('liabilities','items');},
   writeStore:data=>writeJsonFile(path.join(DATA_DIR,'liabilities.json'),data),
   readBills:readBillsData,

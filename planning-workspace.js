@@ -69,7 +69,7 @@ function mutate(raw,input,data,legacy,asOf,compare){
 }
 function register(app,deps){
  const {readBills,readCompleted,readPlanning,writePlanning,currentDate=today}=deps;
- const compare=(data,input)=>comparePlan(data,input,{readStore:deps.readCards,readLiabilities:deps.readLiabilities,readCompleted,currentDate});
+ const compare=(data,input)=>comparePlan(data,input,{readStore:deps.readCards,readLiabilities:deps.readLiabilities,readPlanning,readCompleted,currentDate});
  app.get('/api/planning',(req,res)=>{res.setHeader('Cache-Control','no-store');try{res.json({...summary(readBills(),readPlanning(),readCompleted(),currentDate()),viewOnly:req.billsosSession.role!=='owner'});}catch(e){res.status(500).json({error:'Could not load planning. Your saved information is unchanged.'});}});
  app.post('/api/planning',(req,res)=>{res.setHeader('Cache-Control','no-store');if(req.billsosSession.role!=='owner')return res.status(403).json({error:'View only access cannot change planning.'});try{const data=readBills(),raw=readPlanning(),input=req.body||{},legacy=readCompleted();if(input.revision!==(raw.revision||0)||input.calendarRevision!==calendarState(data,legacy).revision||input.sourceVersion!==(data.updatedAt||null))return res.status(409).json({error:'Your plan changed on another device. Refresh, review, and save again.'});const next=mutate(raw,input,data,legacy,currentDate(),compare);writePlanning(next);res.json({...summary(data,next,legacy,currentDate()),viewOnly:false});}catch(e){res.status(400).json({error:e.message});}});
 }
