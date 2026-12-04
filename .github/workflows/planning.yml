@@ -1,0 +1,27 @@
+name: Planning workspace checks
+on:
+  push:
+    paths: ['planning*', 'server.js', 'mobile-workspace.js', 'credit-card-manager.js', 'test/**', 'scripts/check-planning-browser.cjs', '.github/workflows/planning.yml']
+  pull_request:
+    paths: ['planning*', 'server.js', 'mobile-workspace.js', 'credit-card-manager.js', 'test/**', 'scripts/check-planning-browser.cjs', '.github/workflows/planning.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  planning:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - run: node scripts/check-planning-browser.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: planning-layouts
+          path: ${{ runner.temp }}/billsos-planning-*.png

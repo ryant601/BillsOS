@@ -25,6 +25,7 @@ struct DebtWorkspaceView: View {
                             Text("Make room in your monthly cash flow.").font(.headline)
                             NavigationLink { DebtPlannerView(bonus:false) } label: { Label("Compare payoff options",systemImage:"arrow.down.right.circle") }
                             NavigationLink { DebtPlannerView(bonus:true) } label: { Label("Bonus Sandbox",systemImage:"gift") }
+                            NavigationLink { SavedScenariosView() } label: { Label("Saved comparisons",systemImage:"square.on.square") }
                         }
                         Picker("Accounts",selection:$section) { Text("Credit cards").tag("cards"); Text("Liabilities").tag("liabilities") }.pickerStyle(.segmented)
                         if loading { ProgressView("Loading accounts…") }

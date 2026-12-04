@@ -197,3 +197,7 @@ Nothing here is certified safe to delete yet. Sequence: inventory references →
 | Checked-in bank JSON snapshots | Still used as fallbacks; don't remove without defined first-start behavior, and never commit new financial data to refresh production. |
 
 Claude Code and ChatGPT/Codex both change this repo. Re-read `main` immediately before editing.
+
+## December 4, 2026: Shared planning and iPhone privacy
+
+`planning-workspace.js` serves authenticated GET/owner POST `/api/planning`, with an independent `planning.json` store and three concurrency guards (planning revision, calendar revision, source version). Keep it separate from `/api/bills` full writes. `planning.html/js/css` is the desktop workspace, linked with its own leaf SVG in the shared sidebar. iPhone `PlanningViews.swift` is reachable from This Week and Manage without changing the five tab IDs. See the Shared planning workspace section in `ios/README.md` for formulas, limits, manual earmark semantics and device-test requirements. `credit-card-manager.comparePlan` is now shared by existing debt comparison routes and kept scenario snapshots; no debt formulas were forked. `AppLock.swift` uses device-owner authentication. Local reminders replace the preview-only notification limitation while APNs remains unconfigured. The signing-team persistence issue reported on the owner's Mac remains unresolved; no claim of fixing it in this change.

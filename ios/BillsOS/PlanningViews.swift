@@ -27,6 +27,7 @@ struct PlanningHubView: View {
     var body: some View {
         List {
             Section {
+                NavigationLink { SearchPlanView() } label: { Label("Search your finances",systemImage:"magnifyingglass") }
                 NavigationLink { PaycheckPlanView() } label: { Label("Paycheck plan",systemImage:"banknote") }
                 NavigationLink { BreathingRoomView() } label: { Label("Monthly breathing room",systemImage:"wind") }
                 NavigationLink { SavingsPocketsView() } label: { Label("Savings pockets",systemImage:"tray.2") }
@@ -241,6 +242,7 @@ struct WeeklyReviewView: View {
             }
         }.navigationTitle("Weekly review").refreshable { await store.refresh() }
         .onChange(of:store.planning["calendarRevision"]) { checkedBalance = false; checkedPayments = false; checkedOutlook = false; message = nil }
+        .onChange(of:store.planning["sourceVersion"]) { checkedBalance = false; checkedPayments = false; checkedOutlook = false; message = nil }
     }
 }
 struct SavedScenariosView: View {
@@ -333,5 +335,51 @@ struct PlanningActivityView: View {
                 }
             }
         }.navigationTitle("Activity").refreshable { await store.refresh() }
+    }
+}
+struct SearchPlanView: View {
+    @EnvironmentObject private var store: BillsStore
+    @State private var query = ""
+    @State private var selected: SourceSelection?
+    @State private var cards: JSONValue = .null
+    @State private var liabilities: JSONValue = .null
+    @State private var error: String?
+    private var favoriteIDs: Set<String> { Set(store.planning["favorites"].list.map { $0["id"].text }) }
+    private var sources: [JSONValue] { store.workspace["sources"].list.filter { query.isEmpty ? favoriteIDs.contains($0["id"].text) : $0["name"].text.localizedCaseInsensitiveContains(query) } }
+    private var cardMatches: [JSONValue] { cards["cards"].list.filter { $0["name"].text.localizedCaseInsensitiveContains(query) } }
+    private var liabilityMatches: [JSONValue] { liabilities["items"].list.filter { $0["name"].text.localizedCaseInsensitiveContains(query) } }
+    private var payments: [Payment] { Array((store.snapshot?.days ?? []).filter { $0.date >= Dates.today }.flatMap(\.items).filter { !query.isEmpty && $0.name.localizedCaseInsensitiveContains(query) }.prefix(60)) }
+    var body: some View {
+        List {
+            Section(query.isEmpty ? "Favorite schedules" : "Schedules") {
+                ForEach(sources.indices,id:\.self) { i in
+                    let row = sources[i]
+                    Button(row["name"].text) { selected = SourceSelection(value:row) }.disabled(store.snapshot?.viewOnly != false)
+                }
+                if query.isEmpty && sources.isEmpty { Text("Search a name, or favorite an item from Manage for quick access.").foregroundStyle(.secondary) }
+            }
+            if !query.isEmpty {
+                Section("Cards") {
+                    ForEach(cardMatches.indices,id:\.self) { i in
+                        let c = cardMatches[i]
+                        NavigationLink { CardAccountView(id:c["id"].text,portfolio:$cards) } label: { Label(c["name"].text,systemImage:"creditcard") }
+                    }
+                }
+                Section("Liabilities") {
+                    ForEach(liabilityMatches.indices,id:\.self) { i in
+                        let l = liabilityMatches[i]
+                        NavigationLink { LiabilityAccountView(id:l["id"].text,portfolio:$liabilities) } label: { Label(l["name"].text,systemImage:"building.columns") }
+                    }
+                }
+                Section("Upcoming calendar matches · up to 60") {
+                    ForEach(payments) { p in
+                        Button { NotificationRoute.shared.open(["destination":"calendar","date":p.date ?? Dates.today]) } label: { VStack(alignment:.leading) { Text(p.name); Text("\(p.date ?? "") · \(abs(p.amount).dollars)").font(.caption).foregroundStyle(.secondary) } }
+                    }
+                }
+            }
+            if let error { Text(error).foregroundStyle(Theme.coral) }
+        }.navigationTitle("Search").searchable(text:$query,prompt:"Bill, card, debt or income")
+        .sheet(item:$selected) { SourceEditor(row:$0.value) }
+        .task { do { cards = try await store.json("api/credit-cards"); liabilities = try await store.json("api/liabilities") } catch { self.error = error.localizedDescription } }
     }
 }
