@@ -1,5 +1,9 @@
 # BillsOS developer handoff
 
+## December 4, 2026: Discoverable transaction category editing
+
+Spending activity rows support a Change category swipe action; recent rows have a tap hint and context action. The transaction editor offers common and current categories, custom names, automatic-category reset, and a separate transaction-type disclosure. It saves through the existing owner/revision-guarded transaction route; manual categories survive bank sync and override inferred Fuel categories. Pending activity also displays its category. This edits one transaction, not a merchant-wide rule.
+
 ## December 4, 2026: Last spending transfer and fuel classification
 
 The Spending balance card now highlights Last transfer received with full weekday/date/year, posted amount, relative age and bank description. This is the latest active, posted incoming transfer for the selected bank account across imported history, regardless of the selected chart period. `latestFunding` is independent of the period-specific `funding` anchor; pending/removed transfers, outgoing transfers and future-dated rows cannot become the latest received transfer. The label uses the bank-posted date, not an inferred initiation timestamp. Missing history has an explicit empty state. Multiple incoming transfers on the latest date are shown as a transfer day with their combined amount and count, because date-level bank data cannot establish intraday order. Next planned funding remains separately labeled as a calendar plan.

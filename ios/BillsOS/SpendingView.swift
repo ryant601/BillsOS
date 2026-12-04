@@ -293,8 +293,11 @@ struct SpendingView: View {
     private var recentCard: some View {
         Panel {
             HStack { Text("Latest activity").font(.title3.bold()); Spacer(); Button("See all") { drill = SpendingDrill(title:"All activity") }.font(.footnote.bold()) }
+            Text("Tap a transaction to change its category.").font(.caption).foregroundStyle(.secondary)
             ForEach(Array(data["transactions"].list.prefix(5).enumerated()),id:\.offset) { _,t in
                 Button { selected = SourceSelection(value:t) } label: { SpendingTransactionRow(value:t) }.buttonStyle(.plain)
+                    .accessibilityHint("Opens transaction details and category editing")
+                    .contextMenu { Button("Change category",systemImage:"tag") { selected = SourceSelection(value:t) } }
             }
         }
     }
@@ -441,7 +444,7 @@ private struct SpendingTransactionRow: View {
             Image(systemName:value["kind"].text == "transfer" ? "arrow.left.arrow.right" : SpendingStyle.icon(value["category"].text)).font(.subheadline).foregroundStyle(Theme.mint).frame(width:34,height:34).background(Theme.mint.opacity(0.1),in:Circle())
             VStack(alignment:.leading,spacing:4) {
                 Text(value["merchant"].text).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
-                Text(Dates.label(value["date"].text)+" · "+(value["pending"].flag ? "Pending" : value["category"].text.capitalized)).font(.caption).foregroundStyle(.secondary)
+                Text(Dates.label(value["date"].text)+" · "+(value["category"].text.capitalized+(value["pending"].flag ? " · Pending" : ""))).font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength:8)
             Text((value["amountCents"].number < 0 ? "+" : "")+(abs(value["amountCents"].number)/100).dollars).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(value["amountCents"].number < 0 ? Theme.mint : .primary)
@@ -473,6 +476,7 @@ private struct SpendingActivityView: View {
                         Picker("Activity",selection:$filter) { Text("All").tag("all"); Text("Purchases").tag("purchases"); Text("Pending").tag("pending"); Text("Transfers").tag("transfers"); Text("Credits").tag("credits") }.pickerStyle(.menu)
                     }
                     Text("\(Int(data["matchingTransactionCount"].number)) matching items").font(.caption).foregroundStyle(.secondary)
+                    Text("Tap a transaction or swipe left to change its category.").font(.caption).foregroundStyle(.secondary)
                     if data["matchingTransactionCount"].number > 500 { Text("Showing the latest 500 matches. Narrow the search or date range to see others.").font(.caption) }
                 }
                 if loading { ProgressView() }
@@ -480,6 +484,10 @@ private struct SpendingActivityView: View {
                 if !loading && rows.isEmpty { ContentUnavailableView("No matching activity",systemImage:"magnifyingglass",description:Text("Try another search or period.")) }
                 ForEach(rows.indices,id:\.self) { i in
                     Button { selected = SourceSelection(value:rows[i]) } label: { SpendingTransactionRow(value:rows[i]) }.buttonStyle(.plain)
+                        .accessibilityHint("Opens transaction details and category editing")
+                        .swipeActions(edge:.trailing,allowsFullSwipe:false) {
+                            Button("Change category",systemImage:"tag") { selected = SourceSelection(value:rows[i]) }.tint(.teal)
+                        }
                 }
             }
             .navigationTitle(request.title).navigationBarTitleDisplayMode(.inline)
@@ -510,19 +518,52 @@ struct SpendingTransactionEditor: View {
     let onSave: (JSONValue) -> Void
     @State private var category: String
     @State private var kind: String
+    private var cleanCategory: String { category.trimmingCharacters(in:.whitespacesAndNewlines) }
+    private var categories: [String] {
+        let common = ["Fuel","Groceries","Dining","Coffee","Shopping","Household","Home","Personal care","Transportation","Entertainment","Travel","Health","Gifts","Kids & activities","Bills & utilities","Uncategorized"]
+        return Array(Set(common+data["categories"].list.map { $0["name"].text }+[value["category"].text])).filter { !$0.isEmpty }.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
     init(value: JSONValue,data: JSONValue,start: String,end: String,onSave: @escaping (JSONValue)->Void) { self.value = value; self.data = data; self.start = start; self.end = end; self.onSave = onSave; _category = State(initialValue:value["category"].text); _kind = State(initialValue:value["kind"].text) }
     var body: some View {
         NavigationStack {
             Form {
-                Section(value["merchant"].text) {
-                    Text(value["description"].text).font(.footnote)
-                    MetricLine(label:"Bank amount",value:value["amountCents"].number/100)
-                    Text("Positive amounts are money out; negative amounts are money in. Editing classification does not change the bank transaction.").font(.caption)
-                    TextField("Category",text:$category)
-                    Picker("Count as",selection:$kind) { if value["amountCents"].number >= 0 { Text("Spending").tag("expense") }; Text("Transfer").tag("transfer"); if value["amountCents"].number <= 0 { Text("Credit / refund").tag("credit") } }
-                    AsyncAction(title:"Save classification") { let next = try await store.json("api/bank/transaction",body:["id":value["id"].text,"revision":data["revision"].number,"category":category,"kind":kind,"accountId":data["selectedAccountId"].text,"start":start,"end":end]); onSave(next); dismiss() }
+                Section {
+                    Text(value["merchant"].text).font(.headline)
+                    MetricLine(label:value["amountCents"].number < 0 ? "Money in" : "Money out",value:abs(value["amountCents"].number)/100)
+                    Text(SpendingFunding.postedDate(value["date"].text)).font(.subheadline)
+                    if value["pending"].flag { Label("Pending",systemImage:"clock").font(.caption) }
+                    if !value["description"].text.isEmpty { Text(value["description"].text).font(.caption).foregroundStyle(.secondary) }
                 }
-            }.navigationTitle("Transaction").toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
+                Section("Category") {
+                    Menu {
+                        ForEach(categories,id:\.self) { option in
+                            Button { category = option } label: { if option == cleanCategory { Label(option,systemImage:"checkmark") } else { Text(option) } }
+                        }
+                    } label: { Label("Choose a category",systemImage:"tag") }
+                    TextField("Category name",text:$category).textInputAutocapitalization(.words)
+                    if cleanCategory.count > 80 { Text("Use 80 characters or fewer.").font(.caption).foregroundStyle(Theme.coral) }
+                    Text("Choose a category or type your own. Your choice applies to this transaction and is kept when the bank syncs again.").font(.caption).foregroundStyle(.secondary)
+                    Button("Use automatic category") { category = "" }
+                    if cleanCategory.isEmpty { Text("The automatic category will be used when you save.").font(.caption).foregroundStyle(.secondary) }
+                }
+                Section {
+                    DisclosureGroup("Transaction type") {
+                        Picker("Count as",selection:$kind) {
+                            if value["amountCents"].number >= 0 { Text("Spending").tag("expense") }
+                            Text("Transfer").tag("transfer")
+                            if value["amountCents"].number <= 0 { Text("Credit / refund").tag("credit") }
+                        }
+                        Text("Transfers stay out of purchase totals. Changing a category does not move money or change the bank amount.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Section {
+                    AsyncAction(title:"Save changes") {
+                        let next = try await store.json("api/bank/transaction",body:["id":value["id"].text,"revision":data["revision"].number,"category":cleanCategory,"kind":kind,"accountId":data["selectedAccountId"].text,"start":start,"end":end])
+                        onSave(next); dismiss()
+                    }.disabled(cleanCategory.count > 80)
+                }
+            }.navigationTitle("Edit transaction").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
         }
     }
 }
