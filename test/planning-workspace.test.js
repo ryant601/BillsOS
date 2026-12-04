@@ -69,3 +69,16 @@ test('debt comparisons protect bill-pay pockets and reject a stale save after an
  const res={code:200,status(n){this.code=n;return this;},json(v){this.value=v;}};
  routes.get('/api/credit-cards/debt-scenarios/save')({body:{input,planId:input.planId,strategy:'relief',fingerprint:original.fingerprint}},res);assert.equal(res.code,409);assert.equal(writes,0);
 });
+test('hiding a Manage item persists separately from schedules, paid flags and cash flow, and supports restore and undo',()=>{
+ const data=applyCalendarStatePatch(fixture(),{baseRevision:0,calendarState:{completed:{'2026-12-10|Citi|-100':1}}}),original=structuredClone(data),before=projection(data);
+ const input={action:'source-visibility',id:'citi',collection:'bills',hidden:true};
+ let saved=mutate({},input,data,{},'2026-12-04');
+ assert.deepEqual(saved.hiddenSources,[{id:'bills|citi',sourceId:'citi',collection:'bills'}]);
+ assert.deepEqual(summary(data,JSON.parse(JSON.stringify(saved)),{},'2026-12-04').hiddenSources,saved.hiddenSources);
+ assert.deepEqual(data,original);assert.deepEqual(projection(data),before);
+ const restored=mutate(saved,{...input,hidden:false},data,{},'2026-12-04');assert.deepEqual(restored.hiddenSources,[]);
+ const undone=mutate(saved,{action:'undo',id:saved.history[0].id},data,{},'2026-12-04');assert.deepEqual(undone.hiddenSources,[]);
+ saved=mutate(saved,pocket('pocket'),data,{},'2026-12-04');assert.equal(saved.hiddenSources.length,1);
+ for(const bad of [{...input,collection:'__proto__'},{...input,id:'missing'},{...input,hidden:'true'},{...input,id:'__billsos_system_rules__'}])assert.throws(()=>mutate({},bad,data,{},'2026-12-04'),/saved item|no longer/);
+ assert.throws(()=>mutate({},{...input,id:'open',collection:'oneTimeEvents'},data,{},'2026-12-04'),/no longer/);
+});

@@ -163,7 +163,14 @@ struct ControlCenterView: View {
     @State private var section = "bills"
     @State private var selected: SourceSelection?
     @State private var income = false
-    private var rows: [JSONValue] {
+    @AppStorage("manage-show-hidden") private var showHidden = false
+    @State private var visibilityError: String?
+    private func isHidden(_ row: JSONValue) -> Bool {
+        store.planning["hiddenSources"].list.contains { $0["sourceId"] == row["id"] && $0["collection"] == row["collection"] }
+    }
+    private var rows: [JSONValue] { matchingRows.filter { showHidden || !isHidden($0) } }
+    private var hiddenCount: Int { matchingRows.filter { isHidden($0) }.count }
+    private var matchingRows: [JSONValue] {
         store.workspace["sources"].list.filter { row in
             let funding = row["name"].text.localizedCaseInsensitiveContains("fund") && row["name"].text.localizedCaseInsensitiveContains("spending")
             let match = section == "funding" ? funding : row["collection"].text == section && !funding
@@ -183,16 +190,29 @@ struct ControlCenterView: View {
                 }.pickerStyle(.menu)
                 Button("Add one-time income",systemImage:"banknote") { income = true }.disabled(store.demo || store.snapshot?.viewOnly != false)
                 AddItemMenu()
+                Toggle("Show hidden items (\(hiddenCount))",isOn:$showHidden)
+                Text("Hidden items stay on the calendar. Turn this on to find and restore them.").font(.caption).foregroundStyle(.secondary)
+                if let visibilityError { Text(visibilityError).font(.footnote).foregroundStyle(Theme.coral) }
             }
             if rows.isEmpty { Text(store.demo ? "Sign in to manage your saved schedules." : "No matching items.").foregroundStyle(.secondary) }
             ForEach(rows.indices,id:\.self) { i in
                 let row = rows[i]
                 Button { selected = SourceSelection(value:row) } label: {
                     HStack {
-                        VStack(alignment:.leading) { Text(row["name"].text); Text(row["active"] == .bool(false) ? "Inactive" : row["date"].text.isEmpty ? "Recurring schedule" : Dates.label(row["date"].text)).font(.caption).foregroundStyle(.secondary) }
+                        VStack(alignment:.leading) { Text(row["name"].text); if isHidden(row) { Label("Hidden from Manage",systemImage:"eye.slash").font(.caption).foregroundStyle(.secondary) }; Text(row["active"] == .bool(false) ? "Inactive" : row["date"].text.isEmpty ? "Recurring schedule" : Dates.label(row["date"].text)).font(.caption).foregroundStyle(.secondary) }
                         Spacer(); Text(abs(row["amount"].number).dollars).monospacedDigit()
                     }
                 }.disabled(store.demo || store.snapshot?.viewOnly != false)
+                .swipeActions(edge:.trailing,allowsFullSwipe:false) {
+                    Button {
+                        let hidden = !isHidden(row)
+                        Task { do {
+                            try await store.plan("source-visibility",values:["id":row["id"].text,"collection":row["collection"].text,"hidden":hidden]); visibilityError = nil
+                        } catch { visibilityError = error.localizedDescription } }
+                    } label: { Label(isHidden(row) ? "Restore" : "Hide",systemImage:isHidden(row) ? "eye" : "eye.slash") }
+                    .tint(isHidden(row) ? .teal : .gray)
+                    .disabled(store.demo || store.snapshot?.viewOnly != false || store.saving != nil || store.planning == .null)
+                }
             }
         }.navigationTitle("Manage").searchable(text:$search,prompt:"Search saved items")
         .toolbar { ToolbarItem(placement:.topBarTrailing) { NavigationLink { RecentChangesView() } label: { Label("Recent changes",systemImage:"clock.arrow.circlepath") } } }
@@ -260,6 +280,13 @@ struct SourceEditor: View {
                     }
                     TextField("Notes",text:$notes,axis:.vertical)
                     Text("Schedule changes affect all eligible occurrences. Separate date and amount adjustments remain attached to their original occurrences.").font(.footnote).foregroundStyle(.secondary)
+                }
+                Section("Manage visibility") {
+                    let hidden = store.planning["hiddenSources"].list.contains { $0["sourceId"] == row["id"] && $0["collection"] == row["collection"] }
+                    AsyncAction(title:hidden ? "Restore in Manage" : "Hide from Manage",disabled:store.planning == .null || store.snapshot?.viewOnly != false) {
+                        try await store.plan("source-visibility",values:["id":row["id"].text,"collection":row["collection"].text,"hidden":!hidden]); dismiss()
+                    }
+                    Text("This changes visibility in Manage only. The saved schedule, payments, and cash-flow forecast stay the same.").font(.footnote).foregroundStyle(.secondary)
                 }
                 Section { AsyncAction(title:"Refresh calendar, keep these details") { await store.refresh() } }
                 Section { AsyncAction(title:"Save schedule",disabled:store.saving != nil) {

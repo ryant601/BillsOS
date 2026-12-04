@@ -31,6 +31,18 @@ test('production HTTP boundaries isolate widget access and native edits survive 
   const saved=await call('/api/mobile/occurrence',{...change,fingerprint:preview.fingerprint});assert.equal(saved.status,200);
   const days=(await saved.json()).days,row=days.find(d=>d.date==='2027-01-03').items.find(r=>r.id===change.id);assert.equal(row.amount,-90);assert.equal(row.notes,'Native note');
   const workspace=await (await call('/api/mobile/workspace')).json();assert.ok(workspace.history.length);
+  const visibilityState=await (await call('/api/planning')).json();
+  const hide={action:'source-visibility',id:'sample-bill',collection:'bills',hidden:true,revision:visibilityState.revision,calendarRevision:visibilityState.calendarRevision,sourceVersion:visibilityState.sourceVersion};
+  assert.equal((await call('/api/planning',hide,viewer)).status,403);
+  const hiddenResponse=await call('/api/planning',hide);assert.equal(hiddenResponse.status,200);
+  const hiddenState=await hiddenResponse.json();assert.equal(hiddenState.hiddenSources[0].sourceId,'sample-bill');
+  assert.equal((await call('/api/planning',hide)).status,409);
+  assert.ok((await (await call('/api/mobile/workspace')).json()).sources.some(r=>r.id==='sample-bill'));
+  const afterHide=await (await call('/api/mobile/calendar')).json();assert.equal(afterHide.revision,change.revision+1);
+  assert.equal(afterHide.days.find(d=>d.date==='2027-01-03').items.find(r=>r.id===change.id).amount,-90);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'planning.json'),'utf8')).hiddenSources[0].sourceId,'sample-bill');
+  const restore=await call('/api/planning',{...hide,hidden:false,revision:hiddenState.revision});assert.equal(restore.status,200);assert.deepEqual((await restore.json()).hiddenSources,[]);
+
   const pairing=await (await call('/api/mobile/widget-link',{})).json();
   const connected=await call('/api/widget/connect',{code:pairing.code},'');assert.equal(connected.status,200);const {token}=await connected.json();
   assert.equal((await call('/api/widget/summary',null,'',token)).status,200);

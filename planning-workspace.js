@@ -11,7 +11,7 @@ function amount(v){if(v==null||v===''||!Number.isFinite(Number(v))||Number(v)<0|
 function date(v){if(!/^20\d\d-\d\d-\d\d$/.test(v||'')||!Number.isFinite(Date.parse(v))||new Date(v).toISOString().slice(0,10)!==v)throw Error('Choose a valid date.');return v;}
 function name(v){const s=clean(v);if(!s||s.length>100)throw Error('Enter a name up to 100 characters.');return s;}
 function weekStart(d){return engine.addDays(d,-new Date(d+'T12:00:00Z').getUTCDay());}
-function state(raw={}){return {revision:0,pockets:[],reviews:[],scenarios:[],favorites:[],history:[],...structuredClone(raw)};}
+function state(raw={}){return {revision:0,pockets:[],reviews:[],scenarios:[],favorites:[],hiddenSources:[],history:[],...structuredClone(raw)};}
 function summary(data,raw,legacy={},asOf=today()){
  const saved=state(raw),days=projection(data),s=calendarState(data,legacy),floor=Number(s.recommendationPreferences?.mobileFloor?.value??950),base=days.find(d=>d.date===asOf);
  const pockets=saved.pockets.map(p=>{const gap=Math.max(0,cents(p.target)-cents(p.balance)),months=Math.max(1,(Number(p.targetDate.slice(0,4))-Number(asOf.slice(0,4)))*12+Number(p.targetDate.slice(5,7))-Number(asOf.slice(5,7))+1);return {...p,remaining:dollars(gap),monthlyNeeded:dollars(Math.ceil(gap/months)),overdue:p.targetDate<asOf&&gap>0};});
@@ -56,6 +56,14 @@ function mutate(raw,input,data,legacy,asOf,compare){
   if(input.fingerprint!==result.fingerprint)throw Error('The forecast or account balances changed. Compare again before keeping this scenario.');
   const base=result.scenarios.find(p=>p.strategy==='baseline');collection='scenarios';key=crypto.randomUUID();before=null;
   after={id:key,name:name(input.name),at:new Date().toISOString(),input:structuredClone(input.input),strategy:plan.strategy,through:result.through,calendarRevision:calendarState(data,legacy).revision,sourceVersion:data.updatedAt||null,fingerprint:result.fingerprint,plan,interestSaved:dollars(cents(base.interest)-cents(plan.interest)),coverage:{excluded:result.excluded,unlinked:result.unlinked,omitted:result.omitted,lmccAssumed:result.lmccAssumed}};label='Kept scenario: '+after.name;
+ }else if(action==='source-visibility'){
+  const id=clean(input.id),sourceCollection=clean(input.collection);
+  if(typeof input.hidden!=='boolean'||!['bills','income','oneTimeEvents'].includes(sourceCollection)||id.startsWith('__billsos_'))throw Error('Choose a saved item to hide or restore.');
+  const source=(data[sourceCollection]||[]).find(r=>r.id===id&&r.type!=='balance-opening-adjustment');
+  if(!source)throw Error('This item no longer exists. Refresh Manage.');
+  collection='hiddenSources';key=sourceCollection+'|'+id;before=next.hiddenSources.find(r=>r.id===key)||null;
+  after=input.hidden?{id:key,sourceId:id,collection:sourceCollection}:null;
+  label=(input.hidden?'Hid ':'Restored ')+source.name+(input.hidden?' from Manage':' in Manage');
  }else if(action==='favorite'){
   const id=clean(input.id);if(![...(data.bills||[]),...(data.income||[]),...(data.oneTimeEvents||[])].some(r=>r.id===id&&!id.startsWith('__billsos_')))throw Error('Choose a saved item.');
   collection='favorites';key=id;before=next.favorites.find(p=>p.id===id)||null;after=input.favorite===true?{id}:null;label=after?'Favorited an item':'Removed favorite';
