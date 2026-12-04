@@ -1,0 +1,45 @@
+# Everyday spending bank connection foundation
+
+## Previous integration
+
+The archived March 2026 budget dashboard used Teller. The later `ryant601/V3-Budget-Tracker` main/index.html and app.js use Plaid Link and a Render `/api/plaid` proxy, while retaining Teller-named functions. Neither source establishes the owner's current Plaid tier, production access, credentials, or existing consent status. Current BillsOS bank imports were retired in October. Do not reactivate those routes or copy historical access tokens into this integration without verification.
+
+## Scope
+
+The new owner-only `/api/bank/*` API maintains an independent spending ledger. It has no calendar write dependency and never inserts purchases, funding transfers, bank balances or reconciliation rows into bills.json. The retired `/spending` snapshot pages and import machinery stay retired. Scope is consented USD depository checking accounts; the owner chooses which one to view. Initial history requested is 90 days; provider availability and import readiness vary. Merchant/category totals are posted purchases only, with pending spending, credits/refunds and transfers shown separately. Bank available balance is not reduced again by pending totals. Search covers the latest 500 returned transactions; narrow the date range for other rows. Summary totals use the entire selected range.
+
+## Phone flow
+
+Manage and More → Everyday spending → Add bank account. Plaid Hosted Link opens in `ASWebAuthenticationSession`, an out-of-process iPhone authentication sheet. This first stage avoids a native Link SDK/Associated Domains signing dependency in the current personal-team build. No bank credentials are entered into BillsOS. Plaid hosts bank search, consent, sign-in, MFA, and account selection. The optional future native Link SDK can use the same ledger, but needs separate OAuth/signing configuration and device testing.
+
+The server creates a thirty-minute hosted session with only Transactions requested, checking account filters, mobile-app mode, and a random completion state. SMS/email delivery and payment products are not enabled. The callback validates the exact app scheme, host, session and state, and is never proof of success. Server `/link/token/get` verifies the result for that stored link token and exchanges the public token server-side. Public/access tokens are not returned to the phone. New Item tokens are persisted before account loading, so a retry does not exchange an already-used public token. If persistence fails at that step, the server attempts to revoke the newly-created Item. Unfinished sessions can be checked after a restart/retry. The authentication-session object is retained at the app root so app-lock navigation resets do not discard the system authentication session. Actual bank OAuth round trips and Face ID interaction require device acceptance testing after configuration.
+
+## One-time server setup
+
+Set these only in the Railway service's private variable editor; never commit them or paste secret values in chat:
+
+- `PLAID_CLIENT_ID`: existing Plaid application's client ID.
+- `PLAID_SECRET`: matching secret for the chosen environment.
+- `PLAID_ENV`: explicitly `sandbox`, `production`, or legacy `development` if the existing account still supports it. Default is sandbox; sandbox uses sample accounts, not real bank data. The code does not infer account tier or production approval.
+- `BANK_DATA_ENCRYPTION_KEY`: 32 random bytes encoded as base64. Generate once with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"` in a private terminal. Back it up securely. Keep this key stable across deploys; losing/replacing it prevents decryption of existing bank data. Do not silently reset an unreadable ledger.
+- Optional `PLAID_REDIRECT_URI`: HTTPS OAuth redirect registered in the Plaid dashboard, if required for the application's Hosted Link configuration. Plaid-hosted OAuth round trips need testing against the target bank before live use. Completion back to the app is separately `billsos://bank-link-complete` with a server-generated session/state.
+
+Enable Transactions for the existing Plaid application/environment. Confirm supported access and any usage/billing terms in the Plaid dashboard before connecting real accounts. No live service is called unless keys and the encryption key are configured. A missing setup produces an honest disabled Add bank account state. This change does not create a Plaid account or enable paid products. It does not read or migrate the old Render proxy's secrets or access tokens.
+
+## Storage and access
+
+`BILLS_DATA_DIR/bank-ledger.enc` is an atomic AES-256-GCM encrypted store with a random IV, authentication tag, schema-bound authenticated data and mode 0600. It includes bank tokens, account metadata, transaction history, manual classifications and short-lived link sessions. The encryption key is separate in environment configuration. The bank modules, encrypted data, raw JSON and data directories are blocked by static serving. Back up the encrypted ledger and encryption key securely and separately. Owner sessions alone can read or mutate bank data; viewer and widget tokens cannot. Link completion is bound to the owner and initiating session cookie digest. No provider errors containing request bodies, secrets or tokens are logged or returned.
+
+All mutations are serialized within the single Node process. Classification, account selection and disconnect use the bank revision to reject stale changes. This store follows the existing single-service, single-process volume architecture; multiple writable replicas require transactional shared storage before enabling bank connections.
+
+## Sync behavior
+
+`/transactions/sync` accumulates every page before publishing transactions, balances and the cursor together. On `TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION`, restart the whole update once at its original cursor. All other failures keep prior activity, balances and cursor, record an actionable connection state and do not publish partial data. Row identity is environment/account/provider transaction ID. Modified rows retain user classification. Removed rows stay in encrypted history as inactive. A posted row's explicit pending-transaction link retires the pending row and carries classification; no same-amount/date merchant guess removes legitimate purchases. Currency/account consent boundaries are enforced. Only active selected-account rows count.
+
+Sync bank activity fetches Plaid's available cached activity and balances; it does not force a bank refresh or promise real-time data. A sixty-second per-connection cooldown prevents repeated taps. This phase has manual sync, no webhook receiver, scheduled background refresh or push delivery. Reconnect uses Hosted Link update mode. Disconnect calls `/item/remove`, erases the stored token and marks accounts unauthorized, retaining historical rows with disconnected state. No bank funds are moved.
+
+## Validation
+
+`npm test` covers encryption/tampering, owner/session boundaries, hosted verification, idempotent exchange, safe callbacks, exact cents, transfers, credits, pending replacements, classification retention, pagination restarts, atomic failed sync, disconnect revocation, and sanitized fixed-host requests using synthetic Plaid responses. Production HTTP tests verify authenticated routing and private asset blocking. Mac CI compiles the app and checks callback URL/state boundaries. No test connects to a real bank. Live Plaid account access, supported bank sign-in, complete initial history and device OAuth return remain activation checks.
+
+Official references: https://plaid.com/docs/link/hosted-link/ ; https://plaid.com/docs/api/link/ ; https://plaid.com/docs/api/products/transactions/ ; https://plaid.com/docs/transactions/transactions-data/

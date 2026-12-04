@@ -1,0 +1,81 @@
+'use strict';
+const crypto=require('node:crypto');
+const ledger=require('./bank-ledger');
+const hosts={sandbox:'https://sandbox.plaid.com',development:'https://development.plaid.com',production:'https://production.plaid.com'};
+const allowed=new Set(['/link/token/create','/link/token/get','/item/public_token/exchange','/accounts/get','/transactions/sync','/item/remove']);
+class BankError extends Error{constructor(code,message){super(message);this.code=code;}}
+function configuration(env){const environment=env.PLAID_ENV||'sandbox',missing=[];if(!hosts[environment])missing.push('PLAID_ENV');for(const k of ['PLAID_CLIENT_ID','PLAID_SECRET'])if(!env[k])missing.push(k);try{ledger.keyFrom(env.BANK_DATA_ENCRYPTION_KEY);}catch(_){missing.push('BANK_DATA_ENCRYPTION_KEY');}return {environment,configured:!missing.length,missing};}
+function client(env,fetcher=fetch){return async function call(endpoint,input){if(!allowed.has(endpoint))throw Error('Unsupported bank operation.');const c=configuration(env);if(!c.configured)throw new BankError('SETUP_REQUIRED','Bank linking needs a one-time server setup.');let response,body;try{response=await fetcher(hosts[c.environment]+endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(25000),headers:{'Content-Type':'application/json','Plaid-Version':'2020-09-14'},body:JSON.stringify({...input,client_id:env.PLAID_CLIENT_ID,secret:env.PLAID_SECRET})});body=await response.json();}catch(_){throw new BankError('CONNECTION_FAILED','The bank service could not be reached. Your saved activity is unchanged.');}if(!response.ok){const code=String(body.error_code||'BANK_ERROR');const message=code==='ITEM_LOGIN_REQUIRED'?'Your bank needs you to reconnect.':code==='TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION'?'Bank activity changed during the refresh.':code==='RATE_LIMIT_EXCEEDED'?'Please wait before refreshing this bank again.':'The bank service could not complete this request. Try again later.';throw new BankError(code,message);}return body;};}
+async function collectSync(call,connection){
+ const original=connection.cursor||'';
+ for(let attempt=0;attempt<2;attempt++){
+  let cursor=original,added=[],modified=[],removed=[],updateStatus='NOT_READY';const seen=new Set();
+  try{for(let page=0;page<100;page++){
+   const response=await call('/transactions/sync',{access_token:connection.accessToken,cursor,count:500});
+   if(!Array.isArray(response.added)||!Array.isArray(response.modified)||!Array.isArray(response.removed)||typeof response.next_cursor!=='string'||typeof response.has_more!=='boolean')throw new BankError('INVALID_RESPONSE','The bank returned incomplete activity. Saved activity is unchanged.');
+   added.push(...response.added);modified.push(...response.modified);removed.push(...response.removed);updateStatus=response.transactions_update_status||updateStatus;
+   cursor=response.next_cursor;if(!response.has_more)return {added,modified,removed,cursor,updateStatus};
+   if(seen.has(cursor))throw new BankError('INVALID_RESPONSE','Bank pagination did not advance. Saved activity is unchanged.');seen.add(cursor);
+  }throw new BankError('IMPORT_LIMIT','This bank returned too much activity for one refresh. Saved activity is unchanged.');}
+  catch(e){if(e.code!=='TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION'||attempt===1)throw e;}
+ }
+}
+const digest=v=>crypto.createHash('sha256').update(v).digest('hex');
+function register(app,{directory,env=process.env,store=ledger.storage(directory,()=>env.BANK_DATA_ENCRYPTION_KEY),call=client(env),now=()=>new Date()}){
+ let busy=false;
+ const owner=req=>digest(String(req.billsosSession.username)),binding=req=>digest(String(req.headers?.cookie||''));
+ const config=()=>configuration(env),read=()=>store.read();
+ function save(data){data.revision++;store.write(data);return data;}
+ function route(method,endpoint,fn){app[method]('/api/bank/'+endpoint,async(req,res)=>{res.setHeader('Cache-Control','no-store');if(req.billsosSession?.role!=='owner')return res.status(403).json({error:'Use the owner account to manage bank connections.'});if(method!=='get'&&busy)return res.status(409).json({error:'A bank update is already running. Please wait.'});if(method!=='get')busy=true;try{if(['select','transaction','sync','disconnect'].includes(endpoint))present(read(),req.body||{});res.json(await fn(req));}catch(e){const known=e instanceof BankError;res.status(e.code==='STALE'?409:e.code==='SETUP_REQUIRED'?503:400).json({error:known?e.message:'Bank data could not be updated. Refresh and try again.',code:known?e.code:'BANK_ERROR'});}finally{if(method!=='get')busy=false;}});}
+ function requireConfig(){if(!config().configured)throw new BankError('SETUP_REQUIRED','Bank linking needs a one-time server setup.');}
+ function current(input){const data=read();if(!Number.isInteger(input.revision)||input.revision!==data.revision)throw new BankError('STALE','Bank settings changed. Refresh and review before saving.');return data;}
+ const present=(data,query={})=>ledger.present(data,config(),query,now());
+ function ownedConnection(data,id){const c=data.connections.find(c=>c.id===id&&c.environment===config().environment&&!c.disconnected);if(!c)throw new BankError('NOT_FOUND','Choose an active bank connection.');return c;}
+ async function accountsFor(connection){const a=await call('/accounts/get',{access_token:connection.accessToken});if(!Array.isArray(a.accounts)||a.item?.item_id!==connection.itemId)throw new BankError('INVALID_RESPONSE','Bank account details could not be verified.');return a;}
+ function sessionFor(data,req){const s=data.sessions.find(s=>s.id===req.body.sessionId&&s.owner===owner(req)&&s.binding===binding(req)&&s.environment===config().environment);if(!s||s.expiresAt<now().getTime())throw new BankError('LINK_EXPIRED','This connection session expired. Add the account again.');return s;}
+ route('get','overview',req=>{const data=read();return present(data,req.query);});
+ route('post','link/start',async req=>{
+  requireConfig();const data=read(),active=data.sessions.filter(s=>s.expiresAt>now().getTime()&&s.phase!=='done');if(active.length>=5)throw new BankError('LINK_LIMIT','Finish or cancel your existing connection first.');
+  const id=crypto.randomUUID(),state=crypto.randomBytes(24).toString('hex'),connection=req.body.connectionId?ownedConnection(data,req.body.connectionId):null;
+  const input={client_name:'BillsOS',language:'en',country_codes:['US'],user:{client_user_id:'billsos-'+owner(req)},hosted_link:{is_mobile_app:true,url_lifetime_seconds:1800,completion_redirect_uri:'billsos://bank-link-complete?session='+id+'&state='+state},...(connection?{access_token:connection.accessToken}:{products:['transactions'],transactions:{days_requested:90},account_filters:{depository:{account_subtypes:['checking']}}})};
+  // Hosted Link controls the web OAuth round trip; optional redirect must be registered with Plaid.
+  if(env.PLAID_REDIRECT_URI){const u=new URL(env.PLAID_REDIRECT_URI);if(u.protocol!=='https:')throw new BankError('SETUP_REQUIRED','Bank redirect setup needs review.');input.redirect_uri=u.href;}
+  const result=await call('/link/token/create',input),url=new URL(result.hosted_link_url);
+  if(typeof result.link_token!=='string'||!Number.isFinite(Date.parse(result.expiration)))throw new BankError('INVALID_RESPONSE','The bank link could not be verified.');
+  if(url.protocol!=='https:'||url.hostname!=='secure.plaid.com'||url.username||url.password||url.port)throw new BankError('INVALID_RESPONSE','The bank link could not be verified.');
+  data.sessions=data.sessions.filter(s=>s.expiresAt>now().getTime()||s.phase==='exchanged').slice(-20);data.sessions.push({id,state,owner:owner(req),binding:binding(req),environment:config().environment,linkToken:result.link_token,expiresAt:Math.min(Date.parse(result.expiration)||Infinity,now().getTime()+1800000),phase:'pending',connectionId:connection?.id||null,update:!!connection});save(data);
+  return {sessionId:id,state,url:url.href,expiresAt:data.sessions.at(-1).expiresAt,environment:config().environment};
+ });
+ route('post','link/cancel',req=>{const data=read(),s=sessionFor(data,req);if(s.phase!=='done'){data.sessions=data.sessions.filter(x=>x.id!==s.id);save(data);}return {cancelled:true};});
+ route('post','link/finish',async req=>{
+  requireConfig();let data=read(),s=sessionFor(data,req);if(s.phase==='done')return {state:'connected',overview:present(data)};
+  if(s.phase==='pending'){
+   const details=await call('/link/token/get',{link_token:s.linkToken}),sessions=details.link_sessions||[];
+   const tokens=[...new Set(sessions.flatMap(x=>x.results?.item_add_results||[]).map(x=>x.public_token).filter(Boolean))];
+   if(s.update){if(!sessions.some(x=>x.finished_at&&x.on_success))return {state:sessions.some(x=>x.finished_at)?'exited':'pending'};s.phase='exchanged';save(data);}
+   else{
+    if(!tokens.length)return {state:sessions.some(x=>x.finished_at)?'exited':'pending'};
+    if(tokens.length!==1)throw new BankError('INVALID_RESPONSE','Connect one bank at a time.');
+    const result=await call('/item/public_token/exchange',{public_token:tokens[0]});if(!result.access_token||!result.item_id)throw new BankError('INVALID_RESPONSE','Bank authorization could not be verified.');
+    const id='plaid:'+config().environment+':'+result.item_id;if(data.connections.some(c=>c.id===id&&!c.disconnected))throw new BankError('DUPLICATE','This bank is already connected.');
+    s.connectionId=id;s.phase='exchanged';data.connections=data.connections.filter(c=>c.id!==id).concat({id,itemId:result.item_id,environment:config().environment,accessToken:result.access_token,cursor:'',institution:String(sessions.flatMap(x=>x.results?.item_add_results||[]).find(x=>x.public_token===tokens[0])?.institution?.name||'Connected bank').slice(0,100),status:'connected',createdAt:now().toISOString()});
+    try{save(data);}catch(e){try{await call('/item/remove',{access_token:result.access_token});}catch(_){}throw e;}
+   }
+  }
+  const connection=ownedConnection(data,s.connectionId),result=await accountsFor(connection);
+  // Only consented USD checking accounts are exposed to the spending ledger.
+  const update={added:[],modified:[],removed:[],cursor:connection.cursor||'',updateStatus:'NOT_READY'};
+  data=ledger.applySync(data,connection,update,result.accounts,now().toISOString());const c=data.connections.find(c=>c.id===connection.id);c.status='awaiting_sync';c.lastSyncedAt=null;
+  data.sessions.find(x=>x.id===s.id).phase='done';const supported=result.accounts.some(a=>a.type==='depository'&&a.subtype==='checking'&&a.balances?.iso_currency_code==='USD');if(!supported){c.status='unsupported_accounts';c.lastError='No USD checking accounts were shared. Reconnect and select your everyday checking account.';}store.write(data);return {state:supported?'connected':'no_supported_accounts',overview:present(data)};
+ });
+ route('post','select',req=>{const data=current(req.body),account=data.accounts.find(a=>a.id===req.body.accountId&&a.authorized);if(!account)throw new BankError('NOT_FOUND','Choose an authorized checking account.');ownedConnection(data,account.connectionId);data.selectedAccountId=account.id;save(data);return present(data);});
+ route('post','sync',async req=>{
+  requireConfig();let data=read();const c=ownedConnection(data,req.body.connectionId);if(c.lastAttemptAt&&now().getTime()-Date.parse(c.lastAttemptAt)<60000)throw new BankError('WAIT','Please wait a minute before refreshing this bank again.');
+  c.lastAttemptAt=now().toISOString();save(data);
+  try{const accounts=await accountsFor(c),update=await collectSync(call,c);data=ledger.applySync(data,c,update,accounts.accounts,now().toISOString());store.write(data);return present(data,req.body);}
+  catch(e){const latest=read(),connection=latest.connections.find(x=>x.id===c.id);connection.status=e.code==='ITEM_LOGIN_REQUIRED'?'reconnect_required':'refresh_failed';connection.lastError=e instanceof BankError?e.message:'Refresh failed. Previous activity is still available.';save(latest);throw e;}
+ });
+ route('post','transaction',req=>{const data=current(req.body),t=data.transactions.find(t=>t.id===req.body.id);if(!t)throw new BankError('NOT_FOUND','Choose a spending transaction.');const category=String(req.body.category||'').trim(),kind=req.body.kind;if(category.length>80||!['expense','transfer','credit'].includes(kind)||(kind==='expense'&&t.amountCents<0)||(kind==='credit'&&t.amountCents>0))throw new BankError('INVALID_INPUT','Choose a valid category and transaction kind.');t.userCategory=category||null;t.userKind=kind;save(data);return present(data,req.body);});
+ route('post','disconnect',async req=>{requireConfig();const data=current(req.body),c=ownedConnection(data,req.body.connectionId);await call('/item/remove',{access_token:c.accessToken});delete c.accessToken;c.disconnected=true;c.status='disconnected';data.accounts=data.accounts.map(a=>a.connectionId===c.id?{...a,authorized:false}:a);data.sessions=data.sessions.filter(s=>s.connectionId!==c.id);save(data);return present(data);});
+}
+module.exports={register,configuration,client,collectSync,BankError};

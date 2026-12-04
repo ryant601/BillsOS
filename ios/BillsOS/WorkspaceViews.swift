@@ -183,7 +183,10 @@ struct ControlCenterView: View {
     }
     var body: some View {
         List {
-            Section { NavigationLink { PlanningHubView() } label: { Label("Your plan",systemImage:"leaf") } }
+            Section {
+                NavigationLink { PlanningHubView() } label: { Label("Your plan",systemImage:"leaf") }
+                NavigationLink { SpendingView() } label: { Label("Everyday spending",systemImage:"cart") }
+            }
             Section {
                 Picker("Section",selection:$section) {
                     Text("Bills").tag("bills"); Text("Income").tag("income"); Text("One-time").tag("oneTimeEvents"); Text("Funding").tag("funding")

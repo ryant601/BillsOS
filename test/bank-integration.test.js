@@ -1,0 +1,60 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const ledger=require('../bank-ledger'),{register,configuration,client,collectSync,BankError}=require('../bank-plaid');
+const env={PLAID_CLIENT_ID:'synthetic-client',PLAID_SECRET:'synthetic-secret',PLAID_ENV:'sandbox',BANK_DATA_ENCRYPTION_KEY:Buffer.alloc(32,7).toString('base64')};
+const account={account_id:'checking',name:'Everyday checking',mask:'0000',type:'depository',subtype:'checking',balances:{iso_currency_code:'USD',available:900.25,current:1000.25}};
+const connection={id:'plaid:sandbox:item',environment:'sandbox',itemId:'item',accessToken:'synthetic-access-token',cursor:'original',institution:'Sample Bank'};
+const tx=(id,amount=10,extra={})=>({transaction_id:id,account_id:'checking',amount,date:'2026-12-04',name:'Sample merchant',merchant_name:'Sample merchant',iso_currency_code:'USD',pending:false,personal_finance_category:{primary:'FOOD_AND_DRINK'},...extra});
+const update=(added=[],modified=[],removed=[])=>({added,modified,removed,cursor:'next',updateStatus:'HISTORICAL_UPDATE_COMPLETE'});
+function fixture(){return {...ledger.empty(),connections:[structuredClone(connection)]};}
+function harness(apiCall,initial=ledger.empty(),options={}){let data=structuredClone(initial);const routes=new Map(),calls=[];const store={read:()=>structuredClone(data),write(next){data=structuredClone(next);return next;}};register({get(p,f){routes.set('GET '+p,f);},post(p,f){routes.set('POST '+p,f);}},{env,directory:'unused',store,call:async(p,b)=>{calls.push({p,b});return apiCall(p,b);},now:()=>new Date('2026-12-04T15:00:00Z'),...options});return {calls,read:store.read,async request(endpoint,body=null,{role='owner',cookie='test-cookie'}={}){const res={code:200,setHeader(){},status(n){this.code=n;return this;},json(v){this.value=v;}};await routes.get((body?'POST':'GET')+' /api/bank/'+endpoint)({body:body||{},query:{},headers:{cookie},billsosSession:{role,username:'test-owner'}},res);return res;}};}
+const link=(p,b)=>{
+ if(p==='/link/token/create')return {link_token:'synthetic-link-token',hosted_link_url:'https://secure.plaid.com/hl/test',expiration:'2026-12-04T15:30:00Z'};
+ if(p==='/link/token/get')return {link_sessions:[{finished_at:'2026-12-04T15:01:00Z',results:{item_add_results:[{public_token:'synthetic-public-token',institution:{name:'Sample Bank'}}]}}]};
+ if(p==='/item/public_token/exchange')return {access_token:connection.accessToken,item_id:'item'};
+ if(p==='/accounts/get')return {accounts:[account],item:{item_id:'item'}};
+ if(p==='/item/remove')return {};
+ throw Error('Unexpected test call '+p);
+};
+test('bank storage encrypts access tokens and activity, detects tampering and never resets data with a wrong key',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'billsos-bank-test-'));try{const store=ledger.storage(dir,()=>env.BANK_DATA_ENCRYPTION_KEY),data=fixture();data.transactions=[{merchant:'PRIVATE MERCHANT',amountCents:1234}];store.write(data);assert.deepEqual(store.read(),data);const file=path.join(dir,'bank-ledger.enc'),raw=fs.readFileSync(file,'utf8');assert.ok(!raw.includes(connection.accessToken));assert.ok(!raw.includes('PRIVATE MERCHANT'));assert.equal(fs.statSync(file).mode&0o777,0o600);assert.throws(()=>ledger.storage(dir,()=>Buffer.alloc(32,8).toString('base64')).read());const modified=JSON.parse(raw);modified.tag=Buffer.alloc(16).toString('base64');fs.writeFileSync(file,JSON.stringify(modified));assert.throws(()=>store.read());assert.throws(()=>ledger.keyFrom('bad-key'));}finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('transactions keep exact cents, distinguish credits/transfers/pending, and never count funding as purchases',()=>{
+ const data=ledger.applySync(fixture(),connection,update([tx('shop',10),tx('fund',-2000,{personal_finance_category:{primary:'TRANSFER_IN'}}),tx('pending',5.55,{pending:true}),tx('refund',-3)]),[account],'2026-12-04T15:00:00Z');
+ const value=ledger.present(data,{configured:true,environment:'sandbox'},{start:'2026-12-01',end:'2026-12-04'});assert.equal(value.totals.postedSpendingCents,1000);assert.equal(value.totals.pendingSpendingCents,555);assert.equal(value.totals.creditsCents,300);assert.equal(value.totals.transfersInCents,200000);assert.equal(value.transactions.length,4);assert.equal(value.accounts[0].availableCents,90025);assert.equal(value.categories[0].amountCents,1000);assert.equal(JSON.stringify(value).includes(connection.accessToken),false);assert.equal(JSON.stringify(value).includes('original'),false);
+ assert.throws(()=>ledger.money(1.001));assert.throws(()=>ledger.normalizeTransaction(tx('bad',1,{date:'2026-02-30'}),connection));
+});
+test('sync is idempotent, removes superseded pending rows across pages, and preserves classifications',()=>{
+ let data=ledger.applySync(fixture(),connection,update([tx('pending',10,{pending:true})]),[account],'2026-12-04T15:00:00Z');data.transactions[0].userCategory='Family meal';data.transactions[0].userKind='expense';
+ const changes=update([tx('pending',10,{pending:true}),tx('posted',12,{pending_transaction_id:'pending'})],[],[{transaction_id:'pending'}]);
+ const after=ledger.applySync(data,data.connections[0],changes,[account],'2026-12-04T15:01:00Z');assert.equal(after.transactions.find(t=>t.providerId==='pending').active,false);assert.equal(after.transactions.find(t=>t.providerId==='posted').userCategory,'Family meal');
+ const repeated=ledger.applySync(after,after.connections[0],changes,[account],'2026-12-04T15:02:00Z');assert.equal(repeated.transactions.length,2);assert.equal(ledger.present(repeated,{configured:true,environment:'sandbox'},{start:'2026-12-01',end:'2026-12-04'}).totals.postedSpendingCents,1200);
+});
+test('pagination restarts from the original cursor on mutation and publishes only complete updates',async()=>{
+ const calls=[];let attempt=0;const result=await collectSync(async(p,b)=>{calls.push(b.cursor);if(b.cursor==='original'){attempt++;return {added:[tx(attempt===1?'discarded':'good')],modified:[],removed:[],has_more:true,next_cursor:'page2'};}if(attempt===1)throw new BankError('TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION','retry');return {added:[],modified:[],removed:[],has_more:false,next_cursor:'final',transactions_update_status:'HISTORICAL_UPDATE_COMPLETE'};},connection);
+ assert.deepEqual(calls,['original','page2','original','page2']);assert.deepEqual(result.added.map(t=>t.transaction_id),['good']);assert.equal(result.cursor,'final');
+});
+test('hosted connection is server-verified, owner/session-bound, persistent and retry-safe',async()=>{
+ const h=harness(link);const start=await h.request('link/start',{});assert.equal(start.code,200);assert.ok(start.value.state);assert.equal(start.value.link_token,undefined);assert.equal(h.calls[0].b.products[0],'transactions');assert.equal(h.calls[0].b.hosted_link.is_mobile_app,true);assert.ok(!h.calls[0].b.hosted_link.delivery_method);
+ const id=start.value.sessionId;const foreign=await h.request('link/finish',{sessionId:id},{cookie:'different-session'});assert.equal(foreign.code,400);
+ const finished=await h.request('link/finish',{sessionId:id});assert.equal(finished.value.state,'connected');assert.equal(finished.value.overview.accounts[0].name,account.name);assert.equal(finished.value.overview.connections[0].institution,'Sample Bank');assert.equal(JSON.stringify(finished.value).includes(connection.accessToken),false);
+ await h.request('link/finish',{sessionId:id});assert.equal(h.calls.filter(c=>c.p==='/item/public_token/exchange').length,1);assert.equal(h.read().connections[0].accessToken,connection.accessToken);
+ const request=await h.request('select',{accountId:'guessed',revision:h.read().revision});assert.equal(request.code,400);
+ assert.equal((await h.request('select',{accountId:finished.value.overview.accounts[0].id,revision:0})).code,409);
+});
+test('a callback without a successful Plaid result cannot create a bank connection',async()=>{
+ const h=harness((p,b)=>p==='/link/token/get'?{link_sessions:[{finished_at:'2026-12-04T15:00:00Z',on_exit:{}}]}:link(p,b));const start=await h.request('link/start',{}),finished=await h.request('link/finish',{sessionId:start.value.sessionId});assert.equal(finished.value.state,'exited');assert.equal(h.read().connections.length,0);assert.equal(h.calls.filter(c=>c.p==='/item/public_token/exchange').length,0);
+});
+test('owner-only bank boundaries apply to reads, setup, synchronization and classification',async()=>{
+ const h=harness(link);for(const [endpoint,body]of [['overview',null],['link/start',{}],['sync',{}],['transaction',{}],['disconnect',{}]])assert.equal((await h.request(endpoint,body,{role:'viewer'})).code,403);
+ const unconfigured=harness(()=>{throw Error('No network allowed');},ledger.empty(),{env:{}});const state=await unconfigured.request('overview');assert.equal(state.value.setupRequired,true);assert.equal(state.value.transactions.length,0);assert.equal((await unconfigured.request('link/start',{})).code,503);
+});
+test('failed sync retains prior transactions, balances and cursor; reconnect errors remain actionable',async()=>{
+ const data=ledger.applySync(fixture(),connection,update([tx('existing')]),[account],'2026-12-04T14:00:00Z');const h=harness((p,b)=>{if(p==='/transactions/sync')throw new BankError('ITEM_LOGIN_REQUIRED','Reconnect your bank.');return link(p,b);},data);const result=await h.request('sync',{connectionId:connection.id});assert.equal(result.code,400);assert.deepEqual(h.read().transactions,data.transactions);assert.deepEqual(h.read().accounts,data.accounts);assert.equal(h.read().connections[0].cursor,data.connections[0].cursor);assert.equal(h.read().connections[0].status,'reconnect_required');
+});
+test('disconnect revokes at Plaid, erases the token and preserves clearly disconnected history',async()=>{
+ const data=ledger.applySync(fixture(),connection,update([tx('existing')]),[account],'2026-12-04T14:00:00Z'),h=harness(link,data),result=await h.request('disconnect',{connectionId:connection.id,revision:data.revision});assert.equal(result.code,200);assert.equal(h.read().connections[0].accessToken,undefined);assert.equal(h.read().connections[0].disconnected,true);assert.equal(h.read().transactions.length,1);assert.equal(h.calls[0].p,'/item/remove');
+});
+test('Plaid client pins the API host and permitted operations and sanitizes provider failures',async()=>{
+ const seen=[];const call=client(env,async(url,opts)=>{seen.push({url,opts});return {ok:false,json:async()=>({error_code:'INVALID_ACCESS_TOKEN',error_message:'Never expose '+env.PLAID_SECRET})};});await assert.rejects(call('/accounts/get',{access_token:'test'}),e=>!e.message.includes(env.PLAID_SECRET));assert.equal(seen[0].url,'https://sandbox.plaid.com/accounts/get');assert.equal(seen[0].opts.redirect,'error');assert.equal(JSON.parse(seen[0].opts.body).client_id,env.PLAID_CLIENT_ID);await assert.rejects(call('https://evil.test',{}));assert.equal(seen.length,1);assert.equal(configuration({}).configured,false);
+});

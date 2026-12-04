@@ -1,9 +1,9 @@
 name: Planning workspace checks
 on:
   push:
-    paths: ['planning*', 'server.js', 'mobile-workspace.js', 'credit-card-manager.js', 'test/**', 'scripts/check-planning-browser.cjs', '.github/workflows/planning.yml']
+    paths: ['bank-*', 'planning*', 'server.js', 'mobile-workspace.js', 'credit-card-manager.js', 'test/**', 'scripts/check-planning-browser.cjs', '.github/workflows/planning.yml']
   pull_request:
-    paths: ['planning*', 'server.js', 'mobile-workspace.js', 'credit-card-manager.js', 'test/**', 'scripts/check-planning-browser.cjs', '.github/workflows/planning.yml']
+    paths: ['bank-*', 'planning*', 'server.js', 'mobile-workspace.js', 'credit-card-manager.js', 'test/**', 'scripts/check-planning-browser.cjs', '.github/workflows/planning.yml']
   workflow_dispatch:
 permissions:
   contents: read

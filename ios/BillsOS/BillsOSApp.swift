@@ -3,6 +3,7 @@ import SwiftUI
 @main struct BillsOSApp: App {
     @UIApplicationDelegateAdaptor(NotificationDelegate.self) private var notificationDelegate
     @StateObject private var store = BillsStore()
+    @StateObject private var bankAuth = BankAuthSession()
     @Environment(\.scenePhase) private var phase
     @AppStorage("billsos-appearance") private var appearance = AppAppearance.dark.rawValue
     var body: some Scene {
@@ -17,6 +18,7 @@ import SwiftUI
                 NotificationRoute.shared.open(["destination":"calendar","date":date ?? Dates.today])
             }
             .environmentObject(store)
+            .environmentObject(bankAuth)
             .preferredColorScheme((AppAppearance(rawValue:appearance) ?? .dark).colorScheme)
             .tint(Theme.mint)
             .task { await store.restore() }
@@ -256,6 +258,7 @@ struct SettingsView: View {
                         NavigationLink { NotificationSettingsView() } label: { Label("Notifications",systemImage:"bell.badge") }
                     }
                     Section("Tools") {
+                        NavigationLink { SpendingView() } label: { Label("Everyday spending",systemImage:"cart") }
                         NavigationLink { ForecastReportsView() } label: { Label("Reports",systemImage:"chart.bar.xaxis") }
                         NavigationLink { WidgetSetupView() } label: { Label("Home Screen widget",systemImage:"rectangle.on.rectangle") }
                     }
