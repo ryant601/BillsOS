@@ -20,7 +20,7 @@ import SwiftUI
             .preferredColorScheme((AppAppearance(rawValue:appearance) ?? .dark).colorScheme)
             .tint(Theme.mint)
             .task { await store.restore() }
-            .onChange(of:phase) { next in
+            .onChange(of:phase) { _, next in
                 if next == .active && store.signedIn { Task { await store.refresh() } }
             }
             .overlay {
@@ -228,8 +228,8 @@ struct PaymentCalendarView: View {
                 }
             }
             .onAppear { selectMonth(); openNotificationMonth() }
-            .onChange(of:months) { _ in selectMonth(); openNotificationMonth() }
-            .onChange(of:route.requestID) { _ in openNotificationMonth() }
+            .onChange(of:months) { selectMonth(); openNotificationMonth() }
+            .onChange(of:route.requestID) { openNotificationMonth() }
             .sheet(item:$detail) { CashDetailSheet(selection:$0) }
         }
     }

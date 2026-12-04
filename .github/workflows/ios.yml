@@ -30,4 +30,4 @@ jobs:
           swiftc ios/BillsOS/Models.swift ios/Tests/NavigationTests.swift -o "$RUNNER_TEMP/billsos-navigation-tests"
           "$RUNNER_TEMP/billsos-navigation-tests"
       - name: Build native app without signing
-        run: xcodebuild -project ios/BillsOS.xcodeproj -scheme BillsOS -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+        run: xcodebuild -project ios/BillsOS.xcodeproj -scheme BillsOS -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build

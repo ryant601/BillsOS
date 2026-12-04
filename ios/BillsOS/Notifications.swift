@@ -104,7 +104,7 @@ struct NotificationSettingsView: View {
             }.scrollContentBackground(.hidden)
         }.navigationTitle("Notifications")
         .task { await updatePermission() }
-        .onChange(of:phase) { next in
+        .onChange(of:phase) { _, next in
             if next == .active { Task { await updatePermission() } }
         }
     }

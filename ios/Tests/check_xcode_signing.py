@@ -14,6 +14,8 @@ def check(bundle, team=None):
     settings={row["target"]:row["buildSettings"] for row in json.loads(result)}
     assert settings["BillsOS"]["PRODUCT_BUNDLE_IDENTIFIER"]==bundle
     assert settings["BillsOSWidget"]["PRODUCT_BUNDLE_IDENTIFIER"]==bundle+".widget"
+    for name in ["BillsOS","BillsOSWidget"]:
+        assert settings[name]["TARGETED_DEVICE_FAMILY"] == "1", name
     if team:
         for name in ["BillsOS","BillsOSWidget"]:
             assert settings[name]["DEVELOPMENT_TEAM"]==team,name

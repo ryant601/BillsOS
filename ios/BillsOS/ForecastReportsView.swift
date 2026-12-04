@@ -43,7 +43,7 @@ struct ForecastReportsView: View {
                     } else if !loading && error == nil { Text(store.demo ? "Sign in to see reports for your saved plan." : "No forecast months available.") }
                 }.padding(20)
             }.refreshable { await load() }
-        }.navigationTitle("Reports").task { await load() }.onChange(of:phase) { next in if next == .active { Task { await load() } } }
+        }.navigationTitle("Reports").task { await load() }.onChange(of:phase) { _, next in if next == .active { Task { await load() } } }
     }
     private var rangePicker: some View {
         Panel {
@@ -56,8 +56,8 @@ struct ForecastReportsView: View {
                 Spacer()
                 Button("All") { from = months.first?["key"].text ?? ""; through = months.last?["key"].text ?? "" }
             }.font(.footnote)
-        }.onChange(of:from) { _ in if from > through { through = from } }
-        .onChange(of:through) { _ in if through < from { from = through } }
+        }.onChange(of:from) { if from > through { through = from } }
+        .onChange(of:through) { if through < from { from = through } }
     }
     private var totals: some View {
         Panel {

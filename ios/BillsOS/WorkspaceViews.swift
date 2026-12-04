@@ -151,7 +151,7 @@ struct OccurrenceEditor: View {
                 }
             }.navigationTitle("Edit item").navigationBarTitleDisplayMode(.inline)
             .environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
-            .onChange(of:signature) { _ in preview = .null }
+            .onChange(of:signature) { preview = .null }
             .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
         }
     }
@@ -390,6 +390,6 @@ struct PaymentDayView: View {
                 }
             }
         }.navigationTitle("Find a payment day").environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
-        .onChange(of:signature) { _ in choices = []; message = nil }
+        .onChange(of:signature) { choices = []; message = nil }
     }
 }

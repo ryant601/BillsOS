@@ -65,7 +65,7 @@ struct DebtWorkspaceView: View {
             }
             .sheet(isPresented:$addLiability) { LiabilityEditor(item:.null,portfolio:$liabilities) }
             .task { await load() }
-            .onChange(of:phase) { next in if next == .active { Task { await load() } } }
+            .onChange(of:phase) { _, next in if next == .active { Task { await load() } } }
         }
     }
     private func estimate(_ id: String) -> JSONValue { cards["estimates"].list.first { $0["cardId"].text == id } ?? .null }
@@ -317,6 +317,6 @@ struct LiabilityPaymentView: View {
             if let message { Text(message).foregroundStyle(Theme.mint) }
         }.navigationTitle("Plan liability payments").navigationBarTitleDisplayMode(.inline)
         .environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
-        .onChange(of:signature) { _ in result = .null; message = nil }
+        .onChange(of:signature) { result = .null; message = nil }
     }
 }

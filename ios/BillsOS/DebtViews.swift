@@ -95,7 +95,7 @@ struct DebtPlannerView: View {
             }
         }.navigationTitle(bonus ? "Bonus Sandbox" : "Debt planning")
         .environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
-        .onChange(of:signature) { _ in result = .null; message = nil; if bonus { localEdited = Date().timeIntervalSince1970; savedFloor = floor; if let data = try? JSONEncoder().encode(allocations) { savedAllocations = String(data:data,encoding:.utf8) ?? "{}" } } }
+        .onChange(of:signature) { result = .null; message = nil; if bonus { localEdited = Date().timeIntervalSince1970; savedFloor = floor; if let data = try? JSONEncoder().encode(allocations) { savedAllocations = String(data:data,encoding:.utf8) ?? "{}" } } }
         .task {
             let previousLocalEdit = localEdited
             if bonus { floor = savedFloor; if let data = savedAllocations.data(using:.utf8), let values = try? JSONDecoder().decode([String:String].self,from:data) { allocations = values } }
