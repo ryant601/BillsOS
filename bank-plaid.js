@@ -41,16 +41,15 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
  function sessionFor(data,req){const s=data.sessions.find(s=>s.id===req.body.sessionId&&s.owner===owner(req)&&s.binding===binding(req)&&s.environment===config().environment);if(!s||s.expiresAt<now().getTime())throw new BankError('LINK_EXPIRED','This connection session expired. Add the account again.');return s;}
  route('get','overview',req=>{const data=read();return present(data,req.query);});
  route('post','link/start',async req=>{
-  requireConfig();const data=read(),active=data.sessions.filter(s=>s.expiresAt>now().getTime()&&s.phase!=='done');if(active.length>=5)throw new BankError('LINK_LIMIT','Finish or cancel your existing connection first.');
+  requireConfig();if(req.body.launchMode!=='external_browser')throw new BankError('APP_UPDATE_REQUIRED','Update BillsOS from Xcode to connect your bank in the browser, then return to Everyday spending.');const data=read(),active=data.sessions.filter(s=>s.expiresAt>now().getTime()&&s.phase!=='done');if(active.length>=5)throw new BankError('LINK_LIMIT','Finish or cancel your existing connection first.');
   const id=crypto.randomUUID(),state=crypto.randomBytes(24).toString('hex'),connection=req.body.connectionId?ownedConnection(data,req.body.connectionId):null;
-  const input={client_name:'BillsOS',language:'en',country_codes:['US'],user:{client_user_id:'billsos-'+owner(req)},hosted_link:{is_mobile_app:true,url_lifetime_seconds:1800,completion_redirect_uri:'billsos://bank-link-complete?session='+id+'&state='+state},...(connection?{access_token:connection.accessToken}:{products:['transactions'],transactions:{days_requested:90},account_filters:{depository:{account_subtypes:['checking']}}})};
-  // Hosted Link controls the web OAuth round trip; optional redirect must be registered with Plaid.
-  if(env.PLAID_REDIRECT_URI){const u=new URL(env.PLAID_REDIRECT_URI);if(u.protocol!=='https:')throw new BankError('SETUP_REQUIRED','Bank redirect setup needs review.');input.redirect_uri=u.href;}
+  const input={client_name:'BillsOS',language:'en',country_codes:['US'],user:{client_user_id:'billsos-'+owner(req)},hosted_link:{is_mobile_app:false,url_lifetime_seconds:1800,completion_redirect_uri:'https://billsos-production.up.railway.app/bank-link/complete'},...(connection?{access_token:connection.accessToken}:{products:['transactions'],transactions:{days_requested:90},account_filters:{depository:{account_subtypes:['checking']}}})};
+  // External browser flow: Plaid handles browser OAuth; no mobile Universal Link is requested.
   const result=await call('/link/token/create',input),url=new URL(result.hosted_link_url);
   if(typeof result.link_token!=='string'||!Number.isFinite(Date.parse(result.expiration)))throw new BankError('INVALID_RESPONSE','The bank link could not be verified.');
   if(url.protocol!=='https:'||url.hostname!=='secure.plaid.com'||url.username||url.password||url.port)throw new BankError('INVALID_RESPONSE','The bank link could not be verified.');
   data.sessions=data.sessions.filter(s=>s.expiresAt>now().getTime()||s.phase==='exchanged').slice(-20);data.sessions.push({id,state,owner:owner(req),binding:binding(req),environment:config().environment,linkToken:result.link_token,expiresAt:Math.min(Date.parse(result.expiration)||Infinity,now().getTime()+1800000),phase:'pending',connectionId:connection?.id||null,update:!!connection});save(data);
-  return {sessionId:id,state,url:url.href,expiresAt:data.sessions.at(-1).expiresAt,environment:config().environment};
+  return {launchMode:'external_browser',sessionId:id,state,url:url.href,expiresAt:data.sessions.at(-1).expiresAt,environment:config().environment};
  });
  route('post','link/cancel',req=>{const data=read(),s=sessionFor(data,req);if(s.phase!=='done'){data.sessions=data.sessions.filter(x=>x.id!==s.id);save(data);}return {cancelled:true};});
  route('post','link/finish',async req=>{

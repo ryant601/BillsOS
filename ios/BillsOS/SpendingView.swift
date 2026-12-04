@@ -1,33 +1,9 @@
 import SwiftUI
-import AuthenticationServices
 import Charts
 
-@MainActor final class BankAuthSession: NSObject, ObservableObject, ASWebAuthenticationPresentationContextProviding {
-    private var session: ASWebAuthenticationSession?
-    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        return scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? ASPresentationAnchor()
-    }
-    func start(_ link: JSONValue,completion: @escaping (Result<String,Error>) -> Void) {
-        guard let url = BankLinkValidation.hostedURL(link["url"].text), !link["sessionId"].text.isEmpty, !link["state"].text.isEmpty else { completion(.failure(APIError.message("The bank link could not be verified."))); return }
-        let id = link["sessionId"].text,state = link["state"].text
-        session = ASWebAuthenticationSession(url:url,callbackURLScheme:"billsos") { [weak self] callback,error in
-            Task { @MainActor in
-                self?.session = nil
-                if let error { completion(.failure(error)); return }
-                guard let callback, BankLinkValidation.matches(callback,session:id,state:state) else { completion(.failure(APIError.message("This bank response did not match your connection session."))); return }
-                // Only the authenticated server can determine whether linking actually succeeded.
-                completion(.success(id))
-            }
-        }
-        session?.presentationContextProvider = self
-        session?.prefersEphemeralWebBrowserSession = true
-        if session?.start() != true { session = nil; completion(.failure(APIError.message("Could not open the bank connection sheet."))) }
-    }
-}
 struct SpendingView: View {
     @EnvironmentObject private var store: BillsStore
-    @EnvironmentObject private var auth: BankAuthSession
+    @Environment(\.scenePhase) private var phase
     @State private var data: JSONValue = .null
     @State private var busy = false
     @State private var loading = false
@@ -57,7 +33,8 @@ struct SpendingView: View {
         }.navigationTitle("Spending").searchable(text:$search,prompt:"Search merchants and transactions")
         .environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
         .refreshable { await reload() }
-        .task(id:owner) { await reload() }
+        .task(id:owner) { await resumeConnection() }
+        .onChange(of:phase) { _, next in if next == .active { Task { await resumeConnection() } } }
         .sheet(item:$selected) { SpendingTransactionEditor(value:$0.value,data:data,start:Dates.iso(start),end:Dates.iso(end)) { updated in data = updated } }
         .confirmationDialog("Disconnect this bank? Syncing will stop. Saved spending history will remain.",isPresented:Binding(get:{disconnect != nil},set:{if !$0 { disconnect = nil }})) {
             Button("Disconnect bank",role:.destructive) { let id = disconnect?.value["id"].text ?? ""; Task { await perform { data = try await store.json("api/bank/disconnect",body:["connectionId":id,"revision":data["revision"].number]); disconnect = nil; await reload() } } }
@@ -66,7 +43,7 @@ struct SpendingView: View {
     private var connectionSection: some View {
         Section {
             Label("Everyday spending",systemImage:"cart").font(.headline)
-            Text("Connect your everyday checking account to review purchases, categories, and merchants. Bank activity stays separate from the bills calendar.").font(.footnote).foregroundStyle(.secondary)
+            Text("Connect your everyday checking account to review purchases, categories, and merchants. Sign-in opens in your browser; return here afterward to finish. Bank activity stays separate from the bills calendar.").font(.footnote).foregroundStyle(.secondary)
             if data["environment"].text == "sandbox" && data["configured"].flag { Label("Plaid test environment · sample accounts only",systemImage:"testtube.2").font(.footnote) }
             if data["setupRequired"].flag {
                 Text("Bank linking needs a one-time server setup before you can connect.").font(.subheadline)
@@ -159,19 +136,21 @@ struct SpendingView: View {
         guard owner else { return }; loading = true; defer { loading = false }
         do { data = try await store.json("api/bank/overview"+query); error = nil } catch { self.error = error.localizedDescription }
     }
+    @MainActor private func resumeConnection() async {
+        guard owner, !busy else { return }
+        await reload()
+        if let pending = data["pendingLinks"].list.first { await finish(pending["id"].text) }
+    }
     @MainActor private func connect(_ id: String? = nil) async {
         guard !busy else { return }; busy = true; error = nil; message = nil
         do {
-            let link = try await store.json("api/bank/link/start",body:id.map { ["connectionId":$0] } ?? [:])
-            auth.start(link) { result in
-                busy = false
-                switch result {
-                case .success(let session): Task { await finish(session) }
-                case .failure(let error):
-                    if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin { message = "Connection cancelled."; Task { _ = try? await store.json("api/bank/link/cancel",body:["sessionId":link["sessionId"].text]); await reload() } }
-                    else { self.error = error.localizedDescription }
-                }
-            }
+            let link = try await store.json("api/bank/link/start",body:id.map { ["connectionId":$0,"launchMode":"external_browser"] } ?? ["launchMode":"external_browser"])
+            guard link["launchMode"].text == "external_browser", let url = BankLinkValidation.hostedURL(link["url"].text) else { throw APIError.message("The bank link could not be verified.") }
+            let opened = await UIApplication.shared.open(url)
+            busy = false
+            if opened { message = "Finish connecting in your browser, then return to Everyday spending. We’ll verify the connection here." }
+            else { error = "Could not open your browser. Use Check unfinished connection or try again." }
+            await reload()
         } catch { busy = false; self.error = error.localizedDescription }
     }
     @MainActor private func finish(_ id: String) async {

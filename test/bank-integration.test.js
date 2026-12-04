@@ -35,7 +35,7 @@ test('pagination restarts from the original cursor on mutation and publishes onl
  assert.deepEqual(calls,['original','page2','original','page2']);assert.deepEqual(result.added.map(t=>t.transaction_id),['good']);assert.equal(result.cursor,'final');
 });
 test('hosted connection is server-verified, owner/session-bound, persistent and retry-safe',async()=>{
- const h=harness(link);const start=await h.request('link/start',{});assert.equal(start.code,200);assert.ok(start.value.state);assert.equal(start.value.link_token,undefined);assert.equal(h.calls[0].b.products[0],'transactions');assert.equal(h.calls[0].b.hosted_link.is_mobile_app,true);assert.ok(!h.calls[0].b.hosted_link.delivery_method);
+ const h=harness(link);const start=await h.request('link/start',{launchMode:'external_browser'});assert.equal(start.code,200);assert.ok(start.value.state);assert.equal(start.value.link_token,undefined);assert.equal(h.calls[0].b.products[0],'transactions');assert.equal(h.calls[0].b.hosted_link.is_mobile_app,false);assert.equal(start.value.launchMode,'external_browser');assert.equal(h.calls[0].b.redirect_uri,undefined);assert.equal(h.calls[0].b.hosted_link.completion_redirect_uri,'https://billsos-production.up.railway.app/bank-link/complete');assert.ok(!h.calls[0].b.hosted_link.delivery_method);
  const id=start.value.sessionId;const foreign=await h.request('link/finish',{sessionId:id},{cookie:'different-session'});assert.equal(foreign.code,400);
  const finished=await h.request('link/finish',{sessionId:id});assert.equal(finished.value.state,'connected');assert.equal(finished.value.overview.accounts[0].name,account.name);assert.equal(finished.value.overview.connections[0].institution,'Sample Bank');assert.equal(JSON.stringify(finished.value).includes(connection.accessToken),false);
  await h.request('link/finish',{sessionId:id});assert.equal(h.calls.filter(c=>c.p==='/item/public_token/exchange').length,1);assert.equal(h.read().connections[0].accessToken,connection.accessToken);
@@ -43,7 +43,7 @@ test('hosted connection is server-verified, owner/session-bound, persistent and 
  assert.equal((await h.request('select',{accountId:finished.value.overview.accounts[0].id,revision:0})).code,409);
 });
 test('a callback without a successful Plaid result cannot create a bank connection',async()=>{
- const h=harness((p,b)=>p==='/link/token/get'?{link_sessions:[{finished_at:'2026-12-04T15:00:00Z',on_exit:{}}]}:link(p,b));const start=await h.request('link/start',{}),finished=await h.request('link/finish',{sessionId:start.value.sessionId});assert.equal(finished.value.state,'exited');assert.equal(h.read().connections.length,0);assert.equal(h.calls.filter(c=>c.p==='/item/public_token/exchange').length,0);
+ const h=harness((p,b)=>p==='/link/token/get'?{link_sessions:[{finished_at:'2026-12-04T15:00:00Z',on_exit:{}}]}:link(p,b));const start=await h.request('link/start',{launchMode:'external_browser'}),finished=await h.request('link/finish',{sessionId:start.value.sessionId});assert.equal(finished.value.state,'exited');assert.equal(h.read().connections.length,0);assert.equal(h.calls.filter(c=>c.p==='/item/public_token/exchange').length,0);
 });
 test('owner-only bank boundaries apply to reads, setup, synchronization and classification',async()=>{
  const h=harness(link);for(const [endpoint,body]of [['overview',null],['link/start',{}],['sync',{}],['transaction',{}],['disconnect',{}]])assert.equal((await h.request(endpoint,body,{role:'viewer'})).code,403);
@@ -73,4 +73,8 @@ test('provider failures expose only safe codes and request references with actio
    return true;
   });
  }
+});
+
+test('old mobile clients must update before a browser link is issued',async()=>{
+ const h=harness(link);const result=await h.request('link/start',{});assert.equal(result.value.code,'APP_UPDATE_REQUIRED');assert.equal(h.calls.length,0);assert.equal(h.read().sessions.length,0);
 });

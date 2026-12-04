@@ -3,7 +3,6 @@ import SwiftUI
 @main struct BillsOSApp: App {
     @UIApplicationDelegateAdaptor(NotificationDelegate.self) private var notificationDelegate
     @StateObject private var store = BillsStore()
-    @StateObject private var bankAuth = BankAuthSession()
     @Environment(\.scenePhase) private var phase
     @AppStorage("billsos-appearance") private var appearance = AppAppearance.dark.rawValue
     var body: some Scene {
@@ -13,12 +12,16 @@ import SwiftUI
                 else { LoginView() }
             }
             .onOpenURL { url in
+                if url.scheme == "billsos", url.host == "bank-link-complete", url.path.isEmpty {
+                    // A browser return only navigates; the authenticated server verifies the outcome.
+                    NotificationRoute.shared.tab = .manage
+                    return
+                }
                 guard url.scheme == "billsos", url.host == "calendar" else { return }
                 let date = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.first(where:{$0.name == "date"})?.value
                 NotificationRoute.shared.open(["destination":"calendar","date":date ?? Dates.today])
             }
             .environmentObject(store)
-            .environmentObject(bankAuth)
             .preferredColorScheme((AppAppearance(rawValue:appearance) ?? .dark).colorScheme)
             .tint(Theme.mint)
             .task { await store.restore() }

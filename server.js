@@ -267,6 +267,15 @@ function setupRequiredPage() {
   return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>BillsOS setup required</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f172a;color:#fff;font-family:system-ui,sans-serif}.card{width:min(92vw,520px);padding:24px;border:1px solid #334155;border-radius:18px;background:#111827}h1{margin-top:0}p,li{color:#cbd5e1;line-height:1.5}code{color:#bae6fd}</style></head><body><main class="card"><h1>BillsOS setup required</h1><p>Access is locked until the missing Railway variables are configured:</p><ul>${access.missing.map(name => `<li><code>${escapeHtml(name)}</code></li>`).join("")}</ul><p>No credentials are stored in the app.</p></main></body></html>`;
 }
 
+// Public handoff contains no bank result, identity, token or session state.
+// Only the signed-in phone can verify its stored Plaid session via /api/bank/link/finish.
+app.get('/bank-link/complete', (req,res) => {
+  res.setHeader('Cache-Control','no-store');
+  res.setHeader('Referrer-Policy','no-referrer');
+  res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+  res.type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Return to BillsOS</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:linear-gradient(135deg,#0b1525,#073d38);color:#f3f6f8;font-family:system-ui,sans-serif}main{margin:24px;padding:28px;max-width:420px;border:1px solid #527372;border-radius:24px;background:#ffffff0d}h1{font-size:28px}p{line-height:1.6;color:#c6d8da}a{display:block;padding:15px;background:#ff926b;border-radius:14px;color:#14232a;text-align:center;text-decoration:none;font-weight:700}</style></head><body><main><h1>Return to BillsOS</h1><p>The bank connection step has ended. BillsOS will check whether an account was connected.</p><a href="billsos://bank-link-complete">Open BillsOS</a><p>Open Manage → Everyday spending to finish. If the button does not open the app, switch back to BillsOS yourself. You can close this tab.</p></main></body></html>`);
+});
+
 app.get("/login", (req, res) => {
   if (!access.ready) return res.status(503).send(setupRequiredPage());
   if (access.sessionFromRequest(req)) return res.redirect("/");
