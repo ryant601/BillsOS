@@ -35,6 +35,8 @@ function editSource(data,input){
  // Preserve links, special types, excluded dates and occurrence identities. Names stay stable.
  const row={...old,notes:String(input.notes??old.notes??'').trim(),active:input.active!==false};
  if(row.notes.length>1000)throw Error('Keep notes under 1,000 characters.');
+ for(const key of ['paymentAccount','billerURL','promoEnd']){const value=String(input[key]??old[key]??'').trim();if(value.length>(key==='billerURL'?500:100))throw Error('Keep bill details shorter.');if(key==='billerURL'&&value){let url;try{url=new URL(value);}catch(_){throw Error('Use a complete https biller address.');}if(url.protocol!=='https:'||url.username||url.password)throw Error('Use an https address without credentials.');}if(key==='promoEnd'&&value&&(!/^20\d\d-\d\d-\d\d$/.test(value)||!Number.isFinite(Date.parse(value))||new Date(value).toISOString().slice(0,10)!==value))throw Error('Use a valid promo end date, YYYY-MM-DD.');row[key]=value;}
+
  row.amount=money(input.amount);if(collection==='oneTimeEvents')row.amount=(Number(old.amount??old.value??0)<0?-1:1)*row.amount;
  if(collection==='bills'){
   row.dueDay=Number(input.dueDay);if(!Number.isInteger(row.dueDay)||row.dueDay<1||row.dueDay>31)throw Error('Choose a due day from 1–31.');

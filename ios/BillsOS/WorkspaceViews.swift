@@ -168,10 +168,15 @@ struct ControlCenterView: View {
             let funding = row["name"].text.localizedCaseInsensitiveContains("fund") && row["name"].text.localizedCaseInsensitiveContains("spending")
             let match = section == "funding" ? funding : row["collection"].text == section && !funding
             return match && (search.isEmpty || row["name"].text.localizedCaseInsensitiveContains(search))
-        }.sorted { $0["name"].text < $1["name"].text }
+        }.sorted { a,b in
+            let ids = Set(store.planning["favorites"].list.map { $0["id"].text })
+            if ids.contains(a["id"].text) != ids.contains(b["id"].text) { return ids.contains(a["id"].text) }
+            return a["name"].text < b["name"].text
+        }
     }
     var body: some View {
         List {
+            Section { NavigationLink { PlanningHubView() } label: { Label("Your plan",systemImage:"leaf") } }
             Section {
                 Picker("Section",selection:$section) {
                     Text("Bills").tag("bills"); Text("Income").tag("income"); Text("One-time").tag("oneTimeEvents"); Text("Funding").tag("funding")
@@ -210,8 +215,14 @@ struct SourceEditor: View {
     @State private var payMethod: String
     @State private var start: String
     @State private var end: String
+    @State private var paymentAccount: String
+    @State private var billerURL: String
+    @State private var promoEnd: String
     init(row: JSONValue) {
         self.row = row
+        _paymentAccount = State(initialValue:row["paymentAccount"].text)
+        _billerURL = State(initialValue:row["billerURL"].text)
+        _promoEnd = State(initialValue:row["promoEnd"].text)
         _amount = State(initialValue:String(abs(row["amount"].number)))
         _notes = State(initialValue:row["notes"].text)
         _active = State(initialValue:row["active"] != .bool(false))
@@ -239,12 +250,20 @@ struct SourceEditor: View {
                             Stepper("Monthly day: \(dueDay)",value:$dueDay,in:1...31)
                         }
                     }
+                    TextField("Payment account (label only)",text:$paymentAccount)
+                    TextField("Biller website (https://…)",text:$billerURL).textInputAutocapitalization(.never).keyboardType(.URL)
+                    if let url = URL(string:billerURL), url.scheme == "https" { Link("Open biller",destination:url) }
+                    TextField("Promo APR ends (YYYY-MM-DD, optional)",text:$promoEnd)
+                    AsyncAction(title:store.planning["favorites"].list.contains(where: { $0["id"].text == row["id"].text }) ? "Remove favorite" : "Favorite this item") {
+                        let favorite = !store.planning["favorites"].list.contains { $0["id"].text == row["id"].text }
+                        try await store.plan("favorite",values:["id":row["id"].text,"favorite":favorite])
+                    }
                     TextField("Notes",text:$notes,axis:.vertical)
                     Text("Schedule changes affect all eligible occurrences. Separate date and amount adjustments remain attached to their original occurrences.").font(.footnote).foregroundStyle(.secondary)
                 }
                 Section { AsyncAction(title:"Refresh calendar, keep these details") { await store.refresh() } }
                 Section { AsyncAction(title:"Save schedule",disabled:store.saving != nil) {
-                    try await store.mutate("source",values:["collection":row["collection"].text,"id":row["id"].text,"amount":Double(amount) ?? -1,"notes":notes,"active":active,"dueDay":dueDay,"date":Dates.iso(date),"startDate":Dates.iso(date),"schedule":schedule,"payMethod":payMethod,"startMonth":start,"endMonth":end]); dismiss()
+                    try await store.mutate("source",values:["collection":row["collection"].text,"id":row["id"].text,"amount":Double(amount) ?? -1,"notes":notes,"active":active,"dueDay":dueDay,"date":Dates.iso(date),"startDate":Dates.iso(date),"schedule":schedule,"payMethod":payMethod,"startMonth":start,"endMonth":end,"paymentAccount":paymentAccount,"billerURL":billerURL,"promoEnd":promoEnd]); dismiss()
                 } }
             }.navigationTitle("Edit schedule").navigationBarTitleDisplayMode(.inline)
             .environment(\.timeZone,TimeZone(identifier:"America/New_York")!)

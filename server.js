@@ -32,7 +32,7 @@ app.use((req, res, next) => {
   const file = req.path;
   if (/^\/(?:data|history|backups?|test|scripts|node_modules|docs|ios)(?:\/|$)/i.test(file) ||
       /(?:^|\/)\./.test(file) || /\.(?:json|jsonl|env|log|bak|sql|md)$/i.test(file) ||
-      /^\/(?:server|mobile-api|calendar-suggestion-manager|mobile-workspace|mobile-history|mobile-widget|payment-plan-migration|liability-manager|credit-card-manager|access-control|assistant-api|bills-data-integrity|calendar-note-cleanup|calendar-adjustment-recovery|html-hotfix-loader|[^/]*-preload)\.js$/i.test(file)) {
+      /^\/(?:server|mobile-api|calendar-suggestion-manager|mobile-workspace|planning-workspace|mobile-history|mobile-widget|payment-plan-migration|liability-manager|credit-card-manager|access-control|assistant-api|bills-data-integrity|calendar-note-cleanup|calendar-adjustment-recovery|html-hotfix-loader|[^/]*-preload)\.js$/i.test(file)) {
     res.setHeader("Cache-Control", "no-store");
     return res.status(404).end();
   }
@@ -358,6 +358,13 @@ function syncFixedPaymentPlans() {
 }
 try { syncFixedPaymentPlans(); } catch (_err) { console.error('Payment plan migration could not complete; original tracker data is retained.'); }
 require('./mobile-widget').registerOwner(app,widgetDependencies);
+require('./planning-workspace').register(app, {
+  readBills:readBillsData, readCompleted:()=>readCheckmarks().completed,
+  readPlanning:()=>readTrackerStore('planning','pockets'),
+  writePlanning:data=>writeJsonFile(path.join(DATA_DIR,'planning.json'),data),
+  readCards:()=>readTrackerStore('credit-cards','cards'),
+  readLiabilities:()=>readTrackerStore('liabilities','items')
+});
 require('./mobile-workspace').register(app, {
   readBills:readBillsData, readCompleted:()=>readCheckmarks().completed,
   writeBills:data=>{const saved=writeBillsData(data);writeReadonlySnapshot(saved);return saved;}

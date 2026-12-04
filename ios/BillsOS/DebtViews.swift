@@ -28,6 +28,7 @@ struct DebtPlannerView: View {
     @State private var planId = UUID().uuidString
     @State private var selected: SourceSelection?
     @State private var message: String?
+    @State private var comparisonName = ""
     private var date: Binding<Date> { Binding(get:{Dates.date(payout)},set:{payout = Dates.iso($0)}) }
     private var takeHome: Double {
         if netMode != "estimate" { return Double(net) ?? 0.0 }
@@ -83,7 +84,13 @@ struct DebtPlannerView: View {
                 if bonus { AsyncAction(title:"Save bonus inputs",disabled:store.demo || store.snapshot?.viewOnly != false) { try await saveDraft(input); message = "Bonus inputs saved across devices." } }
                 if let message { Text(message).font(.footnote).foregroundStyle(Theme.mint) }
             }
-            if result != .null { comparison }
+            if result != .null {
+                Section("Keep a named comparison") {
+                    TextField("Name, e.g. March cash-flow relief",text:$comparisonName)
+                    Text("Use Keep comparison under a scenario to revisit it later without changing the calendar.").font(.footnote)
+                }
+                comparison
+            }
             Section("Recorded card balances") {
                 Text("Tap a card to update its confirmed balance, balance date, or APR before comparing.").font(.footnote)
                 ForEach(cards["cards"].list.indices,id:\.self) { i in
@@ -157,6 +164,12 @@ struct DebtPlannerView: View {
             }
             ForEach(result["scenarios"].list.indices,id:\.self) { i in
                 let plan = result["scenarios"].list[i]
+                Section {
+                    AsyncAction(title:"Keep comparison · "+plan["strategy"].text.capitalized,disabled:comparisonName.trimmingCharacters(in:.whitespaces).isEmpty) {
+                        try await store.plan("scenario",values:["name":comparisonName,"input":reviewed,"strategy":plan["strategy"].text,"fingerprint":result["fingerprint"].text])
+                        message = "Comparison kept in Your plan → Scenarios. Calendar unchanged."
+                    }
+                }
                 DebtScenarioCard(plan:plan,baseline:result["scenarios"].list.first ?? .null,through:result["through"].text) {
                     _ = try await store.json("api/credit-cards/debt-scenarios/save",body:["input":reviewed,"planId":planId,"strategy":plan["strategy"].text,"fingerprint":result["fingerprint"].text])
                     await store.refresh(); result = .null; message = "Debt plan added to your shared calendar. No money has been sent."

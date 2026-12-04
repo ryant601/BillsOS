@@ -39,6 +39,7 @@ enum APIError: LocalizedError {
     @Published var demo = false
     @Published var notice: String?
     @Published var workspace: JSONValue = .null
+    @Published var planning: JSONValue = .null
     private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
@@ -55,7 +56,7 @@ enum APIError: LocalizedError {
         if let token = SessionVault.read() { request.setValue("billsos_session=\(token)",forHTTPHeaderField:"Cookie") }
         let (data,response) = try await session.data(for:request)
         guard let http = response as? HTTPURLResponse else { throw APIError.message("Could not reach BillsOS.") }
-        if http.statusCode == 401 { SessionVault.clear(); signedIn = false; snapshot = nil; throw APIError.message("Please sign in again.") }
+        if http.statusCode == 401 { SessionVault.clear(); PlanNotifications.clear(); planning = .null; workspace = .null; signedIn = false; snapshot = nil; throw APIError.message("Please sign in again.") }
         if !(200...399).contains(http.statusCode) {
             throw APIError.message((try? JSONDecoder().decode(APIMessage.self,from:data).error) ?? "BillsOS could not complete this request.")
         }
@@ -129,7 +130,7 @@ enum APIError: LocalizedError {
     }
     func refreshWorkspace() async {
         guard !demo, signedIn else { return }
-        do { workspace = try await json("api/mobile/workspace") }
+        do { workspace = try await json("api/mobile/workspace"); planning = try await json("api/planning"); await PlanNotifications.refresh(snapshot:snapshot, floor:workspace["floor"].number) }
         catch { self.error = error.localizedDescription }
     }
     func mutate(_ action: String, values: [String:Any]) async throws {
@@ -143,9 +144,17 @@ enum APIError: LocalizedError {
         error = nil
         await refreshWorkspace()
     }
+    func plan(_ action: String, values: [String:Any] = [:]) async throws {
+        guard !demo, snapshot?.viewOnly == false, saving == nil, planning != .null else { throw APIError.message("Refresh planning before making changes.") }
+        saving = "planning"; defer { saving = nil }
+        var body = values
+        body["action"] = action; body["revision"] = planning["revision"].number
+        body["calendarRevision"] = planning["calendarRevision"].number; body["sourceVersion"] = planning["sourceVersion"].any
+        planning = try await json("api/planning",body:body)
+    }
     func showDemo() { demo = true; snapshot = .demo; signedIn = true; error = nil }
     func logout() async {
         if !demo { _ = try? await request("logout",method:"POST") }
-        workspace = .null; SessionVault.clear(); snapshot = nil; signedIn = false; demo = false; error = nil; notice = nil
+        PlanNotifications.clear(); planning = .null; workspace = .null; SessionVault.clear(); snapshot = nil; signedIn = false; demo = false; error = nil; notice = nil
     }
 }

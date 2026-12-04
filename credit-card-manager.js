@@ -415,6 +415,21 @@ function scenarioFingerprint(result) {
   return crypto.createHash('sha256').update(JSON.stringify(result)).digest('hex');
 }
 
+function comparePlan(data, input, deps) {
+    const date = deps.currentDate();
+    let portfolio = discover(data, deps.readStore(), date);
+    const omitted = [];
+    if (input.sandbox) for (const item of deps.readLiabilities?.().items || []) {
+      if (item.removed || item.archived) continue;
+      if (Number(item.monthlyCharge) > 0 || (input.includeLmcc && /\blmcc\b|lake mohawk.*dues/i.test(item.name) && !/\b2026\b|arrears|past due/i.test(item.name))) { omitted.push(item.name); continue; }
+      if (portfolio.some(card => card.id === item.originCardId || (item.linkedBillId && card.sourceBillId === item.linkedBillId))) continue;
+      portfolio.push({...item, id:'liability:' + item.id, liabilitySourceId:item.id, sourceBillId:item.linkedBillId || undefined, paymentPlan:false});
+    }
+    const result = debtScenarios(data, portfolio, input, deps.readCompleted?.() || {}, date);
+    result.omitted = omitted;
+    return { ...result, fingerprint: scenarioFingerprint(result) };
+  }
+
 function register(app, deps) {
   const { readStore, writeStore, readBills, writeBills, currentDate = today } = deps;
   const get = () => { const s = readStore(); return { ...s, revision: s.revision || 0, cards: discover(readBills(), s) }; };
@@ -438,20 +453,7 @@ function register(app, deps) {
     const card=s.cards.find(c=>c.id===req.body.id);if(!card)throw new Error('Card no longer exists');if(card.paymentPlan)throw new Error('Manage fixed payment plans in Liabilities');
     card.removed=action==='remove';card.removedAt=card.removed?new Date().toISOString():null;s.revision++;writeStore(s);res.json(withEstimates(s));
   }catch(e){res.status(400).json({error:e.message});}});
-  function compare(data, input) {
-    const date = currentDate();
-    let portfolio = discover(data, readStore(), date);
-    const omitted = [];
-    if (input.sandbox) for (const item of deps.readLiabilities?.().items || []) {
-      if (item.removed || item.archived) continue;
-      if (Number(item.monthlyCharge) > 0 || (input.includeLmcc && /\blmcc\b|lake mohawk.*dues/i.test(item.name) && !/\b2026\b|arrears|past due/i.test(item.name))) { omitted.push(item.name); continue; }
-      if (portfolio.some(card => card.id === item.originCardId || (item.linkedBillId && card.sourceBillId === item.linkedBillId))) continue;
-      portfolio.push({...item, id:'liability:' + item.id, liabilitySourceId:item.id, sourceBillId:item.linkedBillId || undefined, paymentPlan:false});
-    }
-    const result = debtScenarios(data, portfolio, input, deps.readCompleted?.() || {}, date);
-    result.omitted = omitted;
-    return { ...result, fingerprint: scenarioFingerprint(result) };
-  }
+  function compare(data,input) { return comparePlan(data,input,{...deps,readStore,currentDate}); }
   app.post('/api/credit-cards/bonus-draft', (req, res) => {
     try {
       const s = get();
@@ -523,4 +525,4 @@ function register(app, deps) {
     } catch (e) { res.status(400).json({ error: e.message }); }
   });
 }
-module.exports = { register, projection, discover, validateCard, quote, matching, estimateBalances, isPaymentPlan, debtScenarios, bonusBudget };
+module.exports = { comparePlan, register, projection, discover, validateCard, quote, matching, estimateBalances, isPaymentPlan, debtScenarios, bonusBudget };

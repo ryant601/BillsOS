@@ -54,6 +54,7 @@ enum NotificationSample: String, CaseIterable, Identifiable, Hashable {
 struct NotificationSettingsView: View {
     @EnvironmentObject private var store: BillsStore
     @Environment(\.scenePhase) private var phase
+    @AppStorage(PlanNotifications.key) private var reminders = false
     @State private var sample = NotificationSample.today
     @State private var permission = UNAuthorizationStatus.notDetermined
     @State private var sending = false
@@ -71,6 +72,11 @@ struct NotificationSettingsView: View {
         ZStack {
             Theme.background
             Form {
+                Section("Calendar reminders") {
+                    Toggle("Remind me on this iPhone",isOn:$reminders)
+                    Text("Schedules tomorrow’s outflows and a cash-cushion alert from your latest calendar. Open BillsOS regularly: changes made elsewhere cannot update these reminders until this iPhone refreshes. These are local reminders; live push is not connected yet.").font(.footnote).foregroundStyle(.secondary)
+                    if reminders { Text("A successful refresh replaces the next 14 days of reminders. Notification text omits account names and amounts.").font(.caption) }
+                }
                 Section {
                     Label("Notification preview", systemImage:"bell.badge")
                     Text("Try the banner, sound, and tap-to-open experience with sample alerts. These examples do not use or change your bills.")
@@ -104,6 +110,18 @@ struct NotificationSettingsView: View {
             }.scrollContentBackground(.hidden)
         }.navigationTitle("Notifications")
         .task { await updatePermission() }
+        .onChange(of:reminders) { _, next in
+            Task {
+                if next {
+                    do {
+                        if await center.notificationSettings().authorizationStatus == .notDetermined { _ = try await center.requestAuthorization(options:[.alert,.sound]) }
+                        await updatePermission()
+                        guard [.authorized,.provisional,.ephemeral].contains(permission) else { reminders = false; message = "Allow notifications in iPhone Settings first."; return }
+                        await PlanNotifications.refresh(snapshot:store.snapshot,floor:store.workspace["floor"].number)
+                    } catch { reminders = false; message = error.localizedDescription }
+                } else { PlanNotifications.clear() }
+            }
+        }
         .onChange(of:phase) { _, next in
             if next == .active { Task { await updatePermission() } }
         }
@@ -134,5 +152,46 @@ struct NotificationSettingsView: View {
         } catch {
             message = "Could not schedule the preview: \(error.localizedDescription)"
         }
+    }
+}
+
+// Local reminders need no APNs account. Rebuild only after a successful calendar refresh.
+@MainActor enum PlanNotifications {
+    static let key = "billsos-plan-reminders"
+    static func clear() {
+        let center = UNUserNotificationCenter.current()
+        center.removeAllPendingNotificationRequests(); center.removeAllDeliveredNotifications()
+    }
+    static func refresh(snapshot: CalendarSnapshot?, floor: Double) async {
+        guard UserDefaults.standard.bool(forKey:key), let snapshot else { return }
+        let center = UNUserNotificationCenter.current(),settings = await center.notificationSettings()
+        guard [.authorized,.provisional,.ephemeral].contains(settings.authorizationStatus) else { return }
+        let requests = await center.pendingNotificationRequests()
+        center.removePendingNotificationRequests(withIdentifiers:requests.filter { $0.identifier.hasPrefix("billsos-plan-") }.map(\.identifier))
+        var calendar = Calendar(identifier:.gregorian); calendar.timeZone = TimeZone(identifier:"America/New_York")!
+        let now = Date(),end = calendar.date(byAdding:.day,value:14,to:now) ?? now
+        for day in snapshot.days {
+            let date = Dates.date(day.date)
+            guard date >= calendar.startOfDay(for:now),date <= end else { continue }
+            let unpaid = day.items.filter { $0.amount < 0 && !$0.completed }
+            if !unpaid.isEmpty {
+                let fireDay = calendar.date(byAdding:.day,value:-1,to:date) ?? date
+                if let fire = calendar.date(bySettingHour:18,minute:0,second:0,of:fireDay), fire > now {
+                    await add(id:"billsos-plan-bills-"+day.date,title:"BillsOS · Upcoming payments",body:"You have \(unpaid.count) scheduled outflow\(unpaid.count == 1 ? "" : "s") tomorrow. Review your latest calendar before paying.",date:day.date,fire:fire,calendar:calendar,center:center)
+                }
+            }
+        }
+        if let low = snapshot.days.first(where: { $0.date > Dates.today && Dates.date($0.date) <= end && $0.ending < floor }) {
+            let before = calendar.date(byAdding:.day,value:-1,to:Dates.date(low.date)) ?? now
+            let proposed = calendar.date(bySettingHour:9,minute:0,second:0,of:before) ?? now
+            if proposed > now { await add(id:"billsos-plan-cushion",title:"BillsOS · Review your cushion",body:"Your saved forecast has a day below your chosen cushion. Tap to review the outlook.",date:low.date,fire:proposed,calendar:calendar,center:center) }
+        }
+    }
+    private static func add(id: String,title: String,body: String,date: String,fire: Date,calendar: Calendar,center: UNUserNotificationCenter) async {
+        let content = UNMutableNotificationContent(); content.title = title; content.body = body; content.sound = .default
+        content.userInfo = ["destination":"calendar","date":date]
+        let parts = calendar.dateComponents([.timeZone,.year,.month,.day,.hour,.minute],from:fire)
+        do { try await center.add(UNNotificationRequest(identifier:id,content:content,trigger:UNCalendarNotificationTrigger(dateMatching:parts,repeats:false))) }
+        catch { /* The settings screen reports system permission; refresh retries scheduling. */ }
     }
 }

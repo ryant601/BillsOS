@@ -8,7 +8,7 @@ import SwiftUI
     var body: some Scene {
         WindowGroup {
             Group {
-                if store.signedIn { WorkspaceView() }
+                if store.signedIn { AppLockView { WorkspaceView() } }
                 else { LoginView() }
             }
             .onOpenURL { url in
@@ -111,6 +111,7 @@ struct DashboardView: View {
                     VStack(alignment:.leading,spacing:20) {
                         StatusBanner()
                         PaydayPanel()
+                        PlanningHomePanel()
                         if let day = weekDays.last {
                             Panel {
                                 Text(store.demo ? "SAMPLE WEEK" : "THIS WEEK").font(.caption.bold()).tracking(2).foregroundStyle(Theme.mint)
@@ -250,6 +251,7 @@ struct SettingsView: View {
                 Theme.background
                 List {
                     AppearancePicker()
+                    Section("Privacy") { AppLockSettings() }
                     Section {
                         NavigationLink { NotificationSettingsView() } label: { Label("Notifications",systemImage:"bell.badge") }
                     }
@@ -258,6 +260,7 @@ struct SettingsView: View {
                         NavigationLink { WidgetSetupView() } label: { Label("Home Screen widget",systemImage:"rectangle.on.rectangle") }
                     }
                     Section("Web workspace") {
+                        Link(destination:BillsStore.base.appendingPathComponent("planning.html")) { Label("Planning on the web",systemImage:"leaf") }
                         Link(destination:BillsStore.base.appendingPathComponent("control")) { Label("Larger edits on the web",systemImage:"desktopcomputer") }
                     }
                     Section {

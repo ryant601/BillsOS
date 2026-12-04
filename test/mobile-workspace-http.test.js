@@ -14,7 +14,17 @@ test('production HTTP boundaries isolate widget access and native edits survive 
   assert.equal((await call('/api/mobile/reports',null,'')).status,401);
   assert.equal((await call('/api/mobile/reports',null,viewer)).status,200);
   assert.equal((await call('/api/mobile/floor',{floor:950},viewer)).status,403);
-  for(const file of ['mobile-history.js','mobile-workspace.js','mobile-widget.js'])assert.equal((await call('/'+file)).status,404);
+  for(const file of ['mobile-history.js','mobile-workspace.js','mobile-widget.js','planning-workspace.js'])assert.equal((await call('/'+file)).status,404);
+  assert.equal((await call('/api/planning',null,'')).status,401);
+  assert.equal((await call('/api/planning',null,viewer)).status,200);
+  assert.equal((await call('/api/planning',{action:'pocket'},viewer)).status,403);
+  assert.equal((await call('/planning.json')).status,404);
+  assert.equal((await call('/planning.html')).status,200);
+  const planning=await (await call('/api/planning')).json();
+  const pocket={action:'pocket',id:'test-pocket',name:'Synthetic pocket',balance:25,target:100,targetDate:'2027-03-10',location:'bill-pay',revision:planning.revision,calendarRevision:planning.calendarRevision,sourceVersion:planning.sourceVersion};
+  const kept=await call('/api/planning',pocket);assert.equal(kept.status,200);assert.equal((await kept.json()).earmarked,25);
+  assert.equal((await call('/api/planning',pocket)).status,409);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'planning.json'),'utf8')).pockets[0].name,pocket.name);
   const current=await (await call('/api/mobile/calendar')).json();
   const change={id:'2026-12-10|Sample bill|-100',date:'2027-01-03',amount:90,notes:'Native note',revision:current.revision,sourceVersion:current.sourceVersion};
   const preview=await (await call('/api/mobile/occurrence-preview',change)).json();assert.ok(preview.fingerprint);
@@ -26,6 +36,7 @@ test('production HTTP boundaries isolate widget access and native edits survive 
   assert.equal((await call('/api/widget/summary',null,'',token)).status,200);
   assert.equal((await call('/api/mobile/calendar',null,'',token)).status,401);
   assert.equal((await call('/api/mobile/reports',null,'',token)).status,401);
+  assert.equal((await call('/api/planning',null,'',token)).status,401);
   assert.equal((await call('/api/mobile/completion',{id:change.id,completed:true,revision:current.revision},'',token)).status,401);
   await call('/api/mobile/widget-revoke',{});assert.equal((await call('/api/widget/summary',null,'',token)).status,401);
  }finally{if(child){child.kill();await new Promise(resolve=>child.once('exit',resolve));}fs.rmSync(dir,{recursive:true,force:true});}
