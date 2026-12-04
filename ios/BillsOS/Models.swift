@@ -1,6 +1,6 @@
 import Foundation
 
-enum AppTab: Int, CaseIterable { case thisWeek = 0, calendar = 1, manage = 2, debt = 3, more = 4 }
+enum AppTab: Int, CaseIterable { case thisWeek = 0, calendar = 1, spending = 4, debt = 3, manage = 2 }
 
 struct Payment: Codable, Identifiable {
     let id: String
@@ -102,4 +102,25 @@ struct WeekWindow {
     }
     func contains(_ date: String) -> Bool { date >= start && date <= end }
     var label: String { "\(Dates.label(start)) – \(Dates.label(end))" }
+}
+
+struct SpendingFunding {
+    let date: String
+    let amount: Double
+    static func next(in days: [CashDay],after today: String) -> SpendingFunding? {
+        for day in days.filter({ $0.date > today }).sorted(by:{ $0.date < $1.date }) {
+            let funding = day.items.filter { !$0.completed && $0.amount < 0 && $0.name.localizedCaseInsensitiveContains("fund") && $0.name.localizedCaseInsensitiveContains("spending") }
+            if !funding.isEmpty { return SpendingFunding(date:day.date,amount:funding.reduce(0) { $0 + abs($1.amount) }) }
+        }
+        return nil
+    }
+    static func days(from start: String,to end: String) -> Int {
+        let parser = ISO8601DateFormatter()
+        guard let a = parser.date(from:start+"T12:00:00Z"), let b = parser.date(from:end+"T12:00:00Z") else { return 0 }
+        return Int((b.timeIntervalSince(a)/86400).rounded())
+    }
+    static func dailyGuide(availableCents: Double?,reserve: Double,days: Int,fresh: Bool) -> Double? {
+        guard fresh, let availableCents, availableCents.isFinite, reserve.isFinite, days > 0 else { return nil }
+        return floor(max(0,availableCents-max(0,reserve)*100)/Double(days))/100
+    }
 }

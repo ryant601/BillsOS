@@ -78,3 +78,19 @@ test('provider failures expose only safe codes and request references with actio
 test('old mobile clients must update before a browser link is issued',async()=>{
  const h=harness(link);const result=await h.request('link/start',{});assert.equal(result.value.code,'APP_UPDATE_REQUIRED');assert.equal(h.calls.length,0);assert.equal(h.read().sessions.length,0);
 });
+test('spending periods use observed transfers and New York weeks without treating deposits as purchases',()=>{
+ const changes=[tx('fund',-2000,{date:'2026-12-01',personal_finance_category:{primary:'TRANSFER_IN'}}),tx('prior',20,{date:'2026-11-29'}),tx('old',1,{date:'2026-11-26'}),tx('grocery',50,{date:'2026-12-02',personal_finance_category:{primary:'FOOD_AND_DRINK',detailed:'FOOD_AND_DRINK_GROCERIES'}}),tx('pending',10,{pending:true}),tx('refund',-5),tx('out',100,{personal_finance_category:{primary:'TRANSFER_OUT'}})];
+ const data=ledger.applySync(fixture(),connection,update(changes),[account],'2026-12-04T15:00:00Z');
+ const config={configured:true,environment:'sandbox'},cycle=ledger.present(data,config,{period:'cycle'},new Date('2026-12-04T15:00:00Z'));
+ assert.equal(cycle.start,'2026-12-01');assert.equal(cycle.funding.amountCents,200000);assert.equal(cycle.totals.postedSpendingCents,5000);assert.equal(cycle.totals.pendingSpendingCents,1000);assert.equal(cycle.categories[0].name,'Groceries');assert.deepEqual(cycle.insights.daily,[{date:'2026-12-02',amountCents:5000}]);assert.equal(cycle.insights.comparison.available,true);assert.equal(cycle.insights.comparison.previousCents,2000);assert.equal(cycle.insights.comparison.differenceCents,3000);
+ const week=ledger.present(data,config,{period:'week'},new Date('2026-12-06T02:00:00Z'));assert.equal(week.today,'2026-12-05');assert.equal(week.start,'2026-11-29');
+ const noTransfer=ledger.present(fixture(),config,{period:'cycle'},new Date('2026-12-04T15:00:00Z'));assert.equal(noTransfer.funding,null);assert.equal(noTransfer.periodLabel,'This month');assert.equal(noTransfer.insights.comparison.available,false);
+});
+test('drilldowns filter the entire ledger before the 500-row limit and match summary semantics',()=>{
+ const transactions=Array.from({length:505},(_,i)=>tx('shop-'+i,1,{merchant_name:'Busy store'}));transactions.push(tx('older',9,{date:'2026-12-01',merchant_name:'Quiet store'}),tx('pending',8,{pending:true}),tx('pending-in',-2,{pending:true}),tx('refund',-3),tx('transfer',-2000,{personal_finance_category:{primary:'TRANSFER_IN'}}),tx('unknown',4,{personal_finance_category:{primary:'UNCATEGORIZED'}}));
+ const data=ledger.applySync(fixture(),connection,update(transactions),[account],'2026-12-04T15:00:00Z'),config={configured:true,environment:'sandbox'},now=new Date('2026-12-04T15:00:00Z');
+ const present=q=>ledger.present(data,config,{period:'month',...q},now),all=present({});assert.equal(all.transactions.length,500);assert.equal(all.totals.postedSpendingCents,51800);assert.equal(all.insights.purchaseCount,507);assert.equal(all.merchants.find(m=>m.name==='Busy store').count,505);
+ const quiet=present({merchant:'Quiet store'});assert.equal(quiet.matchingTransactionCount,1);assert.equal(quiet.transactions[0].merchant,'Quiet store');assert.equal(quiet.totals.postedSpendingCents,all.totals.postedSpendingCents);
+ assert.equal(present({filter:'pending'}).matchingTransactionCount,1);assert.equal(present({filter:'credits'}).matchingTransactionCount,1);assert.equal(present({filter:'transfers'}).matchingTransactionCount,1);assert.equal(present({filter:'review'}).matchingTransactionCount,1);assert.equal(present({search:'quiet'}).matchingTransactionCount,1);assert.equal(present({category:'Uncategorized'}).transactions[0].providerCategory,'UNCATEGORIZED');assert.equal(present({filter:'purchases'}).matchingTransactionCount,507);
+ assert.throws(()=>present({period:'invalid'}));assert.throws(()=>present({filter:'invalid'}));
+});

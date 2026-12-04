@@ -14,7 +14,7 @@ import SwiftUI
             .onOpenURL { url in
                 if url.scheme == "billsos", url.host == "bank-link-complete", url.path.isEmpty {
                     // A browser return only navigates; the authenticated server verifies the outcome.
-                    NotificationRoute.shared.tab = .manage
+                    NotificationRoute.shared.tab = .spending
                     return
                 }
                 guard url.scheme == "billsos", url.host == "calendar" else { return }
@@ -78,9 +78,9 @@ struct WorkspaceView: View {
         TabView(selection:$route.tab) {
             DashboardView().tabItem { Label("This Week",systemImage:"calendar.badge.clock") }.tag(AppTab.thisWeek)
             PaymentCalendarView().tabItem { Label("Calendar",systemImage:"calendar") }.tag(AppTab.calendar)
-            NavigationStack { ControlCenterView() }.tabItem { Label("Manage",systemImage:"slider.horizontal.3") }.tag(AppTab.manage)
+            NavigationStack { SpendingView() }.tabItem { Label("Spending",systemImage:"cart.fill") }.tag(AppTab.spending)
             DebtWorkspaceView().tabItem { Label("Debt",systemImage:"creditcard") }.tag(AppTab.debt)
-            SettingsView().tabItem { Label("More",systemImage:"ellipsis.circle") }.tag(AppTab.more)
+            NavigationStack { ControlCenterView() }.tabItem { Label("Manage",systemImage:"slider.horizontal.3") }.tag(AppTab.manage)
         }
     }
 }
@@ -249,6 +249,7 @@ struct PaymentCalendarView: View {
     }
 }
 struct SettingsView: View {
+    @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var store: BillsStore
     var body: some View {
         NavigationStack {
@@ -261,7 +262,6 @@ struct SettingsView: View {
                         NavigationLink { NotificationSettingsView() } label: { Label("Notifications",systemImage:"bell.badge") }
                     }
                     Section("Tools") {
-                        NavigationLink { SpendingView() } label: { Label("Everyday spending",systemImage:"cart") }
                         NavigationLink { ForecastReportsView() } label: { Label("Reports",systemImage:"chart.bar.xaxis") }
                         NavigationLink { WidgetSetupView() } label: { Label("Home Screen widget",systemImage:"rectangle.on.rectangle") }
                     }
@@ -277,7 +277,7 @@ struct SettingsView: View {
                         Button(store.demo ? "Leave demo" : "Sign out",role:.destructive) { Task { await store.logout() } }
                     }
                 }.scrollContentBackground(.hidden)
-            }.navigationTitle("More")
+            }.navigationTitle("Settings").toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { dismiss() } } }
         }
     }
 }

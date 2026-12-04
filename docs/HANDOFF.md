@@ -1,5 +1,9 @@
 # BillsOS developer handoff
 
+## December 4, 2026: Spending is a primary tab
+
+The owner confirmed the real bank connection and imported transactions. The iPhone now has five tabs: This Week, Calendar, Spending, Debt, Manage. More's settings/tools are accessible via Manage's gear. Browser returns select Spending. SpendingView is a card dashboard with bank-reported availability and freshness, next planned calendar funding, an optional protected-cushion daily guide, persisted cycle/week/month/custom periods, category/daily charts, merchants and searchable detail sheets. Bank setup is moved behind the bank icon. `bank-ledger.present` computes aggregates before the 500-row cap and filters drilldowns before that cap; it never modifies calendar state. Read `docs/BANK-INTEGRATION.md` for period, comparison, guide and stale-data semantics. Keep calendar notification raw tab identity intact and validate five-tab routing in NavigationTests.
+
 ## November 6, 2026: Stable first paint
 
 `html-hotfix-loader.js` now renders the existing shell CSS and `bo-app` body class into the initial HTML. Head bootstrap selects Home/trackers before the calendar can paint underneath, and the body-end UI script mounts immediately instead of waiting behind deferred scripts at DOMContentLoaded. Control Center design styles and fonts are also declared in the head. Home metrics refresh on `billsos:calendar-ready` and emit `billsos:home-metrics-ready`; `income-14day-home.js` uses that event instead of hiding values for 2.6 seconds while fixed metric timers replace cards. Keep first-paint regression tests passing; do not restore the 1.2/2.4-second rerenders or the settling timeout.

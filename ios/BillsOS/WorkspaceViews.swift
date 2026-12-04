@@ -164,6 +164,7 @@ struct ControlCenterView: View {
     @State private var selected: SourceSelection?
     @State private var income = false
     @AppStorage("manage-show-hidden") private var showHidden = false
+    @State private var settings = false
     @State private var visibilityError: String?
     private func isHidden(_ row: JSONValue) -> Bool {
         store.planning["hiddenSources"].list.contains { $0["sourceId"] == row["id"] && $0["collection"] == row["collection"] }
@@ -185,7 +186,6 @@ struct ControlCenterView: View {
         List {
             Section {
                 NavigationLink { PlanningHubView() } label: { Label("Your plan",systemImage:"leaf") }
-                NavigationLink { SpendingView() } label: { Label("Everyday spending",systemImage:"cart") }
             }
             Section {
                 Picker("Section",selection:$section) {
@@ -218,7 +218,8 @@ struct ControlCenterView: View {
                 }
             }
         }.navigationTitle("Manage").searchable(text:$search,prompt:"Search saved items")
-        .toolbar { ToolbarItem(placement:.topBarTrailing) { NavigationLink { RecentChangesView() } label: { Label("Recent changes",systemImage:"clock.arrow.circlepath") } } }
+        .toolbar { ToolbarItemGroup(placement:.topBarTrailing) { NavigationLink { RecentChangesView() } label: { Label("Recent changes",systemImage:"clock.arrow.circlepath") }; Button { settings = true } label: { Label("Settings",systemImage:"gearshape") } } }
+        .sheet(isPresented:$settings) { SettingsView() }
         .refreshable { await store.refresh() }
         .sheet(item:$selected) { SourceEditor(row:$0.value) }
         .sheet(isPresented:$income) { IncomeForm() }

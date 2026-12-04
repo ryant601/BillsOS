@@ -12,7 +12,7 @@ Open `BillsOS.xcodeproj` on a Mac with Xcode. Target: iOS 17+, SwiftUI, no third
 - Read-only demo available without a login, with clearly marked fictional data.
 - Pull to refresh and refresh when the app becomes active. Server version conflicts require refresh before retrying; no silent offline writes.
 - More: links to the website for large edits, debt planning and the bonus sandbox. Safari has its own session; users may need to sign in there separately.
-- More → Notifications: sample alert previews, permission handling, foreground banners/sound, clear-preview control, and tap-to-open Calendar. Synthetic content only; no live reminders or server pushes are enabled.
+- Manage → Settings → Notifications: sample alert previews, permission handling, foreground banners/sound, clear-preview control, and tap-to-open Calendar. Synthetic content only; no live reminders or server pushes are enabled.
 - Financial screens obscured in the app switcher. No financial snapshots are persisted offline.
 
 The server’s existing `credit-card-manager.projection` supplies all daily balances, including saved amount/date overrides and opening-balance adjustments. The native app never implements its own forecast math. Marking a payment paid changes its status only; it does not transfer money or change forecast cash.
@@ -41,12 +41,12 @@ Quick amount/date edits using the same calendar revisions; native debt/bonus vie
 
 ## Preview notifications without a paid membership
 
-After pulling and rebuilding, open **More → Notifications** on the simulator or your iPhone. Choose an example and tap **Send preview in 10 seconds**; allow notifications when asked. Lock the phone or switch apps and tap the alert to open Calendar. Examples are explicitly marked as samples and never change saved bills. This button schedules a local one-shot notification, not an APNs delivery test. Scheduling another preview replaces the pending preview. Use **Clear preview alerts** to cancel or dismiss it. The setting screen links to iPhone Settings if permission was denied. Focus, silent mode and system notification settings can affect presentation.
+After pulling and rebuilding, open **Manage → Settings → Notifications** on the simulator or your iPhone. Choose an example and tap **Send preview in 10 seconds**; allow notifications when asked. Lock the phone or switch apps and tap the alert to open Calendar. Examples are explicitly marked as samples and never change saved bills. This button schedules a local one-shot notification, not an APNs delivery test. Scheduling another preview replaces the pending preview. Use **Clear preview alerts** to cancel or dismiss it. The setting screen links to iPhone Settings if permission was denied. Focus, silent mode and system notification settings can affect presentation.
 
 To simulate an incoming push on the Mac:
 
 1. Run BillsOS on an iPhone **Simulator** and sign in or explore sample data.
-2. Use More → Notifications to grant notification permission. You can clear the resulting preview.
+2. Use Manage → Settings → Notifications to grant notification permission. You can clear the resulting preview.
 3. Drag `ios/NotificationSamples/bill-reminder.apns` onto the Simulator window, or run this from the repository root in Terminal:
 
 ```sh
@@ -114,7 +114,7 @@ Pockets store manual earmarks and target dates; external savings do not reduce b
 
 Planning data lives in `BILLS_DATA_DIR/planning.json`, separate from calendar full saves. Owner mutations require the planning revision, calendar revision and source update timestamp. Thirty planning changes support item-scoped undo with same-item conflict detection; reviews retain sixty entries, scenarios twelve, pockets fifty. Calendar history retains its existing separate journal. Read-only sessions may read, widget tokens may not. No bank connection or existing user data is migrated.
 
-Source editing supports a payment-account label, validated HTTPS biller URL and promotional APR end date. Favorites appear first in Manage. More → Privacy enables Face ID/device-passcode authentication and locks after backgrounding. More → Notifications optionally schedules local reminders from the most recently refreshed calendar; it does not register for APNs or require paid signing. Open the app regularly to replace stale reminders after changes elsewhere. Signing out or an observed session expiry clears pending device alerts. Local reminders and Face ID require testing on the user's device; CI verifies compilation, not real authentication/notification delivery.
+Source editing supports a payment-account label, validated HTTPS biller URL and promotional APR end date. Favorites appear first in Manage. Manage → Settings → Privacy enables Face ID/device-passcode authentication and locks after backgrounding. Manage → Settings → Notifications optionally schedules local reminders from the most recently refreshed calendar; it does not register for APNs or require paid signing. Open the app regularly to replace stale reminders after changes elsewhere. Signing out or an observed session expiry clears pending device alerts. Local reminders and Face ID require testing on the user's device; CI verifies compilation, not real authentication/notification delivery.
 
 Validation: `npm test`, Mac simulator build with compiler warnings as errors, and `scripts/check-planning-browser.cjs` (Playwright) for synthetic-data desktop/phone flows, persisted pockets, review, monthly endings, activity, light mode, page errors and horizontal overflow. The Planning workspace checks workflow installs Playwright and saves layout screenshots. No production credentials or finance data are used.
 
@@ -131,3 +131,7 @@ Connection setup remains disabled until the existing Plaid application's environ
 ## December 4, 2026: Browser bank connection for Personal Team builds
 
 The mobile Hosted Link request required a registered Universal Link, which free Personal Team signing cannot support. Everyday spending now requests an external-browser Hosted Link (`is_mobile_app: false`) and opens it with UIApplication, then verifies stored pending sessions on return/reopening Spending. The public `/bank-link/complete` page is a static handoff with an Open BillsOS button; it contains no bank result or credentials. App-lock stays enabled. Older clients receive APP_UPDATE_REQUIRED before a link is issued. See `docs/BANK-INTEGRATION.md` for the current flow; this supersedes the earlier ASWebAuthenticationSession description. No Associated Domains entitlement or SDK is added. Real-bank flow remains a device acceptance check.
+
+## First-class Spending tab
+
+Five primary tabs are This Week, Calendar, Spending, Debt and Manage. More is consolidated into Manage's Settings gear; Reports, widgets, appearance, privacy, notifications, web links and sign-out remain available there. Spending owns its bank controls and browser-return destination. Its card dashboard includes available balance age, calendar funding, an optional cushion-aware daily guide, persisted periods, category donut, daily spending chart, merchant summaries, recent activity and server-filtered transaction drilldowns. See `docs/BANK-INTEGRATION.md` for the calculation and freshness limits. The calendar and bank ledger remain independent. A new phone build is required to see the navigation and dashboard.

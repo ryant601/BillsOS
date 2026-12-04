@@ -1,43 +1,308 @@
 import SwiftUI
 import Charts
 
+private enum SpendingPeriod: String, CaseIterable, Identifiable {
+    case cycle, week, month, custom
+    var id: String { rawValue }
+    var title: String { switch self { case .cycle: return "Since transfer"; case .week: return "Week"; case .month: return "Month"; case .custom: return "Dates" } }
+}
+private struct SpendingDrill: Identifiable {
+    let id = UUID()
+    let title: String
+    var filter = "all"
+    var category = ""
+    var merchant = ""
+}
+private func spendingQuery(period: String,start: String,end: String,filter: String = "all",category: String = "",merchant: String = "",search: String = "",account: String = "") -> String {
+    var parts = URLComponents()
+    parts.queryItems = ["period":period,"start":start,"end":end,"filter":filter,"category":category,"merchant":merchant,"search":search,"accountId":account].filter { !$0.value.isEmpty }.map { URLQueryItem(name:$0.key,value:$0.value) }
+    return "?"+(parts.percentEncodedQuery ?? "")
+}
+private enum SpendingStyle {
+    static let colors: [Color] = [Theme.mint,Theme.coral,.cyan,.purple,.yellow,.blue,.pink,.teal]
+    static func color(_ index: Int) -> Color { colors[index % colors.count] }
+    static func icon(_ category: String) -> String {
+        let value = category.lowercased()
+        if value.contains("grocer") { return "basket" }
+        if value.contains("dining") || value.contains("food") { return "fork.knife" }
+        if value.contains("coffee") { return "cup.and.saucer" }
+        if value.contains("fuel") || value.contains("transport") { return "car" }
+        if value.contains("shop") { return "bag" }
+        if value.contains("home") { return "house" }
+        if value.contains("health") || value.contains("medical") { return "cross.case" }
+        return "tag"
+    }
+}
 struct SpendingView: View {
     @EnvironmentObject private var store: BillsStore
     @Environment(\.scenePhase) private var phase
+    @AppStorage("spending-period") private var period = SpendingPeriod.cycle.rawValue
+    @AppStorage("spending-custom-start") private var customStart = String(Dates.today.prefix(7))+"-01"
+    @AppStorage("spending-custom-end") private var customEnd = Dates.today
+    @AppStorage("spending-cushion") private var cushion = 0.0
     @State private var data: JSONValue = .null
     @State private var busy = false
     @State private var loading = false
+    @State private var requestVersion = 0
     @State private var error: String?
     @State private var message: String?
-    @State private var start = Dates.date(String(Dates.today.prefix(7))+"-01")
-    @State private var end = Date()
-    @State private var search = ""
+    @State private var bankSettings = false
+    @State private var showGuide = false
+    @State private var showCategories = false
     @State private var selected: SourceSelection?
     @State private var disconnect: SourceSelection?
+    @State private var drill: SpendingDrill?
     private var owner: Bool { store.snapshot?.viewOnly == false && !store.demo }
     private var account: JSONValue { data["accounts"].list.first { $0["id"] == data["selectedAccountId"] } ?? .null }
-    private var transactions: [JSONValue] { data["transactions"].list.filter { search.isEmpty || ($0["merchant"].text+" "+$0["description"].text).localizedCaseInsensitiveContains(search) } }
-    private var query: String { "?start="+Dates.iso(start)+"&end="+Dates.iso(end) }
-    private func dollars(_ value: JSONValue) -> Double { value.number / 100 }
+    private var connection: JSONValue { data["connections"].list.first { $0["id"] == account["connectionId"] } ?? .null }
+    private var start: Date { Dates.date(customStart) }
+    private var end: Date { Dates.date(customEnd) }
+    private var query: String { spendingQuery(period:period,start:customStart,end:customEnd) }
+    private var nextFunding: SpendingFunding? { SpendingFunding.next(in:store.snapshot?.days ?? [],after:Dates.today) }
+    private var fresh: Bool {
+        guard connection["status"].text == "connected", let date = Dates.timestamp(account["retrievedAt"].text) else { return false }
+        return Date().timeIntervalSince(date) >= 0 && Date().timeIntervalSince(date) < 36*3600
+    }
+    private var guide: Double? {
+        guard let funding = nextFunding else { return nil }
+        return SpendingFunding.dailyGuide(availableCents:account["availableCents"] == .null ? nil : account["availableCents"].number,reserve:cushion,days:SpendingFunding.days(from:Dates.today,to:funding.date),fresh:fresh && account["authorized"].flag)
+    }
+    private func dollars(_ value: JSONValue) -> Double { value.number/100 }
     var body: some View {
-        List {
-            if !owner { Section { Text("Sign in with the owner account to connect and review everyday spending.") } }
-            if let error { Section { Text(error).foregroundStyle(Theme.coral); Button("Refresh") { Task { await reload() } }.disabled(busy) } }
-            if let message { Section { Text(message).foregroundStyle(Theme.mint) } }
-            if loading { ProgressView("Loading spending…") }
-            if data != .null {
-                connectionSection
-                if !data["accounts"].list.isEmpty { accountSection }
-                if account != .null { activitySections }
+        ZStack {
+            Theme.background
+            ScrollView {
+                LazyVStack(alignment:.leading,spacing:18) {
+                    if !owner { welcome }
+                    if let error { notice(error,icon:"exclamationmark.circle",color:Theme.coral) }
+                    if let message { notice(message,icon:"info.circle",color:Theme.mint) }
+                    if loading { ProgressView("Updating spending…").frame(maxWidth:.infinity) }
+                    if owner && data != .null {
+                        if account != .null {
+                            balanceCard
+                            periodPicker
+                            summaryCard
+                            if data["transactionCount"].number > 0 {
+                                if !data["categories"].list.isEmpty { categoriesCard }
+                                if !data["insights"]["daily"].list.isEmpty { dailyCard }
+                                if !data["merchants"].list.isEmpty { merchantsCard }
+                                recentCard
+                            } else { emptyActivity }
+                        } else { welcome }
+                    }
+                }.padding(20).padding(.bottom,20)
             }
-        }.navigationTitle("Spending").searchable(text:$search,prompt:"Search merchants and transactions")
-        .environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
-        .refreshable { await reload() }
+        }
+        .navigationTitle("Spending")
+        .toolbar { ToolbarItemGroup(placement:.topBarTrailing) {
+            Button { Task { await sync() } } label: { Label("Sync bank activity",systemImage:"arrow.clockwise") }.disabled(busy || !owner || connection == .null || !data["configured"].flag)
+            Button { bankSettings = true } label: { Label("Accounts and spending settings",systemImage:"building.columns") }
+        } }
+        .refreshable { await sync() }
         .task(id:owner) { await resumeConnection() }
         .onChange(of:phase) { _, next in if next == .active { Task { await resumeConnection() } } }
-        .sheet(item:$selected) { SpendingTransactionEditor(value:$0.value,data:data,start:Dates.iso(start),end:Dates.iso(end)) { updated in data = updated } }
+        .onChange(of:period) { _, _ in Task { await reload() } }
+        .sheet(isPresented:$bankSettings) { settingsSheet }
+        .sheet(isPresented:$showGuide) { guideSheet }
+        .sheet(item:$selected) { SpendingTransactionEditor(value:$0.value,data:data,start:data["start"].text,end:data["end"].text) { _ in Task { await reload() } } }
+        .sheet(item:$drill,onDismiss:{ Task { await reload() } }) { request in
+            SpendingActivityView(request:request,accountId:account["id"].text,start:data["start"].text,end:data["end"].text)
+        }
+
+    }
+    private func notice(_ text: String,icon: String,color: Color) -> some View {
+        Label(text,systemImage:icon).font(.footnote).foregroundStyle(color).padding(16).frame(maxWidth:.infinity,alignment:.leading).background(Theme.panel,in:RoundedRectangle(cornerRadius:18))
+    }
+    private var welcome: some View {
+        Panel {
+            Image(systemName:"cart.fill").font(.system(size:36)).foregroundStyle(Theme.mint)
+            Text("Everyday money, in focus.").font(.title.bold())
+            Text(owner ? "See your spending between transfers, the places you visit, and what’s available for the days ahead." : "Sign in with the owner account to see your connected spending account.").foregroundStyle(.secondary)
+            if owner { Button("Choose or connect an account",systemImage:"building.columns") { bankSettings = true }.buttonStyle(.borderedProminent) }
+        }
+    }
+    private var balanceCard: some View {
+        Panel {
+            HStack {
+                Label(account["institution"].text,systemImage:"building.columns.fill").font(.subheadline.weight(.semibold))
+                Spacer()
+                Text("•••• "+account["mask"].text).font(.caption.monospaced()).foregroundStyle(.secondary)
+            }
+            VStack(alignment:.leading,spacing:4) {
+                Text(account["authorized"].flag ? "Available in your spending account" : "Saved balance · disconnected").font(.subheadline).foregroundStyle(.secondary)
+                if account["availableCents"] != .null {
+                    Text(dollars(account["availableCents"]).dollars).font(.system(size:44,weight:.bold,design:.rounded)).foregroundStyle(Theme.mint).minimumScaleFactor(0.5).lineLimit(1)
+                } else { Text("Balance unavailable").font(.title2.bold()) }
+                if let date = Dates.timestamp(account["retrievedAt"].text) {
+                    HStack(spacing:4) { Image(systemName:fresh ? "checkmark.circle" : "clock"); Text("Retrieved"); Text(date,style:.relative); Text("ago") }.font(.caption).foregroundStyle(.secondary)
+                }
+            }.frame(maxWidth:.infinity,alignment:.leading)
+            if !connection["lastError"].text.isEmpty { Text(connection["lastError"].text).font(.footnote).foregroundStyle(Theme.coral) }
+            if connection["updateStatus"].text == "NOT_READY" { Text("Your initial history is still arriving. Sync again shortly.").font(.footnote).foregroundStyle(.secondary) }
+            Divider()
+            if let funding = nextFunding {
+                Button {
+                    NotificationRoute.shared.open(["destination":"calendar","date":funding.date])
+                } label: {
+                    HStack {
+                        VStack(alignment:.leading,spacing:4) {
+                            Label("Next planned funding",systemImage:"arrow.down.left.circle").font(.caption).foregroundStyle(.secondary)
+                            Text(Dates.label(funding.date)).font(.subheadline.bold())
+                        }
+                        Spacer()
+                        Text(funding.amount.dollars).font(.subheadline.bold()).monospacedDigit()
+                        Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            } else { Label("No upcoming spending transfer on the calendar",systemImage:"calendar").font(.footnote).foregroundStyle(.secondary) }
+            if let guide {
+                Button { showGuide = true } label: {
+                    HStack {
+                        VStack(alignment:.leading,spacing:3) {
+                            Text("A daily guide until funding").font(.caption).foregroundStyle(.secondary)
+                            Text(guide.dollars+" / day").font(.title3.bold()).foregroundStyle(Theme.mint)
+                        }
+                        Spacer()
+                        Image(systemName:"info.circle").foregroundStyle(Theme.mint)
+                    }.padding(14).background(Theme.mint.opacity(0.09),in:RoundedRectangle(cornerRadius:16))
+                }.buttonStyle(.plain)
+            } else if account["authorized"].flag && !fresh { Text("Sync for a recent balance before using a daily guide.").font(.caption).foregroundStyle(.secondary) }
+        }
+    }
+    private var periodPicker: some View {
+        VStack(alignment:.leading,spacing:12) {
+            Picker("Spending period",selection:$period) { ForEach(SpendingPeriod.allCases) { Text($0.title).tag($0.rawValue) } }.pickerStyle(.segmented).disabled(busy || loading)
+            if period == "custom" {
+                HStack {
+                    DatePicker("From",selection:Binding(get:{start},set:{customStart = Dates.iso($0)}),displayedComponents:.date).labelsHidden()
+                    Text("to").foregroundStyle(.secondary)
+                    DatePicker("Through",selection:Binding(get:{end},set:{customEnd = Dates.iso($0)}),displayedComponents:.date).labelsHidden()
+                    Spacer()
+                    Button("Apply") { Task { await reload() } }.disabled(busy || start > end)
+                }.environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
+            }
+        }
+    }
+    private var summaryCard: some View {
+        Panel {
+            HStack(alignment:.firstTextBaseline) {
+                Text(data["periodLabel"].text).font(.title3.bold())
+                Spacer()
+                Button { drill = SpendingDrill(title:"All activity") } label: { Label("Activity",systemImage:"arrow.up.right") }.font(.caption.bold())
+            }
+            Text(Dates.label(data["start"].text)+" – "+Dates.label(data["end"].text)).font(.caption).foregroundStyle(.secondary)
+            Button { drill = SpendingDrill(title:"Purchases",filter:"purchases") } label: {
+                VStack(alignment:.leading,spacing:4) {
+                    Text("Posted purchases").font(.subheadline).foregroundStyle(.secondary)
+                    HStack { Text(dollars(data["totals"]["postedSpendingCents"]).dollars).font(.system(size:34,weight:.bold,design:.rounded)).minimumScaleFactor(0.6).lineLimit(1); Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary) }
+                }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            if data["insights"]["comparison"]["available"].flag {
+                let difference = dollars(data["insights"]["comparison"]["differenceCents"])
+                Label(abs(difference).dollars+(difference > 0 ? " more" : difference < 0 ? " less" : " change")+" than the previous period",systemImage:difference > 0 ? "arrow.up.right" : "arrow.down.right").font(.caption).foregroundStyle(difference > 0 ? Theme.coral : Theme.mint)
+                Text("Compared with "+Dates.label(data["insights"]["comparison"]["previousStart"].text)+" – "+Dates.label(data["insights"]["comparison"]["previousEnd"].text)).font(.caption2).foregroundStyle(.secondary)
+            }
+            HStack(spacing:12) {
+                smallMetric("Pending purchases",value:dollars(data["totals"]["pendingSpendingCents"]),icon:"clock",filter:"pending")
+                smallMetric("Credits & refunds",value:dollars(data["totals"]["creditsCents"]),icon:"arrow.uturn.backward",filter:"credits")
+            }
+            if period == "cycle" {
+                if data["funding"] != .null {
+                    Text("Latest posted transfer in: "+dollars(data["funding"]["amountCents"]).dollars+" on "+Dates.label(data["funding"]["date"].text)).font(.caption).foregroundStyle(.secondary)
+                    Text("Uses the transfer’s full date. Choose Dates if this wasn’t your regular funding.").font(.caption2).foregroundStyle(.secondary)
+                } else { Text("No posted transfer in was found. Showing this month instead.").font(.caption).foregroundStyle(.secondary) }
+            }
+            if data["insights"]["reviewCount"].number > 0 {
+                Button { drill = SpendingDrill(title:"Needs a category",filter:"review") } label: { Label("\(Int(data["insights"]["reviewCount"].number)) items need a category",systemImage:"tag.circle").font(.footnote) }
+            }
+        }
+    }
+    private func smallMetric(_ title: String,value: Double,icon: String,filter: String) -> some View {
+        Button { drill = SpendingDrill(title:title,filter:filter) } label: {
+            VStack(alignment:.leading,spacing:8) { Label(title,systemImage:icon).font(.caption).foregroundStyle(.secondary); Text(value.dollars).font(.headline).monospacedDigit() }.frame(maxWidth:.infinity,alignment:.leading).padding(12).background(Theme.panel,in:RoundedRectangle(cornerRadius:14))
+        }.buttonStyle(.plain)
+    }
+    private var categoriesCard: some View {
+        Panel {
+            Text("Where it went").font(.title3.bold())
+            Text("Posted purchases · tap a category to explore").font(.caption).foregroundStyle(.secondary)
+            Chart(Array(data["categories"].list.enumerated()),id:\.offset) { i,c in
+                SectorMark(angle:.value("Spent",dollars(c["amountCents"])),innerRadius:.ratio(0.68),angularInset:2).cornerRadius(4).foregroundStyle(SpendingStyle.color(i))
+            }.frame(height:170).chartLegend(.hidden).accessibilityLabel("Spending by category. Category amounts are listed below.")
+            ForEach(Array(data["categories"].list.prefix(showCategories ? data["categories"].list.count : 4).enumerated()),id:\.offset) { i,c in
+                Button { drill = SpendingDrill(title:c["name"].text,category:c["name"].text) } label: {
+                    HStack(spacing:12) {
+                        Image(systemName:SpendingStyle.icon(c["name"].text)).frame(width:30,height:30).foregroundStyle(SpendingStyle.color(i)).background(SpendingStyle.color(i).opacity(0.12),in:RoundedRectangle(cornerRadius:9))
+                        VStack(alignment:.leading,spacing:2) { Text(c["name"].text.capitalized).font(.subheadline.weight(.medium)); Text("\(Int((c["amountCents"].number/max(1,data["totals"]["postedSpendingCents"].number))*100))% of purchases").font(.caption2).foregroundStyle(.secondary) }
+                        Spacer(); Text(dollars(c["amountCents"]).dollars).font(.subheadline.bold()).monospacedDigit(); Image(systemName:"chevron.right").font(.caption2).foregroundStyle(.secondary)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+            if data["categories"].list.count > 4 { Button(showCategories ? "Show fewer categories" : "See all categories") { withAnimation { showCategories.toggle() } }.font(.footnote) }
+        }
+    }
+    private var dailyCard: some View {
+        Panel {
+            HStack { Text("The rhythm of your spending").font(.headline); Spacer(); Image(systemName:"chart.bar.xaxis").foregroundStyle(Theme.mint) }
+            Text("Posted purchases by day").font(.caption).foregroundStyle(.secondary)
+            Chart(data["insights"]["daily"].list.indices,id:\.self) { i in
+                let point = data["insights"]["daily"].list[i]
+                BarMark(x:.value("Day",Dates.date(point["date"].text),unit:.day),y:.value("Purchases",dollars(point["amountCents"]))).foregroundStyle(Theme.mint.gradient).cornerRadius(3)
+            }.frame(height:140).chartYAxis { AxisMarks(position:.leading) }.chartXAxis { AxisMarks(values:.automatic(desiredCount:4)) { _ in AxisValueLabel(format:.dateTime.month(.abbreviated).day()) } }
+        }
+    }
+    private var merchantsCard: some View {
+        Panel {
+            Text("Your top places").font(.title3.bold())
+            ForEach(Array(data["merchants"].list.prefix(3).enumerated()),id:\.offset) { i,m in
+                Button { drill = SpendingDrill(title:m["name"].text,merchant:m["name"].text) } label: {
+                    HStack(spacing:12) {
+                        Text(String(m["name"].text.prefix(1)).uppercased()).font(.headline).frame(width:38,height:38).background(SpendingStyle.color(i).opacity(0.14),in:Circle()).foregroundStyle(SpendingStyle.color(i))
+                        VStack(alignment:.leading,spacing:3) { Text(m["name"].text).font(.subheadline.weight(.medium)); Text("\(Int(m["count"].number)) purchases").font(.caption).foregroundStyle(.secondary) }
+                        Spacer(); Text(dollars(m["amountCents"]).dollars).font(.subheadline.bold()); Image(systemName:"chevron.right").font(.caption2).foregroundStyle(.secondary)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+        }
+    }
+    private var recentCard: some View {
+        Panel {
+            HStack { Text("Latest activity").font(.title3.bold()); Spacer(); Button("See all") { drill = SpendingDrill(title:"All activity") }.font(.footnote.bold()) }
+            ForEach(Array(data["transactions"].list.prefix(5).enumerated()),id:\.offset) { _,t in
+                Button { selected = SourceSelection(value:t) } label: { SpendingTransactionRow(value:t) }.buttonStyle(.plain)
+            }
+        }
+    }
+    private var emptyActivity: some View {
+        Panel { Image(systemName:"sparkles").font(.title).foregroundStyle(Theme.mint); Text("Room for a fresh view").font(.headline); Text("No purchases in this window yet. Try another period or sync to check for new activity.").font(.subheadline).foregroundStyle(.secondary) }
+    }
+    private var settingsSheet: some View {
+        NavigationStack {
+            List {
+                Section("Daily guide") {
+                    Picker("Keep a cushion",selection:$cushion) { ForEach([0.0,100,250,500,1000],id:\.self) { Text($0.dollars).tag($0) } }
+                    Text("This reduces the daily guide only. It does not move money, change your bank balance, or change the bills-calendar cushion.").font(.caption).foregroundStyle(.secondary)
+                }
+                connectionSection
+                if !data["accounts"].list.isEmpty { accountSection }
+            }.navigationTitle("Spending settings").toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { bankSettings = false } } }
+        }
         .confirmationDialog("Disconnect this bank? Syncing will stop. Saved spending history will remain.",isPresented:Binding(get:{disconnect != nil},set:{if !$0 { disconnect = nil }})) {
-            Button("Disconnect bank",role:.destructive) { let id = disconnect?.value["id"].text ?? ""; Task { await perform { data = try await store.json("api/bank/disconnect",body:["connectionId":id,"revision":data["revision"].number]); disconnect = nil; await reload() } } }
+            Button("Disconnect bank",role:.destructive) { let id = disconnect?.value["id"].text ?? ""; Task { await perform { _ = try await store.json("api/bank/disconnect",body:["connectionId":id,"revision":data["revision"].number]); disconnect = nil; await reload() } } }
+        }
+    }
+    private var guideSheet: some View {
+        NavigationStack {
+            List {
+                Section("How the daily guide works") {
+                    if account["availableCents"] != .null { MetricLine(label:"Last reported available",value:dollars(account["availableCents"])) }
+                    MetricLine(label:"Your protected cushion",value:cushion)
+                    if let funding = nextFunding { Text("Spread across \(SpendingFunding.days(from:Dates.today,to:funding.date)) days, until the calendar’s next planned transfer on \(Dates.label(funding.date)).") }
+                    Text("This is a simple spending guide, not a forecast or guarantee. It does not reserve future purchases, automatic charges, or transfers out. Planned funding may arrive late. Bank availability can lag activity.")
+                    Text("Pending holds may already reduce the bank’s available balance, so they are not subtracted again.")
+                    Text("Change your cushion in Accounts and spending settings.").font(.footnote).foregroundStyle(.secondary)
+                }
+            }.navigationTitle("Your daily guide").toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { showGuide = false } } }
         }
     }
     private var connectionSection: some View {
@@ -90,51 +355,26 @@ struct SpendingView: View {
             } else { Text("Choose the checking account you use for everyday spending.").font(.footnote) }
         }
     }
-    @ViewBuilder private var activitySections: some View {
-        Section("Date range") {
-            DatePicker("From",selection:$start,displayedComponents:.date)
-            DatePicker("Through",selection:$end,displayedComponents:.date)
-            Button("Apply dates") { Task { await reload() } }.disabled(busy || start > end)
-        }
-        Section("Activity summary") {
-            MetricLine(label:"Posted spending",value:dollars(data["totals"]["postedSpendingCents"]))
-            MetricLine(label:"Pending spending",value:dollars(data["totals"]["pendingSpendingCents"]))
-            MetricLine(label:"Credits & refunds",value:dollars(data["totals"]["creditsCents"]))
-            DisclosureGroup("Account transfers") { MetricLine(label:"In",value:dollars(data["totals"]["transfersInCents"])); MetricLine(label:"Out",value:dollars(data["totals"]["transfersOutCents"])) }
-            Text("Transfers are listed but excluded from spending totals. Credits and refunds remain separate. This does not add expenses or funding transfers to your bills calendar.").font(.caption).foregroundStyle(.secondary)
-        }
-        Section("Where it went · posted spending") {
-            if !data["categories"].list.isEmpty {
-                Chart(Array(data["categories"].list.prefix(8).enumerated()),id:\.offset) { _,category in
-                    BarMark(x:.value("Spent",dollars(category["amountCents"])),y:.value("Category",category["name"].text.capitalized)).foregroundStyle(Theme.mint)
-                }.frame(height:220)
-            }
-            ForEach(data["categories"].list.indices,id:\.self) { i in let c = data["categories"].list[i]; MetricLine(label:c["name"].text.capitalized,value:dollars(c["amountCents"])) }
-        }
-        Section("Top merchants · posted spending") {
-            ForEach(Array(data["merchants"].list.prefix(10).enumerated()),id:\.offset) { _,m in MetricLine(label:m["name"].text,value:dollars(m["amountCents"])) }
-        }
-        Section("Transactions") {
-            if data["transactionCount"].number > 500 { Text("Showing the latest 500 transactions. Narrow the date range to see others. Totals include the whole selected range.").font(.caption) }
-            if transactions.isEmpty { Text("No imported transactions match this range. Sync the bank to check for activity. Initial history can take time to become available.").font(.footnote) }
-            ForEach(transactions.indices,id:\.self) { i in
-                let t = transactions[i]
-                Button { selected = SourceSelection(value:t) } label: {
-                    HStack {
-                        VStack(alignment:.leading,spacing:5) { Text(t["merchant"].text); Text("\(t["date"].text) · \(t["category"].text.capitalized)\(t["pending"].flag ? " · Pending" : "")").font(.caption).foregroundStyle(.secondary) }
-                        Spacer(); Text(dollars(t["amountCents"]).dollars).monospacedDigit().foregroundStyle(t["amountCents"].number < 0 ? Theme.mint : .primary)
-                    }
-                }.buttonStyle(.plain)
-            }
-        }
-    }
     @MainActor private func perform(_ action: () async throws -> Void) async {
-        guard !busy else { return }; busy = true; error = nil; message = nil; defer { busy = false }
-        do { try await action() } catch { self.error = error.localizedDescription }
+        guard owner, !busy else { return }; busy = true; error = nil; message = nil; defer { busy = false }
+        do { try await action() } catch { let failure = error.localizedDescription; await reload(); self.error = failure }
     }
     @MainActor private func reload() async {
-        guard owner else { return }; loading = true; defer { loading = false }
-        do { data = try await store.json("api/bank/overview"+query); error = nil } catch { self.error = error.localizedDescription }
+        guard owner else { return }
+        requestVersion += 1
+        let version = requestVersion
+        loading = true
+        defer { if version == requestVersion { loading = false } }
+        do { let updated = try await store.json("api/bank/overview"+query); guard version == requestVersion else { return }; data = updated; error = nil }
+        catch { if version == requestVersion { self.error = error.localizedDescription } }
+    }
+    @MainActor private func sync() async {
+        guard owner else { return }
+        guard connection != .null, account["authorized"].flag else { await reload(); return }
+        await perform {
+            _ = try await store.json("api/bank/sync",body:["connectionId":connection["id"].text])
+            await reload()
+        }
     }
     @MainActor private func resumeConnection() async {
         guard owner, !busy else { return }
@@ -142,14 +382,14 @@ struct SpendingView: View {
         if let pending = data["pendingLinks"].list.first { await finish(pending["id"].text) }
     }
     @MainActor private func connect(_ id: String? = nil) async {
-        guard !busy else { return }; busy = true; error = nil; message = nil
+        guard owner, !busy else { return }; busy = true; error = nil; message = nil
         do {
             let link = try await store.json("api/bank/link/start",body:id.map { ["connectionId":$0,"launchMode":"external_browser"] } ?? ["launchMode":"external_browser"])
             guard link["launchMode"].text == "external_browser", let url = BankLinkValidation.hostedURL(link["url"].text) else { throw APIError.message("The bank link could not be verified.") }
             let opened = await UIApplication.shared.open(url)
             busy = false
-            if opened { message = "Finish connecting in your browser, then return to Everyday spending. We’ll verify the connection here." }
-            else { error = "Could not open your browser. Use Check unfinished connection or try again." }
+            if opened { message = "Finish in your browser, then return to the Spending tab. We’ll verify your connection here." }
+            else { error = "Could not open your browser. Check your unfinished connection or try again." }
             await reload()
         } catch { busy = false; self.error = error.localizedDescription }
     }
@@ -157,13 +397,79 @@ struct SpendingView: View {
         await perform {
             for attempt in 0..<4 {
                 let result = try await store.json("api/bank/link/finish",body:["sessionId":id])
-                if result["state"].text == "connected" { data = result["overview"]; await reload(); message = "Bank connected. Choose your everyday checking account, then sync its activity."; return }
-                if result["state"].text == "no_supported_accounts" { data = result["overview"]; message = "No USD checking accounts were shared. Reconnect and select your everyday checking account."; return }
+                if result["state"].text == "connected" { await reload(); message = "Bank connected. Choose your spending account in Accounts, then sync its activity."; bankSettings = account == .null; return }
+                if result["state"].text == "no_supported_accounts" { await reload(); message = "No USD checking accounts were shared. Reconnect and select your everyday checking account."; bankSettings = true; return }
                 if result["state"].text == "exited" { _ = try await store.json("api/bank/link/cancel",body:["sessionId":id]); message = "No bank account was connected."; await reload(); return }
                 if attempt < 3 { try await Task.sleep(for:.seconds(1)) }
             }
-            message = "Plaid is still finishing the connection. Use Check unfinished connection in a moment."; await reload()
+            message = "Plaid is still finishing. Check your unfinished connection in Accounts shortly."; await reload()
         }
+    }
+}
+private struct SpendingTransactionRow: View {
+    let value: JSONValue
+    var body: some View {
+        HStack(spacing:12) {
+            Image(systemName:value["kind"].text == "transfer" ? "arrow.left.arrow.right" : SpendingStyle.icon(value["category"].text)).font(.subheadline).foregroundStyle(Theme.mint).frame(width:34,height:34).background(Theme.mint.opacity(0.1),in:Circle())
+            VStack(alignment:.leading,spacing:4) {
+                Text(value["merchant"].text).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
+                Text(Dates.label(value["date"].text)+" · "+(value["pending"].flag ? "Pending" : value["category"].text.capitalized)).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength:8)
+            Text((value["amountCents"].number < 0 ? "+" : "")+(abs(value["amountCents"].number)/100).dollars).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(value["amountCents"].number < 0 ? Theme.mint : .primary)
+        }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+    }
+}
+private struct SpendingActivityView: View {
+    @EnvironmentObject private var store: BillsStore
+    @Environment(\.dismiss) private var dismiss
+    let request: SpendingDrill
+    let accountId: String
+    let start: String
+    let end: String
+    @State private var data: JSONValue = .null
+    @State private var search = ""
+    @State private var filter = "all"
+    @State private var loading = false
+    @State private var error: String?
+    @State private var selected: SourceSelection?
+    @State private var generation = 0
+    private var taskKey: String { search+"|"+filter }
+    private var rows: [JSONValue] { data["transactions"].list }
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text(Dates.label(start)+" – "+Dates.label(end)).font(.caption).foregroundStyle(.secondary)
+                    if request.filter == "all" && request.category.isEmpty && request.merchant.isEmpty {
+                        Picker("Activity",selection:$filter) { Text("All").tag("all"); Text("Purchases").tag("purchases"); Text("Pending").tag("pending"); Text("Transfers").tag("transfers"); Text("Credits").tag("credits") }.pickerStyle(.menu)
+                    }
+                    Text("\(Int(data["matchingTransactionCount"].number)) matching items").font(.caption).foregroundStyle(.secondary)
+                    if data["matchingTransactionCount"].number > 500 { Text("Showing the latest 500 matches. Narrow the search or date range to see others.").font(.caption) }
+                }
+                if loading { ProgressView() }
+                if let error { Text(error).foregroundStyle(Theme.coral) }
+                if !loading && rows.isEmpty { ContentUnavailableView("No matching activity",systemImage:"magnifyingglass",description:Text("Try another search or period.")) }
+                ForEach(rows.indices,id:\.self) { i in
+                    Button { selected = SourceSelection(value:rows[i]) } label: { SpendingTransactionRow(value:rows[i]) }.buttonStyle(.plain)
+                }
+            }
+            .navigationTitle(request.title).navigationBarTitleDisplayMode(.inline)
+            .searchable(text:$search,prompt:"Search this activity")
+            .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { dismiss() } } }
+            .task(id:taskKey) { await load() }
+            .sheet(item:$selected) { SpendingTransactionEditor(value:$0.value,data:data,start:start,end:end) { _ in Task { await load() } } }
+        }
+    }
+    @MainActor private func load() async {
+        generation += 1; let version = generation; loading = true
+        defer { if version == generation { loading = false } }
+        do {
+            try await Task.sleep(for:.milliseconds(180)); try Task.checkCancellation()
+            let result = try await store.json("api/bank/overview"+spendingQuery(period:"custom",start:start,end:end,filter:request.filter == "all" ? filter : request.filter,category:request.category,merchant:request.merchant,search:search,account:accountId))
+            guard version == generation, !Task.isCancelled else { return }; data = result; error = nil
+        } catch is CancellationError { }
+        catch { if version == generation { self.error = error.localizedDescription } }
     }
 }
 struct SpendingTransactionEditor: View {
