@@ -166,8 +166,9 @@ struct NotificationSettingsView: View {
         center.removeAllPendingNotificationRequests(); center.removeAllDeliveredNotifications()
     }
     static func refresh(snapshot: CalendarSnapshot?, floor: Double) async {
-        generation += 1; let version = generation; suspended = false
+        generation += 1; let version = generation
         guard UserDefaults.standard.bool(forKey:key), let snapshot else { return }
+        suspended = false
         let center = UNUserNotificationCenter.current(),settings = await center.notificationSettings()
         guard generation == version, !suspended, [.authorized,.provisional,.ephemeral].contains(settings.authorizationStatus) else { return }
         let requests = await center.pendingNotificationRequests()
