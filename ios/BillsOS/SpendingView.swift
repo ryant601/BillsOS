@@ -95,7 +95,7 @@ struct SpendingView: View {
         }
         .navigationTitle("Spending")
         .toolbar { ToolbarItemGroup(placement:.topBarTrailing) {
-            Button { Task { await sync() } } label: { Label("Sync bank activity",systemImage:"arrow.clockwise") }.disabled(busy || !owner || connection == .null || !data["configured"].flag)
+            Button { Task { await sync() } } label: { Label("Sync bank activity",systemImage:"arrow.clockwise") }.disabled(busy || !owner || connection == .null || !account["authorized"].flag || !data["configured"].flag)
             Button { bankSettings = true } label: { Label("Accounts and spending settings",systemImage:"building.columns") }
         } }
         .refreshable { await sync() }
@@ -230,7 +230,7 @@ struct SpendingView: View {
                 SectorMark(angle:.value("Spent",dollars(c["amountCents"])),innerRadius:.ratio(0.68),angularInset:2).cornerRadius(4).foregroundStyle(SpendingStyle.color(i))
             }.frame(height:170).chartLegend(.hidden).accessibilityLabel("Spending by category. Category amounts are listed below.")
             ForEach(Array(data["categories"].list.prefix(showCategories ? data["categories"].list.count : 4).enumerated()),id:\.offset) { i,c in
-                Button { drill = SpendingDrill(title:c["name"].text,category:c["name"].text) } label: {
+                Button { drill = SpendingDrill(title:c["name"].text,filter:"purchases",category:c["name"].text) } label: {
                     HStack(spacing:12) {
                         Image(systemName:SpendingStyle.icon(c["name"].text)).frame(width:30,height:30).foregroundStyle(SpendingStyle.color(i)).background(SpendingStyle.color(i).opacity(0.12),in:RoundedRectangle(cornerRadius:9))
                         VStack(alignment:.leading,spacing:2) { Text(c["name"].text.capitalized).font(.subheadline.weight(.medium)); Text("\(Int((c["amountCents"].number/max(1,data["totals"]["postedSpendingCents"].number))*100))% of purchases").font(.caption2).foregroundStyle(.secondary) }
@@ -255,7 +255,7 @@ struct SpendingView: View {
         Panel {
             Text("Your top places").font(.title3.bold())
             ForEach(Array(data["merchants"].list.prefix(3).enumerated()),id:\.offset) { i,m in
-                Button { drill = SpendingDrill(title:m["name"].text,merchant:m["name"].text) } label: {
+                Button { drill = SpendingDrill(title:m["name"].text,filter:"purchases",merchant:m["name"].text) } label: {
                     HStack(spacing:12) {
                         Text(String(m["name"].text.prefix(1)).uppercased()).font(.headline).frame(width:38,height:38).background(SpendingStyle.color(i).opacity(0.14),in:Circle()).foregroundStyle(SpendingStyle.color(i))
                         VStack(alignment:.leading,spacing:3) { Text(m["name"].text).font(.subheadline.weight(.medium)); Text("\(Int(m["count"].number)) purchases").font(.caption).foregroundStyle(.secondary) }
