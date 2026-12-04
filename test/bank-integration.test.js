@@ -58,3 +58,19 @@ test('disconnect revokes at Plaid, erases the token and preserves clearly discon
 test('Plaid client pins the API host and permitted operations and sanitizes provider failures',async()=>{
  const seen=[];const call=client(env,async(url,opts)=>{seen.push({url,opts});return {ok:false,json:async()=>({error_code:'INVALID_ACCESS_TOKEN',error_message:'Never expose '+env.PLAID_SECRET})};});await assert.rejects(call('/accounts/get',{access_token:'test'}),e=>!e.message.includes(env.PLAID_SECRET));assert.equal(seen[0].url,'https://sandbox.plaid.com/accounts/get');assert.equal(seen[0].opts.redirect,'error');assert.equal(JSON.parse(seen[0].opts.body).client_id,env.PLAID_CLIENT_ID);await assert.rejects(call('https://evil.test',{}));assert.equal(seen.length,1);assert.equal(configuration({}).configured,false);
 });
+
+test('provider failures expose only safe codes and request references with actionable setup guidance',async()=>{
+ for(const row of [
+  {error_code:'MISSING_FIELDS',error_message:'missing redirect_uri; private-token-value',request_id:'safeRequest123'},
+  {error_code:'INVALID_API_KEYS',error_message:'private-token-value'},
+  {error_code:'<unsafe-code>',error_message:'private-token-value',request_id:'private request text'}
+ ]){
+  const call=client(env,async()=>({ok:false,json:async()=>row}));
+  await assert.rejects(call('/link/token/create',{}),e=>{
+   assert.ok(!e.message.includes('private-token-value'));assert.ok(!e.message.includes('<unsafe-code>'));assert.ok(!e.message.includes('private request text'));
+   if(row.error_code==='MISSING_FIELDS'){assert.match(e.message,/registered return URL/);assert.match(e.message,/MISSING_FIELDS; reference safeRequest123/);}
+   if(row.error_code==='INVALID_API_KEYS')assert.match(e.message,/matching Production secret/);
+   return true;
+  });
+ }
+});
