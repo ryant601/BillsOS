@@ -173,19 +173,19 @@ struct SpendingView: View {
     private var lastTransferCard: some View {
         VStack(alignment:.leading,spacing:10) {
             HStack {
-                Label("Last transfer received",systemImage:"arrow.down.circle.fill").font(.subheadline.bold()).foregroundStyle(Theme.mint)
+                Label(data["latestFunding"]["count"].number > 1 ? "Last transfer day" : "Last transfer received",systemImage:"arrow.down.circle.fill").font(.subheadline.bold()).foregroundStyle(Theme.mint)
                 Spacer()
                 if data["latestFunding"] != .null { Text("Posted").font(.caption2.bold()).padding(.horizontal,8).padding(.vertical,4).background(Theme.mint.opacity(0.14),in:Capsule()) }
             }
             if data["latestFunding"] != .null {
                 Text(SpendingFunding.postedDate(data["latestFunding"]["date"].text)).font(.title3.bold()).fixedSize(horizontal:false,vertical:true)
                 HStack(alignment:.firstTextBaseline) {
-                    Text(dollars(data["latestFunding"]["amountCents"]).dollars).font(.title2.bold()).monospacedDigit()
+                    Text(dollars(data["latestFunding"]["count"].number > 1 ? data["latestFunding"]["totalCents"] : data["latestFunding"]["amountCents"]).dollars).font(.title2.bold()).monospacedDigit()
                     Spacer()
                     Text(SpendingFunding.age(of:data["latestFunding"]["date"].text,today:data["today"].text.isEmpty ? Dates.today : data["today"].text)).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.mint)
                 }
-                Text(data["latestFunding"]["merchant"].text).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                Text("Latest posted transfer into this account · bank-posted date").font(.caption2).foregroundStyle(.secondary)
+                Text(data["latestFunding"]["count"].number > 1 ? "\(Int(data["latestFunding"]["count"].number)) transfers received on this date" : data["latestFunding"]["merchant"].text).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Text("Latest incoming transfers · bank-posted date").font(.caption2).foregroundStyle(.secondary)
             } else {
                 Text("No posted incoming transfer in the imported history.").font(.subheadline).foregroundStyle(.secondary)
             }

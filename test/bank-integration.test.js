@@ -99,6 +99,7 @@ test('latest transfer stays current outside the selected period and excludes pen
  const changes=[tx('old-fund',-2000,{date:'2026-11-20',personal_finance_category:{primary:'TRANSFER_IN'}}),tx('latest-fund',-1800,{date:'2026-12-03',personal_finance_category:{primary:'TRANSFER_IN'}}),tx('pending-fund',-500,{pending:true,personal_finance_category:{primary:'TRANSFER_IN'}}),tx('removed-fund',-1000,{personal_finance_category:{primary:'TRANSFER_IN'}}),tx('outgoing',2000,{personal_finance_category:{primary:'TRANSFER_OUT'}})];
  const data=ledger.applySync(fixture(),connection,update(changes,[],[{transaction_id:'removed-fund'}]),[account],'2026-12-04T15:00:00Z'),config={configured:true,environment:'sandbox'},now=new Date('2026-12-04T15:00:00Z');
  const oldRange=ledger.present(data,config,{start:'2026-11-01',end:'2026-11-30'},now);assert.equal(oldRange.funding.date,'2026-11-20');assert.equal(oldRange.latestFunding.date,'2026-12-03');assert.equal(oldRange.latestFunding.amountCents,180000);assert.equal(oldRange.latestFunding.id,ledger.accountKey('sandbox','checking')+':latest-fund');
+ const sameDay=ledger.applySync(data,data.connections[0],update([tx('same-day',-1000,{date:'2026-12-03',personal_finance_category:{primary:'TRANSFER_IN'}})]),[account],'2026-12-04T15:01:00Z');const grouped=ledger.present(sameDay,config,{},now).latestFunding;assert.equal(grouped.count,2);assert.equal(grouped.totalCents,280000);
  assert.equal(ledger.present(fixture(),config,{},now).latestFunding,null);
 });
 
