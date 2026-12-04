@@ -59,10 +59,29 @@ function workspace(data,legacy,date=today()){
  return {revision:s.revision,sources:sources(data),history:history.entries(data).slice().reverse().map(({id,label,at,undone})=>({id,label,at,undone:!!undone})),floor,
  payday:{nextDate:next?.date||null,through:window.at(-1)?.date||date,income:window.flatMap(d=>d.items).filter(r=>r.amount>0).reduce((a,r)=>a+r.amount,0),outflow:-window.flatMap(d=>d.items).filter(r=>r.amount<0).reduce((a,r)=>a+r.amount,0),lowest:low?.ending??days.find(d=>d.date===date)?.beginning??0,lowestDate:low?.date||date,paydayToday:next?.date===date},viewOnly:false};
 }
+function forecastReport(data,date=today()){
+ const {analyze,scheduledEndings}=require('./reports'),groups=new Map();
+ let preceding=0;
+ for(const day of projection(data)){
+  const key=day.date.slice(0,7);
+  if(!groups.has(key))groups.set(key,{key,starting:preceding,ending:day.ending,days:[],rows:[]});
+  const group=groups.get(key);group.days.push({date:day.date,ending:day.ending});
+  // Report the applied delta of an opening reset, not its legacy placeholder amount.
+  let opening=preceding;
+  for(const row of day.items){
+   if(row.type==='balance-opening-adjustment'){const next=row.requestedBalance==null?opening+Number(row.amount||0):Number(row.requestedBalance);group.rows.push({...row,amount:Math.round((next-opening)*100)/100});opening=next;}
+   else group.rows.push(row);
+  }
+  group.ending=day.ending;preceding=day.ending;
+ }
+ const report=analyze({data,months:[...groups.values()]});
+ return {...report,asOf:date,updatedAt:data.updatedAt||null,endings:scheduledEndings(data.bills||[],report.months[0]?.key||'',report.months.at(-1)?.key||'',date.slice(0,7)).map(b=>({id:b.id,name:b.name,amount:Math.abs(Number(b.amount)),endMonth:b.endMonth}))};
+}
 function fingerprint(data){return crypto.createHash('sha256').update(JSON.stringify(data)).digest('hex');}
 function register(app,{readBills,readCompleted,writeBills,currentDate=today}){
  function route(path,fn,read=false){app[read?'get':'post']('/api/mobile/'+path,(req,res)=>{res.setHeader('Cache-Control','no-store');if(!read&&req.billsosSession.role!=='owner')return res.status(403).json({error:'View only access cannot make changes.'});try{const data=readBills(),legacy=readCompleted(),input=req.body||{};if(!read&&!['plan-expense'].includes(path)&&input.revision!==calendarState(data,legacy).revision)return res.status(409).json({error:'The calendar changed. Refresh and review before saving.'});if(!read&&!['plan-expense'].includes(path)&&input.sourceVersion!==(data.updatedAt||null))return res.status(409).json({error:'Schedules changed on another device. Refresh and review before saving.'});res.json(fn(data,legacy,input,req));}catch(e){res.status(400).json({error:e.message});}});}
  function save(data,next,label,legacy){const bumped=calendarState(next).revision===calendarState(data).revision?applyCalendarStatePatch(next,{baseRevision:calendarState(data).revision,calendarState:calendarState(next,legacy)}):next;return {...snapshot(writeBills(history.record(data,bumped,label,legacy)),legacy),viewOnly:false};}
+ route('reports',(data)=>forecastReport(data,currentDate()),true);
  route('workspace',(data,legacy,_,req)=>({...workspace(data,legacy,currentDate()),viewOnly:req.billsosSession.role!=='owner'}),true);
  route('suggestions',(data,_,__,req)=>({choices:suggestions(data,currentDate(),Math.min(2000,Math.max(0,(req.query.floor==null?950:Number(req.query.floor)))))}),true);
  route('occurrence-preview',(data,legacy,input)=>({fingerprint:fingerprint(data),impact:impact(data,editOccurrence(data,input,legacy),currentDate())}));
@@ -75,4 +94,4 @@ function register(app,{readBills,readCompleted,writeBills,currentDate=today}){
  route('plan-expense',(data,_,input)=>{const start=validDate(input.start),end=validDate(input.end),amount=money(input.amount);if(start<currentDate()||end<start||end>engine.addDays(start,119))throw Error('Choose a window of up to 120 future days.');return {choices:recommendations.planExpense(projection(data),amount,start,end,120,false),revision:calendarState(data).revision,sourceVersion:data.updatedAt||null};});
  route('plan-expense/save',(data,legacy,input)=>{const date=validDate(input.date),amount=money(input.amount);if(date<currentDate())throw Error('Choose a future payment date.');const item=newCalendarItem({...input,kind:'expense'});const existing=(data.oneTimeEvents||[]).find(r=>r.id===item.row.id);if(existing){if(existing.mobileRequestHash!==item.row.mobileRequestHash)throw Error('This submission was already saved with different details. Start a new expense.');return {...snapshot(data,legacy),viewOnly:false};}return save(data,{...data,oneTimeEvents:[...(data.oneTimeEvents||[]),item.row]},'Scheduled '+item.row.name,legacy);});
 }
-module.exports={register,editOccurrence,editSource,workspace,impact,suggestions};
+module.exports={register,editOccurrence,editSource,workspace,impact,suggestions,forecastReport};

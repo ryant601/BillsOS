@@ -4,14 +4,14 @@ import UIKit
 
 @MainActor final class NotificationRoute: ObservableObject {
     static let shared = NotificationRoute()
-    @Published var tab = 0
+    @Published var tab = AppTab.thisWeek
     @Published var date: String?
     @Published var requestID: String?
     func open(_ info: [AnyHashable: Any]) {
         guard info["destination"] as? String == "calendar" else { return }
         date = info["date"] as? String
         requestID = UUID().uuidString
-        tab = 1
+        tab = .calendar
     }
 }
 

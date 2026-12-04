@@ -225,10 +225,13 @@ struct CardBalanceEditor: View {
     let saved: (JSONValue) -> Void
     @State private var balance: String
     @State private var apr: String
+    @State private var payment: String
+    @State private var limit: String
     @State private var date: Date
     init(card: JSONValue,revision: Int,saved: @escaping (JSONValue)->Void) {
         self.card = card; self.revision = revision; self.saved = saved
         _balance = State(initialValue:card["balance"].text); _apr = State(initialValue:card["apr"].text)
+        _payment = State(initialValue:card["payment"].text); _limit = State(initialValue:card["limit"].text)
         _date = State(initialValue:Dates.date(card["balanceAsOf"].text))
     }
     var body: some View {
@@ -237,13 +240,18 @@ struct CardBalanceEditor: View {
                 Text(card["name"].text).font(.headline)
                 MoneyField(title:"Confirmed balance ($)",value:$balance)
                 MoneyField(title:"APR (%)",value:$apr)
+                MoneyField(title:"Monthly payment ($, optional)",value:$payment)
+                MoneyField(title:"Credit limit ($, optional)",value:$limit)
+                Text("Payment and limit values update the tracker. Change scheduled bill amounts in Manage.").font(.footnote).foregroundStyle(.secondary)
                 DatePicker("Balance as of",selection:$date,in:...Date(),displayedComponents:.date)
                 AsyncAction(title:"Save confirmed balance") {
                     var value = card.any as? [String:Any] ?? [:]
                     value["balance"] = Double(balance) ?? -1; value["apr"] = Double(apr) ?? -1; value["balanceAsOf"] = Dates.iso(date)
+                    if payment.isEmpty { value["payment"] = NSNull() } else { value["payment"] = Double(payment) ?? -1.0 }
+                    if limit.isEmpty { value["limit"] = NSNull() } else { value["limit"] = Double(limit) ?? -1.0 }
                     let answer = try await store.json("api/credit-cards",body:["revision":revision,"card":value]); saved(answer); dismiss()
                 }
-            }.navigationTitle("Card balance").environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
+            }.navigationTitle("Card details").environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
             .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
         }
     }

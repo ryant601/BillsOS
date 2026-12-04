@@ -71,9 +71,11 @@ struct WorkspaceView: View {
     @EnvironmentObject private var store: BillsStore
     var body: some View {
         TabView(selection:$route.tab) {
-            DashboardView().tabItem { Label("This Week",systemImage:"calendar.badge.clock") }.tag(0)
-            PaymentCalendarView().tabItem { Label("Calendar",systemImage:"calendar") }.tag(1)
-            SettingsView().tabItem { Label("More",systemImage:"slider.horizontal.3") }.tag(2)
+            DashboardView().tabItem { Label("This Week",systemImage:"calendar.badge.clock") }.tag(AppTab.thisWeek)
+            PaymentCalendarView().tabItem { Label("Calendar",systemImage:"calendar") }.tag(AppTab.calendar)
+            NavigationStack { ControlCenterView() }.tabItem { Label("Manage",systemImage:"slider.horizontal.3") }.tag(AppTab.manage)
+            DebtWorkspaceView().tabItem { Label("Debt",systemImage:"creditcard") }.tag(AppTab.debt)
+            SettingsView().tabItem { Label("More",systemImage:"ellipsis.circle") }.tag(AppTab.more)
         }
     }
 }
@@ -191,6 +193,10 @@ struct PaymentCalendarView: View {
                 ScrollView {
                     VStack(alignment:.leading,spacing:18) {
                         StatusBanner()
+                        Panel {
+                            NavigationLink { PaymentDayView() } label: { Label("Find a payment day",systemImage:"calendar.badge.plus") }
+                            NavigationLink { SuggestionsView() } label: { Label("Plan ahead",systemImage:"arrow.triangle.branch") }
+                        }
                         Toggle("Unpaid only",isOn:$unpaidOnly)
                         Picker("Month",selection:$month) { ForEach(months,id:\.self) { Text(Dates.monthLabel($0)).tag($0) } }.pickerStyle(.menu)
                         if let end = days.last {
@@ -247,13 +253,8 @@ struct SettingsView: View {
                     Section {
                         NavigationLink { NotificationSettingsView() } label: { Label("Notifications",systemImage:"bell.badge") }
                     }
-                    Section("Planning") {
-                        NavigationLink { ControlCenterView() } label: { Label("Control Center",systemImage:"slider.horizontal.3") }
-                        NavigationLink { PaymentDayView() } label: { Label("Find a payment day",systemImage:"calendar.badge.plus") }
-                        NavigationLink { SuggestionsView() } label: { Label("Plan ahead",systemImage:"arrow.triangle.branch") }
-                        NavigationLink { DebtPlannerView(bonus:false) } label: { Label("Debt planning",systemImage:"creditcard") }
-                        NavigationLink { DebtPlannerView(bonus:true) } label: { Label("Bonus Sandbox",systemImage:"gift") }
-                        NavigationLink { RecentChangesView() } label: { Label("Recent changes",systemImage:"clock.arrow.circlepath") }
+                    Section("Tools") {
+                        NavigationLink { ForecastReportsView() } label: { Label("Reports",systemImage:"chart.bar.xaxis") }
                         NavigationLink { WidgetSetupView() } label: { Label("Home Screen widget",systemImage:"rectangle.on.rectangle") }
                     }
                     Section("Web workspace") {

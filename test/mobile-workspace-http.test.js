@@ -11,6 +11,8 @@ test('production HTTP boundaries isolate widget access and native edits survive 
   const access=require('../access-control').createAccessControl(env),owner='billsos_session='+access.createSession(access.authenticate('test-owner','synthetic-only')),viewer='billsos_session='+access.createSession(access.authenticate('test-viewer','synthetic-viewer'));
   const call=async(endpoint,body,cookie=owner,token='')=>fetch('http://127.0.0.1:'+port+endpoint,{method:body?'POST':'GET',headers:{cookie,authorization:'Bearer '+token,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
   assert.equal((await call('/api/mobile/workspace',null,'')).status,401);
+  assert.equal((await call('/api/mobile/reports',null,'')).status,401);
+  assert.equal((await call('/api/mobile/reports',null,viewer)).status,200);
   assert.equal((await call('/api/mobile/floor',{floor:950},viewer)).status,403);
   for(const file of ['mobile-history.js','mobile-workspace.js','mobile-widget.js'])assert.equal((await call('/'+file)).status,404);
   const current=await (await call('/api/mobile/calendar')).json();
@@ -23,6 +25,7 @@ test('production HTTP boundaries isolate widget access and native edits survive 
   const connected=await call('/api/widget/connect',{code:pairing.code},'');assert.equal(connected.status,200);const {token}=await connected.json();
   assert.equal((await call('/api/widget/summary',null,'',token)).status,200);
   assert.equal((await call('/api/mobile/calendar',null,'',token)).status,401);
+  assert.equal((await call('/api/mobile/reports',null,'',token)).status,401);
   assert.equal((await call('/api/mobile/completion',{id:change.id,completed:true,revision:current.revision},'',token)).status,401);
   await call('/api/mobile/widget-revoke',{});assert.equal((await call('/api/widget/summary',null,'',token)).status,401);
  }finally{if(child){child.kill();await new Promise(resolve=>child.once('exit',resolve));}fs.rmSync(dir,{recursive:true,force:true});}

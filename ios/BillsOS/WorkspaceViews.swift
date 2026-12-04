@@ -189,7 +189,8 @@ struct ControlCenterView: View {
                     }
                 }.disabled(store.demo || store.snapshot?.viewOnly != false)
             }
-        }.navigationTitle("Control Center").searchable(text:$search,prompt:"Search saved items")
+        }.navigationTitle("Manage").searchable(text:$search,prompt:"Search saved items")
+        .toolbar { ToolbarItem(placement:.topBarTrailing) { NavigationLink { RecentChangesView() } label: { Label("Recent changes",systemImage:"clock.arrow.circlepath") } } }
         .refreshable { await store.refresh() }
         .sheet(item:$selected) { SourceEditor(row:$0.value) }
         .sheet(isPresented:$income) { IncomeForm() }
