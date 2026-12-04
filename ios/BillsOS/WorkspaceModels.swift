@@ -34,3 +34,35 @@ extension Dates {
         return formatter.date(from:iso) ?? Date()
     }
 }
+
+enum CashDetailKind: String { case income, outflow, balance }
+struct CashDetailSelection: Identifiable {
+    let id = UUID()
+    let title: String
+    let start: String
+    let end: String
+    let kind: CashDetailKind
+}
+struct CashDetailSummary {
+    let days: [CashDay]
+    let selection: CashDetailSelection
+    init(days: [CashDay],selection: CashDetailSelection) {
+        self.selection = selection
+        self.days = days.filter { $0.date >= selection.start && $0.date <= selection.end }.sorted { $0.date < $1.date }
+    }
+    private func cents(_ value: Double) -> Int64 { Int64((value * 100).rounded()) }
+    var income: Double { Double(days.flatMap(\.items).filter { $0.amount > 0 }.reduce(Int64(0)) { $0+cents($1.amount) }) / 100 }
+    var outflow: Double { Double(days.flatMap(\.items).filter { $0.amount < 0 }.reduce(Int64(0)) { $0-cents($1.amount) }) / 100 }
+    var opening: Double { days.first?.beginning ?? 0 }
+    var ending: Double { days.last?.ending ?? 0 }
+    // Opening-balance resets are intentionally not transaction rows in the mobile API.
+    var balanceAdjustments: Double { Double(cents(ending)-cents(opening)-cents(income)+cents(outflow)) / 100 }
+    var displayedValue: Double { switch selection.kind { case .income: return income; case .outflow: return outflow; case .balance: return ending } }
+    func items(on day: CashDay) -> [Payment] {
+        day.items.filter { payment in
+            switch selection.kind { case .income: return payment.amount > 0; case .outflow: return payment.amount < 0; case .balance: return true }
+        }
+    }
+    var itemDays: [CashDay] { days.filter { !items(on:$0).isEmpty } }
+    var itemCount: Int { itemDays.reduce(0) { $0+items(on:$1).count } }
+}

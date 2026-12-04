@@ -28,20 +28,31 @@ struct MetricLine: View {
 }
 struct PaydayPanel: View {
     @EnvironmentObject private var store: BillsStore
+    @State private var detail: CashDetailSelection?
     private var payday: JSONValue { store.workspace["payday"] }
+    private var start: String { store.demo ? "2027-03-10" : Dates.today }
+    private var end: String { payday["through"].text }
+    private var window: [CashDay] { (store.snapshot?.days ?? []).filter { $0.date >= start && $0.date <= end } }
+    private var summary: CashDetailSummary { CashDetailSummary(days:window,selection:CashDetailSelection(title:"Until next payday",start:start,end:end,kind:.balance)) }
+    private var low: CashDay? { window.min { $0.ending < $1.ending } }
     var body: some View {
         if payday != .null {
             Panel {
                 Label("Until next payday",systemImage:"banknote").font(.headline)
-                if payday["paydayToday"].flag { Text("Payday is today. Review today’s income and payments in Calendar.").foregroundStyle(Theme.mint) }
-                else {
+                if payday["paydayToday"].flag {
+                    Text("Payday is today. Review today’s income and payments.").foregroundStyle(Theme.mint)
+                    Button("View today’s activity",systemImage:"chevron.right") { detail = CashDetailSelection(title:"Today’s activity",start:start,end:start,kind:.balance) }
+                } else {
                     Text(payday["nextDate"].text.isEmpty ? "Next payday is outside the forecast. Showing the next two weeks." : "Before \(Dates.label(payday["nextDate"].text))").font(.subheadline).foregroundStyle(.secondary)
-                    MetricLine(label:"Scheduled income",value:payday["income"].number)
-                    MetricLine(label:"Scheduled outflow",value:payday["outflow"].number)
-                    MetricLine(label:"Lowest projected cash",value:payday["lowest"].number).foregroundStyle(payday["lowest"].number < 0 ? Theme.coral : Theme.mint)
-                    Text("Low on \(Dates.label(payday["lowestDate"].text)) · forecast, not a bank balance").font(.caption).foregroundStyle(.secondary)
+                    DetailMetricButton(label:"Scheduled income",value:summary.income) { detail = CashDetailSelection(title:"Scheduled income",start:start,end:end,kind:.income) }
+                    DetailMetricButton(label:"Scheduled outflows",value:summary.outflow) { detail = CashDetailSelection(title:"Scheduled outflows",start:start,end:end,kind:.outflow) }
+                    if let low {
+                        DetailMetricButton(label:"Lowest projected cash",value:low.ending) { detail = CashDetailSelection(title:"Lowest projected cash",start:start,end:low.date,kind:.balance) }
+                            .foregroundStyle(low.ending < 0 ? Theme.coral : Theme.mint)
+                        Text("Low on \(Dates.label(low.date)) · forecast, not a bank balance").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
-            }
+            }.sheet(item:$detail) { CashDetailSheet(selection:$0) }
         }
     }
 }

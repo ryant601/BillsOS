@@ -4,6 +4,7 @@ import SwiftUI
     @UIApplicationDelegateAdaptor(NotificationDelegate.self) private var notificationDelegate
     @StateObject private var store = BillsStore()
     @Environment(\.scenePhase) private var phase
+    @AppStorage("billsos-appearance") private var appearance = AppAppearance.dark.rawValue
     var body: some Scene {
         WindowGroup {
             Group {
@@ -16,32 +17,25 @@ import SwiftUI
                 NotificationRoute.shared.open(["destination":"calendar","date":date ?? Dates.today])
             }
             .environmentObject(store)
-            .preferredColorScheme(.dark)
+            .preferredColorScheme((AppAppearance(rawValue:appearance) ?? .dark).colorScheme)
             .tint(Theme.mint)
             .task { await store.restore() }
             .onChange(of:phase) { next in
                 if next == .active && store.signedIn { Task { await store.refresh() } }
             }
             .overlay {
-                if phase != .active { Theme.navy.ignoresSafeArea().overlay(Text("BillsOS").font(.largeTitle.bold()).foregroundStyle(.white)) }
+                if phase != .active { Theme.background.overlay(Text("BillsOS").font(.largeTitle.bold()).foregroundStyle(.primary)) }
             }
         }
     }
-}
-enum Theme {
-    static let navy = Color(red:0.035,green:0.075,blue:0.12)
-    static let teal = Color(red:0.025,green:0.23,blue:0.21)
-    static let mint = Color(red:0.43,green:0.89,blue:0.72)
-    static let coral = Color(red:1,green:0.55,blue:0.40)
-    static var background: some View { LinearGradient(colors:[navy,teal],startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea() }
 }
 struct Panel<Content: View>: View {
     @ViewBuilder var content: () -> Content
     var body: some View {
         VStack(alignment:.leading,spacing:14,content:content)
             .frame(maxWidth:.infinity,alignment:.leading).padding(20)
-            .background(.white.opacity(0.07),in:RoundedRectangle(cornerRadius:24))
-            .overlay(RoundedRectangle(cornerRadius:24).stroke(.white.opacity(0.12)))
+            .background(Theme.panel,in:RoundedRectangle(cornerRadius:24))
+            .overlay(RoundedRectangle(cornerRadius:24).stroke(Theme.border))
     }
 }
 struct LoginView: View {
@@ -98,6 +92,7 @@ struct StatusBanner: View {
     }
 }
 struct DashboardView: View {
+    @State private var detail: CashDetailSelection?
     @EnvironmentObject private var store: BillsStore
     private var week: WeekWindow {
         let date = store.demo ? ISO8601DateFormatter().date(from:"2027-03-10T12:00:00Z")! : Date()
@@ -118,16 +113,23 @@ struct DashboardView: View {
                             Panel {
                                 Text(store.demo ? "SAMPLE WEEK" : "THIS WEEK").font(.caption.bold()).tracking(2).foregroundStyle(Theme.mint)
                                 Text(week.label).font(.subheadline).foregroundStyle(.secondary)
-                                Text(day.ending.dollars).font(.system(size:42,weight:.bold)).minimumScaleFactor(0.5).lineLimit(1)
+                                Button { detail = CashDetailSelection(title:"Week-end cash",start:week.start,end:day.date,kind:.balance) } label: {
+                                    HStack(spacing:12) {
+                                        Text(day.ending.dollars).font(.system(size:42,weight:.bold)).minimumScaleFactor(0.5).lineLimit(1)
+                                        Image(systemName:"chevron.right").font(.subheadline.bold()).foregroundStyle(.secondary)
+                                    }.contentShape(Rectangle())
+                                }.buttonStyle(.plain).accessibilityHint("Shows how this week’s projected ending cash is built.")
                                 Text("Projected cash at end of \(Dates.label(day.date))").foregroundStyle(.secondary)
                                 Text("Calendar forecast · not a bank balance").font(.caption).foregroundStyle(.secondary)
                             }
                             if let low = remainingDays.min(by:{$0.ending < $1.ending}) {
-                                Panel {
-                                    Label("Rest of this week",systemImage:"waveform.path.ecg").font(.headline)
-                                    Text("Lowest projected cash: \(low.ending.dollars)").foregroundStyle(low.ending < 0 ? Theme.coral : Theme.mint)
-                                    Text(Dates.label(low.date)).font(.footnote).foregroundStyle(.secondary)
-                                }
+                                Button { detail = CashDetailSelection(title:"This week’s low",start:remainingDays.first?.date ?? low.date,end:low.date,kind:.balance) } label: {
+                                    Panel {
+                                        HStack { Label("Rest of this week",systemImage:"waveform.path.ecg").font(.headline); Spacer(); Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(.secondary) }
+                                        Text("Lowest projected cash: \(low.ending.dollars)").foregroundStyle(low.ending < 0 ? Theme.coral : Theme.mint)
+                                        Text(Dates.label(low.date)).font(.footnote).foregroundStyle(.secondary)
+                                    }
+                                }.buttonStyle(.plain).accessibilityHint("Shows the activity leading to this low balance.")
                             }
                             CashChart(days:weekDays,floor:store.workspace["floor"] == .null ? 950 : store.workspace["floor"].number)
                             Text("This week’s items").font(.title2.bold())
@@ -145,6 +147,7 @@ struct DashboardView: View {
                 }.refreshable { await store.refresh() }
             }.navigationTitle("This Week")
             .toolbar { ToolbarItem(placement:.topBarTrailing) { AddItemMenu() } }
+            .sheet(item:$detail) { CashDetailSheet(selection:$0) }
         }
     }
 }
@@ -167,11 +170,12 @@ struct PaymentRow: View {
                 Text(payment.completed ? "Marked paid" : payment.amount > 0 ? "Expected income" : "Scheduled payment").font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength:8)
-            Text(abs(payment.amount).dollars).font(.body.monospacedDigit()).foregroundStyle(payment.amount > 0 ? Theme.mint : .white)
+            Text(abs(payment.amount).dollars).font(.body.monospacedDigit()).foregroundStyle(payment.amount > 0 ? Theme.mint : .primary)
         }.sheet(isPresented:$editing) { OccurrenceEditor(payment:payment) }
     }
 }
 struct PaymentCalendarView: View {
+    @State private var detail: CashDetailSelection?
     @ObservedObject private var route = NotificationRoute.shared
     @EnvironmentObject private var store: BillsStore
     @State private var month = ""
@@ -192,7 +196,9 @@ struct PaymentCalendarView: View {
                         if let end = days.last {
                             Panel {
                                 Text("MONTH-END OUTLOOK").font(.caption.bold()).tracking(2)
-                                Text(end.ending.dollars).font(.largeTitle.bold()).foregroundStyle(end.ending < 0 ? Theme.coral : Theme.mint)
+                                Button { detail = CashDetailSelection(title:"Month-end cash",start:month+"-01",end:end.date,kind:.balance) } label: {
+                                    HStack { Text(end.ending.dollars).font(.largeTitle.bold()).foregroundStyle(end.ending < 0 ? Theme.coral : Theme.mint); Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(.secondary) }
+                                }.buttonStyle(.plain).accessibilityHint("Shows this month’s income, outflows, and projected ending cash.")
                                 Text("All scheduled items included, whether marked paid or not.").font(.caption).foregroundStyle(.secondary)
                             }
                         }
@@ -218,6 +224,7 @@ struct PaymentCalendarView: View {
             .onAppear { selectMonth(); openNotificationMonth() }
             .onChange(of:months) { _ in selectMonth(); openNotificationMonth() }
             .onChange(of:route.requestID) { _ in openNotificationMonth() }
+            .sheet(item:$detail) { CashDetailSheet(selection:$0) }
         }
     }
     private func openNotificationMonth() {
@@ -236,6 +243,7 @@ struct SettingsView: View {
             ZStack {
                 Theme.background
                 List {
+                    AppearancePicker()
                     Section {
                         NavigationLink { NotificationSettingsView() } label: { Label("Notifications",systemImage:"bell.badge") }
                     }

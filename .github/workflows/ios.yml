@@ -17,5 +17,9 @@ jobs:
         run: |
           swiftc ios/BillsOS/Models.swift ios/Tests/WeekWindowTests.swift -o "$RUNNER_TEMP/billsos-week-tests"
           "$RUNNER_TEMP/billsos-week-tests"
+      - name: Verify cash detail totals and date windows
+        run: |
+          swiftc ios/BillsOS/Models.swift ios/BillsOS/WorkspaceModels.swift ios/Tests/CashDetailTests.swift -o "$RUNNER_TEMP/billsos-cash-detail-tests"
+          "$RUNNER_TEMP/billsos-cash-detail-tests"
       - name: Build native app without signing
         run: xcodebuild -project ios/BillsOS.xcodeproj -scheme BillsOS -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
