@@ -92,6 +92,7 @@ enum APIError: LocalizedError {
         guard !demo else { return }
         do {
             let (data,_) = try await request("api/mobile/calendar")
+            guard signedIn, !demo else { return }
             snapshot = try JSONDecoder().decode(CalendarSnapshot.self,from:data)
             error = nil
             await refreshWorkspace()
@@ -130,7 +131,12 @@ enum APIError: LocalizedError {
     }
     func refreshWorkspace() async {
         guard !demo, signedIn else { return }
-        do { workspace = try await json("api/mobile/workspace"); planning = try await json("api/planning"); await PlanNotifications.refresh(snapshot:snapshot, floor:workspace["floor"].number) }
+        do {
+            let workspace = try await json("api/mobile/workspace"), planning = try await json("api/planning")
+            guard signedIn, !demo else { return }
+            self.workspace = workspace; self.planning = planning
+            await PlanNotifications.refresh(snapshot:snapshot, floor:workspace["floor"].number)
+        }
         catch { self.error = error.localizedDescription }
     }
     func mutate(_ action: String, values: [String:Any]) async throws {

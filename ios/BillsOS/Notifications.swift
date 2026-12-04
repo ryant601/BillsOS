@@ -158,40 +158,48 @@ struct NotificationSettingsView: View {
 // Local reminders need no APNs account. Rebuild only after a successful calendar refresh.
 @MainActor enum PlanNotifications {
     static let key = "billsos-plan-reminders"
+    private static var generation = 0
+    private static var suspended = false
     static func clear() {
+        generation += 1; suspended = true
         let center = UNUserNotificationCenter.current()
         center.removeAllPendingNotificationRequests(); center.removeAllDeliveredNotifications()
     }
     static func refresh(snapshot: CalendarSnapshot?, floor: Double) async {
+        generation += 1; let version = generation; suspended = false
         guard UserDefaults.standard.bool(forKey:key), let snapshot else { return }
         let center = UNUserNotificationCenter.current(),settings = await center.notificationSettings()
-        guard [.authorized,.provisional,.ephemeral].contains(settings.authorizationStatus) else { return }
+        guard generation == version, !suspended, [.authorized,.provisional,.ephemeral].contains(settings.authorizationStatus) else { return }
         let requests = await center.pendingNotificationRequests()
+        guard generation == version, !suspended else { return }
         center.removePendingNotificationRequests(withIdentifiers:requests.filter { $0.identifier.hasPrefix("billsos-plan-") }.map(\.identifier))
         var calendar = Calendar(identifier:.gregorian); calendar.timeZone = TimeZone(identifier:"America/New_York")!
         let now = Date(),end = calendar.date(byAdding:.day,value:14,to:now) ?? now
         for day in snapshot.days {
+            guard generation == version, !suspended else { return }
             let date = Dates.date(day.date)
             guard date >= calendar.startOfDay(for:now),date <= end else { continue }
             let unpaid = day.items.filter { $0.amount < 0 && !$0.completed }
             if !unpaid.isEmpty {
                 let fireDay = calendar.date(byAdding:.day,value:-1,to:date) ?? date
                 if let fire = calendar.date(bySettingHour:18,minute:0,second:0,of:fireDay), fire > now {
-                    await add(id:"billsos-plan-bills-"+day.date,title:"BillsOS · Upcoming payments",body:"You have \(unpaid.count) scheduled outflow\(unpaid.count == 1 ? "" : "s") tomorrow. Review your latest calendar before paying.",date:day.date,fire:fire,calendar:calendar,center:center)
+                    await add(id:"billsos-plan-bills-"+day.date,title:"BillsOS · Upcoming payments",body:"You have \(unpaid.count) scheduled outflow\(unpaid.count == 1 ? "" : "s") tomorrow. Review your latest calendar before paying.",date:day.date,fire:fire,calendar:calendar,center:center,version:version)
                 }
             }
         }
+        guard generation == version, !suspended else { return }
         if let low = snapshot.days.first(where: { $0.date > Dates.today && Dates.date($0.date) <= end && $0.ending < floor }) {
             let before = calendar.date(byAdding:.day,value:-1,to:Dates.date(low.date)) ?? now
             let proposed = calendar.date(bySettingHour:9,minute:0,second:0,of:before) ?? now
-            if proposed > now { await add(id:"billsos-plan-cushion",title:"BillsOS · Review your cushion",body:"Your saved forecast has a day below your chosen cushion. Tap to review the outlook.",date:low.date,fire:proposed,calendar:calendar,center:center) }
+            if proposed > now { await add(id:"billsos-plan-cushion",title:"BillsOS · Review your cushion",body:"Your saved forecast has a day below your chosen cushion. Tap to review the outlook.",date:low.date,fire:proposed,calendar:calendar,center:center,version:version) }
         }
     }
-    private static func add(id: String,title: String,body: String,date: String,fire: Date,calendar: Calendar,center: UNUserNotificationCenter) async {
+    private static func add(id: String,title: String,body: String,date: String,fire: Date,calendar: Calendar,center: UNUserNotificationCenter,version: Int) async {
+        guard generation == version, !suspended else { return }
         let content = UNMutableNotificationContent(); content.title = title; content.body = body; content.sound = .default
         content.userInfo = ["destination":"calendar","date":date]
         let parts = calendar.dateComponents([.timeZone,.year,.month,.day,.hour,.minute],from:fire)
-        do { try await center.add(UNNotificationRequest(identifier:id,content:content,trigger:UNCalendarNotificationTrigger(dateMatching:parts,repeats:false))) }
+        do { try await center.add(UNNotificationRequest(identifier:id,content:content,trigger:UNCalendarNotificationTrigger(dateMatching:parts,repeats:false))); if suspended { center.removePendingNotificationRequests(withIdentifiers:[id]) } }
         catch { /* The settings screen reports system permission; refresh retries scheduling. */ }
     }
 }
