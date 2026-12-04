@@ -13,6 +13,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Verify persistent local signing setup
+        run: |
+          python3 ios/Tests/test_signing.py
+          python3 ios/Tests/check_xcode_signing.py
       - name: Verify weekly date boundaries
         run: |
           swiftc ios/BillsOS/Models.swift ios/Tests/WeekWindowTests.swift -o "$RUNNER_TEMP/billsos-week-tests"

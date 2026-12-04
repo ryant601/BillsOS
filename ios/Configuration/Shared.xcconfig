@@ -1,0 +1,3 @@
+// Shared defaults. Personal signing stays on each developer's Mac.
+BILLSOS_BUNDLE_ID = com.billsos.personal
+#include? "Local.xcconfig"

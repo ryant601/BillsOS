@@ -7,3 +7,7 @@ node_modules/
 *.log
 data/
 backups/
+
+# Per-Mac Xcode signing (kept across Pull updates)
+/ios/Configuration/Local.xcconfig
+__pycache__/
