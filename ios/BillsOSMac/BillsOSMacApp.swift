@@ -17,8 +17,14 @@ import UserNotifications
             .environmentObject(store)
             .preferredColorScheme((AppAppearance(rawValue:appearance) ?? .dark).colorScheme)
             .tint(Theme.mint)
-            .frame(minWidth:1120,minHeight:720)
-            .task { if MacPreview.enabled { store.showDemo() } else if !store.signedIn { await store.restore() } }
+            .frame(minWidth:1000,minHeight:620)
+            .task { if MacPreview.enabled {
+                    #if DEBUG
+                    do { try BillsStore.verifySessionStorage(); FileHandle.standardOutput.write(Data("BillsOS Mac Keychain round-trip passed\n".utf8)) }
+                    catch { preconditionFailure(error.localizedDescription) }
+                    #endif
+                    store.showDemo()
+                } else if !store.signedIn { await store.restore() } }
             .onChange(of:phase) { _, next in if next == .active && store.signedIn { Task { await store.refresh() } } }
             .onOpenURL { url in
                 guard url.scheme == "billsos-mac" else { return }

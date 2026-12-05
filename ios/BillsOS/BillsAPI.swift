@@ -5,22 +5,36 @@ import Combine
 private enum SessionVault {
     static let service = "BillsOS.session"
     static var query: [String: Any] { [kSecClass as String:kSecClassGenericPassword, kSecAttrService as String:service, kSecAttrAccount as String:"railway-owner-session"] }
-    static func read() -> String? {
-        var request = query
+    static func read() -> String? { read(from:query) }
+    private static func read(from keyQuery: [String:Any]) -> String? {
+        var request = keyQuery
         request[kSecReturnData as String] = true
         request[kSecMatchLimit as String] = kSecMatchLimitOne
         var value: CFTypeRef?
         guard SecItemCopyMatching(request as CFDictionary, &value) == errSecSuccess, let data = value as? Data else { return nil }
         return String(data:data,encoding:.utf8)
     }
-    static func write(_ token: String) throws {
-        clear()
-        var request = query
+    static func write(_ token: String) throws { try write(token,to:query) }
+    private static func write(_ token: String,to keyQuery: [String:Any]) throws {
+        SecItemDelete(keyQuery as CFDictionary)
+        var request = keyQuery
         request[kSecValueData as String] = Data(token.utf8)
+        #if os(iOS)
         request[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        #endif
         guard SecItemAdd(request as CFDictionary,nil) == errSecSuccess else { throw APIError.message("Could not securely save your session.") }
     }
     static func clear() { SecItemDelete(query as CFDictionary) }
+    #if os(macOS) && DEBUG
+    static func verifyStorage() throws {
+        var probe = query
+        probe[kSecAttrService as String] = service+".self-test"
+        probe[kSecAttrAccount as String] = UUID().uuidString
+        defer { SecItemDelete(probe as CFDictionary) }
+        try write("synthetic-session-probe",to:probe)
+        guard read(from:probe) == "synthetic-session-probe" else { throw APIError.message("Mac Keychain session storage could not be verified.") }
+    }
+    #endif
 }
 private final class StopRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
@@ -30,6 +44,9 @@ enum APIError: LocalizedError {
     var errorDescription: String? { switch self { case .message(let text): return text } }
 }
 @MainActor final class BillsStore: ObservableObject {
+    #if os(macOS) && DEBUG
+    static func verifySessionStorage() throws { try SessionVault.verifyStorage() }
+    #endif
     static let base = URL(string:"https://billsos-production.up.railway.app")!
     @Published var signedIn = false
     @Published var loading = false

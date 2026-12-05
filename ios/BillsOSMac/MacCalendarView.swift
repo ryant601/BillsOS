@@ -36,19 +36,15 @@ struct MacCalendarView: View {
                 StatusBanner().padding(.horizontal,20)
                 if !days.isEmpty { CashChart(days:days,floor:store.workspace["floor"] == .null ? 950 : store.workspace["floor"].number).padding(.horizontal,20).padding(.bottom,16) }
                 if !search.isEmpty { Text("Search results across all forecast months").font(.caption).foregroundStyle(.secondary).padding(8) }
-                HSplitView {
-                    Table(rows,selection:$selected) {
-                        TableColumn("Date") { Text(Dates.label($0.date)).font(.callout) }.width(min:115,ideal:135)
-                        TableColumn("Paid") { row in
-                            if let item = row.payment, item.canComplete {
-                                Button { Task { await store.toggle(item) } } label: { Image(systemName:item.completed ? "checkmark.circle.fill" : "circle").foregroundStyle(item.completed ? Theme.mint : .secondary) }.buttonStyle(.plain).disabled(store.demo || store.snapshot?.viewOnly != false || store.saving != nil).accessibilityLabel((item.completed ? "Mark unpaid: " : "Mark paid: ")+item.name)
-                            } else { Text("—").foregroundStyle(.secondary) }
-                        }.width(42)
-                        TableColumn("Item") { Text($0.payment?.name ?? "No scheduled items").foregroundStyle($0.payment == nil ? .secondary : .primary) }.width(min:180,ideal:260)
-                        TableColumn("Amount") { row in if let item = row.payment { Text(item.amount.dollars).monospacedDigit().foregroundStyle(item.amount > 0 ? Theme.mint : .primary) } }.width(min:95,ideal:115)
-                        TableColumn("Day ending") { Text($0.ending.dollars).monospacedDigit().foregroundStyle($0.ending < 0 ? Theme.coral : .primary) }.width(min:105,ideal:125)
-                    }.frame(minWidth:610)
-                    inspector.frame(minWidth:270,idealWidth:300,maxWidth:370)
+                GeometryReader { area in
+                    if area.size.width >= 1000 {
+                        HSplitView { calendarTable.frame(minWidth:610); inspector.frame(minWidth:270,idealWidth:300,maxWidth:370) }
+                    } else {
+                        VSplitView {
+                            calendarTable.frame(minHeight:140)
+                            if selection != nil { inspector.frame(minHeight:120,idealHeight:160,maxHeight:220) }
+                        }
+                    }
                 }
             }.background(Theme.background).navigationTitle("Calendar").searchable(text:$search,prompt:"Search all calendar items")
             .toolbar { ToolbarItemGroup(placement:.primaryAction) { NavigationLink { PaymentDayView() } label: { Label("Find a day",systemImage:"calendar.badge.plus") }; NavigationLink { SuggestionsView() } label: { Label("Plan ahead",systemImage:"arrow.triangle.branch") }; AddItemMenu(); Button { Task { await store.refresh() } } label: { Label("Refresh",systemImage:"arrow.clockwise") } } }
@@ -56,6 +52,19 @@ struct MacCalendarView: View {
             .onChange(of:months) { selectMonth(); openRoute() }
             .onChange(of:route.requestID) { openRoute() }
             .sheet(item:$editing) { OccurrenceEditor(payment:$0).billsSheetSize() }
+        }
+    }
+    private var calendarTable: some View {
+        Table(rows,selection:$selected) {
+            TableColumn("Date") { Text(Dates.label($0.date)).font(.callout) }.width(min:115,ideal:135)
+            TableColumn("Paid") { row in
+                if let item = row.payment, item.canComplete {
+                    Button { Task { await store.toggle(item) } } label: { Image(systemName:item.completed ? "checkmark.circle.fill" : "circle").foregroundStyle(item.completed ? Theme.mint : .secondary) }.buttonStyle(.plain).disabled(store.demo || store.snapshot?.viewOnly != false || store.saving != nil).accessibilityLabel((item.completed ? "Mark unpaid: " : "Mark paid: ")+item.name)
+                } else { Text("—").foregroundStyle(.secondary) }
+            }.width(42)
+            TableColumn("Item") { Text($0.payment?.name ?? "No scheduled items").foregroundStyle($0.payment == nil ? .secondary : .primary) }.width(min:180,ideal:260)
+            TableColumn("Amount") { row in if let item = row.payment { Text(item.amount.dollars).monospacedDigit().foregroundStyle(item.amount > 0 ? Theme.mint : .primary) } }.width(min:95,ideal:115)
+            TableColumn("Day ending") { Text($0.ending.dollars).monospacedDigit().foregroundStyle($0.ending < 0 ? Theme.coral : .primary) }.width(min:105,ideal:125)
         }
     }
     @ViewBuilder private var inspector: some View {
