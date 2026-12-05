@@ -116,6 +116,12 @@ struct MacWeekWorkspace: View {
         activePreview?.points ?? weekDays.map { ForecastPoint(date: $0.date, current: $0.ending, proposed: nil) }
     }
 
+    private var axisDates: [Date] {
+        let series = points
+        guard series.count > 5 else { return series.map(\.day) }
+        return (0..<5).map { series[$0 * (series.count - 1) / 4].day }
+    }
+
     var body: some View {
         NavigationStack {
             HSplitView {
@@ -133,6 +139,25 @@ struct MacWeekWorkspace: View {
             .navigationTitle("This Week")
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
+                    NavigationLink {
+                        ScrollView {
+                            VStack(spacing: 16) {
+                                PaydayPanel()
+                                PlanningHomePanel()
+                            }
+                            .padding(24)
+                            .frame(maxWidth: 740)
+                            .frame(maxWidth: .infinity)
+                            .overlay {
+                                if store.workspace["payday"] == .null && store.planning == .null {
+                                    ContentUnavailableView("No plan details yet", systemImage: "banknote")
+                                }
+                            }
+                        }
+                        .navigationTitle("Payday and plan")
+                    } label: {
+                        Label("Payday and plan", systemImage: "banknote")
+                    }
                     AddItemMenu()
                     Button { Task { await store.refresh() } } label: {
                         Label("Refresh", systemImage: "arrow.clockwise")
@@ -197,6 +222,10 @@ struct MacWeekWorkspace: View {
                     }
                 }
                 .font(.caption)
+            } else {
+                Text("Click the forecast to see that day’s scheduled items.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -225,7 +254,7 @@ struct MacWeekWorkspace: View {
                     .foregroundStyle(.secondary.opacity(0.55))
             }
         }
-        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 6)) { _ in
+        .chartXAxis { AxisMarks(values: axisDates) { _ in
             AxisValueLabel(format: .dateTime.month(.abbreviated).day())
         } }
         .chartOverlay { proxy in
@@ -263,11 +292,11 @@ struct MacWeekWorkspace: View {
                     .frame(maxHeight: .infinity)
             } else {
                 Table(rows, selection: $selectedID, sortOrder: $sortOrder) {
-                    TableColumn("Date", value: \.date) { Text(Dates.label($0.date)) }.width(min: 92, ideal: 105)
-                    TableColumn("Item", value: \.name).width(min: 110, ideal: 200)
+                    TableColumn("Date", value: \.date) { Text(Dates.label($0.date)) }.width(min: 84, ideal: 92)
+                    TableColumn("Item", value: \.name).width(min: 100, ideal: 156)
                     TableColumn("Amount", value: \.amount) { Text($0.amount.dollars).monospacedDigit() }
-                        .width(min: 77, ideal: 103)
-                    TableColumn("Status", value: \.status).width(min: 72, ideal: 88)
+                        .width(min: 72, ideal: 88)
+                    TableColumn("Status", value: \.status).width(min: 64, ideal: 76)
                 }
                 .accessibilityLabel("Scheduled calendar items")
             }
