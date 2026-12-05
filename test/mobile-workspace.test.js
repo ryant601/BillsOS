@@ -48,6 +48,18 @@ test('new mobile routes require ownership and both calendar and source versions'
  assert.equal(post('occurrence-preview',input,'viewer').code,403);
  assert.equal(post('occurrence-preview',{...input,revision:1}).code,409);
  const preview=post('occurrence-preview',input);assert.equal(preview.code,200);assert.ok(preview.value.fingerprint);
+ assert.equal(preview.value.forecast,undefined);
+ const withForecast=post('occurrence-preview',{...input,includeForecast:true});
+ assert.equal(withForecast.code,200);
+ assert.equal(withForecast.value.fingerprint,preview.value.fingerprint);
+ assert.deepEqual(withForecast.value.impact,preview.value.impact);
+ assert.equal(withForecast.value.forecast[0].date,'2026-12-01');
+ assert.equal(withForecast.value.forecast.at(-1).date,'2027-01-31');
+ const movedDay=withForecast.value.forecast.find(d=>d.date==='2026-12-10');
+ const newDay=withForecast.value.forecast.find(d=>d.date==='2027-01-05');
+ assert.equal(movedDay.proposed-movedDay.current,100);
+ assert.equal(newDay.proposed-newDay.current,20);
+ assert.deepEqual(data,fixture());
  assert.equal(post('occurrence',{...input,fingerprint:'stale'}).code,400);
  assert.equal(post('occurrence',{...input,fingerprint:preview.value.fingerprint}).code,200);
  assert.equal(history.entries(data).length,1);

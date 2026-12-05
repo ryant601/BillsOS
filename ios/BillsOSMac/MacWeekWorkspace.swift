@@ -1,0 +1,399 @@
+import SwiftUI
+import Charts
+
+private struct WeekPayment: Identifiable {
+    let date: String
+    let payment: Payment
+
+    var id: String { payment.id }
+    var name: String { payment.name }
+    var amount: Double { payment.amount }
+    var status: String {
+        if payment.completed { return "Paid" }
+        return amount > 0 ? "Income" : "Scheduled"
+    }
+}
+
+private struct MoveDraft: Equatable {
+    let id: String
+    let date: String
+    let amount: Double
+    let notes: String
+    let revision: Int
+    let sourceVersion: String?
+
+    var payload: [String: Any] {
+        [
+            "id": id,
+            "date": date,
+            "amount": amount,
+            "notes": notes,
+            "revision": revision,
+            "sourceVersion": sourceVersion.map { $0 as Any } ?? NSNull()
+        ]
+    }
+}
+
+private struct ForecastPoint: Identifiable {
+    let date: String
+    let current: Double
+    let proposed: Double?
+
+    var id: String { date }
+    var day: Date { Dates.date(date) }
+}
+
+private struct MovePreview {
+    let draft: MoveDraft
+    let fingerprint: String
+    let points: [ForecastPoint]
+    let impact: JSONValue
+
+    init?(draft: MoveDraft, response: JSONValue) {
+        let fingerprint = response["fingerprint"].text
+        let points = response["forecast"].list.compactMap { row -> ForecastPoint? in
+            guard case .number(let current) = row["current"],
+                  case .number(let proposed) = row["proposed"],
+                  !row["date"].text.isEmpty else { return nil }
+            return ForecastPoint(date: row["date"].text, current: current, proposed: proposed)
+        }
+        guard !fingerprint.isEmpty, !points.isEmpty else { return nil }
+        self.draft = draft
+        self.fingerprint = fingerprint
+        self.points = points
+        self.impact = response["impact"]
+    }
+}
+
+struct MacWeekWorkspace: View {
+    @EnvironmentObject private var store: BillsStore
+    @State private var selectedID: WeekPayment.ID?
+    @State private var focusedDay: String?
+    @State private var sortOrder = [KeyPathComparator(\WeekPayment.date), KeyPathComparator(\WeekPayment.name)]
+    @State private var proposedDate: Date?
+    @State private var preview: MovePreview?
+    @State private var error: String?
+    @State private var applying = false
+    @State private var editing: Payment?
+
+    private var snapshot: CalendarSnapshot? { store.snapshot }
+    private var calendarDays: [CashDay] { snapshot?.days ?? [] }
+    private var week: WeekWindow {
+        if store.demo, let sampleDay = calendarDays.first {
+            return WeekWindow(containing: Dates.date(sampleDay.date))
+        }
+        return WeekWindow()
+    }
+    private var weekDays: [CashDay] { calendarDays.filter { week.contains($0.date) } }
+    private var tableDays: [CashDay] {
+        if let focusedDay { return calendarDays.filter { $0.date == focusedDay } }
+        return weekDays
+    }
+    private var rows: [WeekPayment] {
+        tableDays.flatMap { day in day.items.map { WeekPayment(date: day.date, payment: $0) } }
+            .sorted(using: sortOrder)
+    }
+    private var selection: WeekPayment? {
+        guard let selectedID else { return nil }
+        for day in calendarDays {
+            if let payment = day.items.first(where: { $0.id == selectedID }) {
+                return WeekPayment(date: day.date, payment: payment)
+            }
+        }
+        return nil
+    }
+    private var canEdit: Bool { snapshot?.viewOnly == false && !store.demo && store.saving == nil && !applying }
+    private var draft: MoveDraft? {
+        guard let selected = selection, let proposedDate, let snapshot,
+              !snapshot.viewOnly, !store.demo, !selected.payment.completed, selected.amount < 0,
+              Dates.iso(proposedDate) != selected.date else { return nil }
+        return MoveDraft(id: selected.id, date: Dates.iso(proposedDate), amount: abs(selected.amount),
+                         notes: selected.payment.notes ?? "", revision: snapshot.revision,
+                         sourceVersion: snapshot.sourceVersion)
+    }
+    private var activePreview: MovePreview? { preview?.draft == draft ? preview : nil }
+    private var points: [ForecastPoint] {
+        activePreview?.points ?? weekDays.map { ForecastPoint(date: $0.date, current: $0.ending, proposed: nil) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            HSplitView {
+                VStack(alignment: .leading, spacing: 16) {
+                    StatusBanner()
+                    if !points.isEmpty { forecastPanel }
+                    activity
+                }
+                .padding(20)
+                .frame(minWidth: 440, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                inspector
+                    .frame(minWidth: 250, idealWidth: 285, maxWidth: 410, maxHeight: .infinity, alignment: .top)
+            }
+            .background(Theme.background)
+            .navigationTitle("This Week")
+            .toolbar {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    AddItemMenu()
+                    Button { Task { await store.refresh() } } label: {
+                        Label("Refresh", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(store.demo || applying)
+                }
+            }
+            .environment(\.timeZone, TimeZone(identifier: "America/New_York")!)
+            .onChange(of: selectedID) {
+                proposedDate = nil
+                preview = nil
+                error = nil
+            }
+            .onAppear {
+                if store.demo && selectedID == nil { selectedID = rows.first?.id }
+            }
+            .task(id: draft) { await loadPreview(draft) }
+            .sheet(item: $editing) { OccurrenceEditor(payment: $0).billsSheetSize() }
+        }
+    }
+
+    private var forecastPanel: some View {
+        Panel {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(activePreview == nil ? "Weekly cash outlook" : "Payment date preview")
+                        .font(.headline)
+                    if let first = points.first, let last = points.last {
+                        Text("\(Dates.label(first.date)) – \(Dates.label(last.date))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                if let last = points.last {
+                    VStack(alignment: .trailing, spacing: 4) {
+                        Text(activePreview == nil ? "Projected week-end cash" : "Proposed ending cash")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text((last.proposed ?? last.current).dollars)
+                            .font(.title2.bold().monospacedDigit())
+                    }
+                }
+            }
+            forecastChart
+            if activePreview != nil {
+                HStack(spacing: 16) {
+                    Label("Current", systemImage: "line.horizontal.3").foregroundStyle(.secondary)
+                    Label("Proposed", systemImage: "line.diagonal").foregroundStyle(Theme.mint)
+                    Label("Lower than current", systemImage: "circle.fill").foregroundStyle(Theme.coral)
+                }
+                .font(.caption)
+            }
+            if let point = points.first(where: { $0.date == focusedDay }) {
+                HStack {
+                    Text(Dates.label(point.date)).fontWeight(.semibold)
+                    Spacer()
+                    Text(point.current.dollars).monospacedDigit()
+                    if let proposed = point.proposed {
+                        Text("→").foregroundStyle(.secondary)
+                        Text(proposed.dollars).monospacedDigit().foregroundStyle(Theme.mint)
+                    }
+                }
+                .font(.caption)
+            }
+        }
+    }
+
+    private var forecastChart: some View {
+        Chart {
+            ForEach(points) { point in
+                LineMark(x: .value("Day", point.day), y: .value("Cash", point.current),
+                         series: .value("Series", "Current"))
+                    .foregroundStyle(activePreview == nil ? Theme.mint : Color.secondary)
+                    .lineStyle(StrokeStyle(lineWidth: 2, dash: activePreview == nil ? [] : [5, 4]))
+                if let proposed = point.proposed {
+                    LineMark(x: .value("Day", point.day), y: .value("Cash", proposed),
+                             series: .value("Series", "Proposed"))
+                        .foregroundStyle(Theme.mint)
+                        .lineStyle(StrokeStyle(lineWidth: 3))
+                    if abs(proposed - point.current) >= 0.005 {
+                        PointMark(x: .value("Day", point.day), y: .value("Cash", proposed))
+                            .foregroundStyle(proposed > point.current ? Theme.mint : Theme.coral)
+                            .symbolSize(18)
+                    }
+                }
+            }
+            if let point = points.first(where: { $0.date == focusedDay }) {
+                RuleMark(x: .value("Selected day", point.day))
+                    .foregroundStyle(.secondary.opacity(0.55))
+            }
+        }
+        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 6)) { _ in
+            AxisValueLabel(format: .dateTime.month(.abbreviated).day())
+        } }
+        .chartOverlay { proxy in
+            GeometryReader { geometry in
+                Rectangle().fill(.clear).contentShape(Rectangle())
+                    .gesture(SpatialTapGesture().onEnded { event in
+                        guard let plotFrame = proxy.plotFrame else { return }
+                        let plot = geometry[plotFrame]
+                        guard plot.contains(event.location),
+                              let date = proxy.value(atX: event.location.x - plot.minX, as: Date.self),
+                              let nearest = points.min(by: {
+                                  abs($0.day.timeIntervalSince(date)) < abs($1.day.timeIntervalSince(date))
+                              }) else { return }
+                        focus(nearest.date)
+                    })
+            }
+        }
+        .frame(height: 152)
+        .accessibilityLabel(activePreview == nil ? "Projected weekly cash" : "Current and proposed cash forecast")
+    }
+
+    private var activity: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(focusedDay.map { Dates.label($0) } ?? "This week’s items").font(.headline)
+                Spacer()
+                if focusedDay != nil {
+                    Button("Show week") { focusedDay = nil }.controlSize(.small)
+                } else {
+                    Text(week.label).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if rows.isEmpty {
+                ContentUnavailableView("No scheduled items", systemImage: "calendar")
+                    .frame(maxHeight: .infinity)
+            } else {
+                Table(rows, selection: $selectedID, sortOrder: $sortOrder) {
+                    TableColumn("Date", value: \.date) { Text(Dates.label($0.date)) }.width(min: 92, ideal: 105)
+                    TableColumn("Item", value: \.name).width(min: 110, ideal: 200)
+                    TableColumn("Amount", value: \.amount) { Text($0.amount.dollars).monospacedDigit() }
+                        .width(min: 77, ideal: 103)
+                    TableColumn("Status", value: \.status).width(min: 72, ideal: 88)
+                }
+                .accessibilityLabel("Scheduled calendar items")
+            }
+        }
+    }
+
+    private var inspector: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if let row = selection {
+                    Text("Occurrence").font(.subheadline).foregroundStyle(.secondary)
+                    Text(row.name).font(.title2.bold())
+                    Text(row.amount.dollars).font(.title.monospacedDigit())
+                    LabeledContent("Scheduled", value: Dates.label(row.date))
+                    LabeledContent("Status", value: row.status)
+                    if let notes = row.payment.notes, !notes.isEmpty {
+                        Text(notes).font(.callout).foregroundStyle(.secondary)
+                    }
+                    if row.payment.canComplete {
+                        Button(row.payment.completed ? "Mark unpaid" : "Mark paid",
+                               systemImage: row.payment.completed ? "arrow.uturn.backward" : "checkmark.circle") {
+                            Task { await store.toggle(row.payment) }
+                        }
+                        .disabled(!canEdit)
+                    }
+                    Button("Edit occurrence…", systemImage: "pencil") { editing = row.payment }
+                        .disabled(!canEdit)
+                    if row.amount < 0 && !row.payment.completed && snapshot?.viewOnly == false && !store.demo {
+                        Divider()
+                        dateEditor(for: row)
+                    }
+                } else {
+                    ContentUnavailableView("Select an item", systemImage: "sidebar.right",
+                                           description: Text("View details, mark it paid, or preview a different date."))
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder private func dateEditor(for row: WeekPayment) -> some View {
+        Text("Preview a new date").font(.headline)
+        if let first = calendarDays.first, let last = calendarDays.last {
+            DatePicker("Payment date", selection: Binding(
+                get: { proposedDate ?? Dates.date(row.date) },
+                set: { proposedDate = $0 }
+            ), in: Dates.date(first.date)...Dates.date(last.date), displayedComponents: .date)
+            .disabled(!canEdit)
+        }
+        if let preview = activePreview {
+            let impact = preview.impact
+            LabeledContent("Lowest projected cash") {
+                Text("\(impact["lowestBefore"].number.dollars) → \(impact["lowestAfter"].number.dollars)")
+                    .monospacedDigit()
+            }
+            LabeledContent("Days below $0") {
+                Text("\(Int(impact["negativeBefore"].number)) → \(Int(impact["negativeAfter"].number))")
+            }
+            Text("Across the remaining forecast").font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Button("Apply date") { Task { await apply(preview) } }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canEdit)
+                Button("Reset") { proposedDate = nil; error = nil }.disabled(applying)
+            }
+        } else if draft != nil && error == nil {
+            ProgressView("Updating forecast…").controlSize(.small)
+        }
+        if let error {
+            Text(error).font(.callout).foregroundStyle(Theme.coral)
+            Button("Refresh and preview again") {
+                Task {
+                    await store.refresh()
+                    if let draft { await loadPreview(draft) }
+                }
+            }
+            .disabled(applying)
+        }
+    }
+
+    private func focus(_ date: String) {
+        focusedDay = date
+        if draft == nil && !applying {
+            selectedID = calendarDays.first { $0.date == date }?.items.first?.id
+        }
+    }
+
+    @MainActor private func loadPreview(_ candidate: MoveDraft?) async {
+        guard candidate == draft else { return }
+        preview = nil
+        error = nil
+        guard let candidate else { return }
+        do {
+            try await Task.sleep(for: .milliseconds(280))
+            try Task.checkCancellation()
+            var payload = candidate.payload
+            payload["includeForecast"] = true
+            let response = try await store.json("api/mobile/occurrence-preview", body: payload)
+            guard !Task.isCancelled, candidate == draft else { return }
+            guard let result = MovePreview(draft: candidate, response: response) else {
+                throw APIError.message("Could not load the forecast comparison.")
+            }
+            preview = result
+        } catch {
+            guard !Task.isCancelled, candidate == draft else { return }
+            self.error = error.localizedDescription
+        }
+    }
+
+    @MainActor private func apply(_ preview: MovePreview) async {
+        guard canEdit, preview.draft == draft else { return }
+        applying = true
+        defer { applying = false }
+        var payload = preview.draft.payload
+        payload["fingerprint"] = preview.fingerprint
+        do {
+            try await store.mutate("occurrence", values: payload)
+            proposedDate = nil
+            self.preview = nil
+            focusedDay = week.contains(preview.draft.date) ? nil : preview.draft.date
+            selectedID = preview.draft.id
+            store.notice = "Payment moved to \(Dates.label(preview.draft.date))"
+        } catch {
+            self.preview = nil
+            self.error = error.localizedDescription
+        }
+    }
+}

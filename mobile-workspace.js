@@ -12,7 +12,27 @@ const today=()=>new Date().toLocaleDateString('en-CA',{timeZone:'America/New_Yor
 function validDate(d){if(!/^20\d\d-\d\d-\d\d$/.test(d||'')||!Number.isFinite(Date.parse(d))||new Date(d).toISOString().slice(0,10)!==d||d<'2026-06-01'||d>'2027-12-31')throw Error('Choose a date within the forecast through December 2027.');return d;}
 function money(n,zero=false){if(!Number.isFinite(Number(n))||Number(n)<(zero?0:0.01)||Number(n)>1000000||Math.abs(Number(n)*100-cents(n))>0.00001)throw Error('Enter a valid amount with at most two decimals.');return cents(n)/100;}
 function rowFor(data,id){const rows=projection(data).flatMap(d=>d.items).filter(r=>r.originalKey===id);if(rows.length!==1)throw Error('This occurrence is no longer unique. Refresh the calendar.');return rows[0];}
-function impact(before,after,start){const a=projection(before).filter(d=>d.date>=start),b=projection(after).filter(d=>d.date>=start);const low=rows=>rows.reduce((x,y)=>y.ending<x.ending?y:x,rows[0]);const months=[...new Set(a.map(d=>d.date.slice(0,7)))].map(month=>{const x=a.filter(d=>d.date.startsWith(month)),y=b.filter(d=>d.date.startsWith(month));return {month,before:x.at(-1).ending,after:y.at(-1).ending,lowestBefore:low(x).ending,lowestAfter:low(y).ending};}).filter(m=>cents(m.before)!==cents(m.after)||cents(m.lowestBefore)!==cents(m.lowestAfter));return {lowestBefore:low(a)?.ending||0,lowestAfter:low(b)?.ending||0,negativeBefore:a.filter(d=>d.ending<0).length,negativeAfter:b.filter(d=>d.ending<0).length,months};}
+function summarizeImpact(before,after,start){
+ const a=before.filter(d=>d.date>=start),b=after.filter(d=>d.date>=start);
+ const low=rows=>rows.reduce((x,y)=>y.ending<x.ending?y:x,rows[0]);const months=[...new Set(a.map(d=>d.date.slice(0,7)))].map(month=>{const x=a.filter(d=>d.date.startsWith(month)),y=b.filter(d=>d.date.startsWith(month));return {month,before:x.at(-1).ending,after:y.at(-1).ending,lowestBefore:low(x).ending,lowestAfter:low(y).ending};}).filter(m=>cents(m.before)!==cents(m.after)||cents(m.lowestBefore)!==cents(m.lowestAfter));return {lowestBefore:low(a)?.ending||0,lowestAfter:low(b)?.ending||0,negativeBefore:a.filter(d=>d.ending<0).length,negativeAfter:b.filter(d=>d.ending<0).length,months};
+}
+function impact(before,after,start){
+ return summarizeImpact(projection(before),projection(after),start);
+}
+function occurrencePreview(data,legacy,input,start){
+ const next=editOccurrence(data,input,legacy);
+ const before=projection(data),after=projection(next);
+ const result={fingerprint:fingerprint(data),impact:summarizeImpact(before,after,start)};
+ if(input.includeForecast===true){
+  const original=before.find(day=>day.items.some(row=>row.originalKey===input.id)).date;
+  const months=[original,input.date,...(input.split?[input.split.date]:[])].map(date=>date.slice(0,7)).sort();
+  const proposedByDay=new Map(after.map(day=>[day.date,day.ending]));
+  result.forecast=before
+   .filter(day=>day.date.slice(0,7)>=months[0]&&day.date.slice(0,7)<=months.at(-1))
+   .map(day=>({date:day.date,current:day.ending,proposed:proposedByDay.get(day.date)}));
+ }
+ return result;
+}
 function editOccurrence(data,input,legacy={}){
  const row=rowFor(data,input.id),s=calendarState(data,legacy),date=validDate(input.date),amount=money(input.amount,true),notes=String(input.notes||'').trim();
  if(notes.length>1000)throw Error('Keep notes under 1,000 characters.');
@@ -86,7 +106,7 @@ function register(app,{readBills,readCompleted,writeBills,currentDate=today}){
  route('reports',(data)=>forecastReport(data,currentDate()),true);
  route('workspace',(data,legacy,_,req)=>({...workspace(data,legacy,currentDate()),viewOnly:req.billsosSession.role!=='owner'}),true);
  route('suggestions',(data,_,__,req)=>({choices:suggestions(data,currentDate(),Math.min(2000,Math.max(0,(req.query.floor==null?950:Number(req.query.floor)))))}),true);
- route('occurrence-preview',(data,legacy,input)=>({fingerprint:fingerprint(data),impact:impact(data,editOccurrence(data,input,legacy),currentDate())}));
+ route('occurrence-preview',(data,legacy,input)=>occurrencePreview(data,legacy,input,currentDate()));
  route('occurrence',(data,legacy,input)=>{if(input.fingerprint!==fingerprint(data))throw Error('Preview the current calendar impact again before saving.');return save(data,editOccurrence(data,input,legacy),'Edited '+rowFor(data,input.id).name,legacy);});
  route('source',(data,legacy,input)=>save(data,editSource(data,input),'Updated '+((data[input.collection]||[]).find(r=>r.id===input.id)?.name||'schedule'),legacy));
  route('income',(data,legacy,input)=>{const name=String(input.name||'').trim(),requestId=String(input.requestId||'');if(!name||name.length>100||!/^[a-f0-9-]{36}$/i.test(requestId))throw Error('Enter an income name.');const date=validDate(input.date),amount=money(input.amount),id='mobile-income-'+requestId;const old=(data.oneTimeEvents||[]).find(r=>r.id===id);if(old){if(old.name!==name||old.date!==date||old.amount!==amount)throw Error('This submission already has different saved details.');return {...snapshot(data,legacy),viewOnly:false};}return save(data,{...data,oneTimeEvents:[...(data.oneTimeEvents||[]),{id,name,date,amount,type:'income',category:'Income',notes:String(input.notes||'').slice(0,1000)}]},'Added '+name,legacy);});

@@ -65,7 +65,7 @@ private enum MacSection: String, CaseIterable, Identifiable {
 struct MacWorkspaceView: View {
     @EnvironmentObject private var store: BillsStore
     @ObservedObject private var route = NotificationRoute.shared
-    @State private var section: MacSection? = MacPreview.enabled ? .calendar : .week
+    @State private var section: MacSection? = .week
     @State private var newItem: AddItemKind?
     var body: some View {
         NavigationSplitView {
@@ -84,7 +84,7 @@ struct MacWorkspaceView: View {
         } detail: {
             Group {
                 switch section ?? .week {
-                case .week: DashboardView()
+                case .week: MacWeekWorkspace()
                 case .calendar: MacCalendarView()
                 case .spending: NavigationStack { SpendingView() }
                 case .debt: DebtWorkspaceView()

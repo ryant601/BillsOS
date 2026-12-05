@@ -1,5 +1,9 @@
 # BillsOS developer handoff
 
+## Mac weekly workspace
+
+This Week on macOS uses a sortable native table and resizable occurrence inspector beside a clickable forecast. Date edits request an optional daily before-and-after series from the existing occurrence preview route. The response uses the same projected balances as its impact summary, through the last month involved in the move. The Mac debounces date input and applies only the reviewed draft with its calendar revision, source version, and fingerprint. The mobile preview response retains its original shape unless the client asks for the series.
+
 ## December 5, 2026: Native Mac app
 
 `ios/BillsOS.xcodeproj` now has a separate BillsOSMac scheme/target (macOS 14+, bundle `$(BILLSOS_BUNDLE_ID).mac`) alongside the iPhone and widget targets. Shared SwiftUI sources and BillsStore/API retain the same server data, authentication, edit guards, forecast calculations and category rules. Platform.swift adapts input/toolbar/browser differences; Appearance, app lock and local reminders support both operating systems. The Mac has a native sidebar, keyboard commands, a desktop calendar table/inspector and a wider Spending dashboard with transaction table/category inspector. Its app sandbox permits outbound networking only. The Mac login Keychain stores its session independently; iPhone-only kSecAttrAccessible settings are not applied to the file-based Mac keychain. Mac-specific URL scheme billsos-mac prevents bank-return collisions; the public completion route selects only a fixed, allowlisted scheme using platform=mac. No provider tokens reach this route. Unfinished bank-link lists are filtered to the initiating owner/session cookie so one device cannot attempt to finish another device’s link; completed connections remain shared.
