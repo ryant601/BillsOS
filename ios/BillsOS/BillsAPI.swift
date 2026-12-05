@@ -64,6 +64,8 @@ enum APIError: LocalizedError {
     @Published var notice: String?
     @Published var workspace: JSONValue = .null
     @Published var planning: JSONValue = .null
+    @Published private(set) var spendingSyncInProgress = false
+    private var loginSpendingSync: Task<Void, Never>?
     private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
@@ -79,6 +81,7 @@ enum APIError: LocalizedError {
         request.setValue(contentType,forHTTPHeaderField:"Content-Type")
         if let token = SessionVault.read() { request.setValue("billsos_session=\(token)",forHTTPHeaderField:"Cookie") }
         let (data,response) = try await session.data(for:request)
+        try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw APIError.message("Could not reach BillsOS.") }
         if http.statusCode == 401 { SessionVault.clear(); PlanNotifications.clear(); planning = .null; workspace = .null; signedIn = false; snapshot = nil; throw APIError.message("Please sign in again.") }
         if !(200...399).contains(http.statusCode) {
@@ -92,7 +95,9 @@ enum APIError: LocalizedError {
         defer { loading = false }
         do {
             let (data,_) = try await request("api/session")
-            signedIn = try JSONDecoder().decode(SessionInfo.self,from:data).authenticated
+            let info = try JSONDecoder().decode(SessionInfo.self,from:data)
+            signedIn = info.authenticated
+            refreshSpendingAfterSignIn(info)
             await refresh()
         } catch { self.error = error.localizedDescription }
     }
@@ -108,10 +113,25 @@ enum APIError: LocalizedError {
             guard let cookie = HTTPCookie.cookies(withResponseHeaderFields:fields,for:Self.base).first(where:{$0.name == "billsos_session"}) else { throw APIError.message("Sign-in failed. Check your username and password.") }
             try SessionVault.write(cookie.value)
             let (data,_) = try await request("api/session")
-            signedIn = try JSONDecoder().decode(SessionInfo.self,from:data).authenticated
+            let info = try JSONDecoder().decode(SessionInfo.self,from:data)
+            signedIn = info.authenticated
+            refreshSpendingAfterSignIn(info)
             await refresh()
         } catch { self.error = error.localizedDescription }
     }
+    private func refreshSpendingAfterSignIn(_ info: SessionInfo) {
+        guard info.authenticated, info.role == "owner", !demo, !spendingSyncInProgress else { return }
+        spendingSyncInProgress = true
+        loginSpendingSync = Task {
+            defer {
+                if !Task.isCancelled { spendingSyncInProgress = false }
+            }
+            guard !Task.isCancelled, signedIn, !demo else { return }
+            // Spending shows any bank error recorded by the server. Calendar loading has its own request.
+            _ = try? await json("api/bank/sync-on-login", body: [:])
+        }
+    }
+
     func refresh() async {
         guard !demo else { return }
         do {
@@ -184,6 +204,9 @@ enum APIError: LocalizedError {
     }
     func showDemo() { demo = true; snapshot = .demo; signedIn = true; error = nil }
     func logout() async {
+        loginSpendingSync?.cancel()
+        loginSpendingSync = nil
+        spendingSyncInProgress = false
         if !demo { _ = try? await request("logout",method:"POST") }
         PlanNotifications.clear(); planning = .null; workspace = .null; SessionVault.clear(); snapshot = nil; signedIn = false; demo = false; error = nil; notice = nil
     }

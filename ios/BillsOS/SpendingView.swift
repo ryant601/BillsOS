@@ -76,7 +76,7 @@ struct SpendingView: View {
                     if !owner { welcome }
                     if let error { notice(error,icon:"exclamationmark.circle",color:Theme.coral) }
                     if let message { notice(message,icon:"info.circle",color:Theme.mint) }
-                    if loading { ProgressView("Updating spending…").frame(maxWidth:.infinity) }
+                    if loading || store.spendingSyncInProgress { ProgressView("Updating spending…").frame(maxWidth:.infinity) }
                     if owner && data != .null {
                         if account != .null {
                             #if os(macOS)
@@ -110,12 +110,15 @@ struct SpendingView: View {
         }
         .navigationTitle("Spending")
         .toolbar { ToolbarItemGroup(placement:.billsTrailing) {
-            Button { Task { await sync() } } label: { Label("Sync bank activity",systemImage:"arrow.clockwise") }.disabled(busy || !owner || connection == .null || !account["authorized"].flag || !data["configured"].flag)
+            Button { Task { await sync() } } label: { Label("Sync bank activity",systemImage:"arrow.clockwise") }.disabled(busy || store.spendingSyncInProgress || !owner || connection == .null || !account["authorized"].flag || !data["configured"].flag)
             Button { bankSettings = true } label: { Label("Accounts and spending settings",systemImage:"building.columns") }
         } }
         .refreshable { await sync() }
         .task(id:owner) { await resumeConnection() }
         .onChange(of:phase) { _, next in if next == .active { Task { await resumeConnection() } } }
+        .onChange(of:store.spendingSyncInProgress) { _, syncing in
+            if !syncing { Task { await resumeConnection() } }
+        }
         .onChange(of:period) { _, _ in Task { await reload() } }
         .sheet(isPresented:$bankSettings) { settingsSheet.billsSheetSize() }
         .sheet(isPresented:$showGuide) { guideSheet.billsSheetSize() }
@@ -415,7 +418,7 @@ struct SpendingView: View {
         catch { if version == requestVersion { self.error = error.localizedDescription } }
     }
     @MainActor private func sync() async {
-        guard owner else { return }
+        guard owner, !store.spendingSyncInProgress else { return }
         guard connection != .null, account["authorized"].flag else { await reload(); return }
         await perform {
             _ = try await store.json("api/bank/sync",body:["connectionId":connection["id"].text])
@@ -425,7 +428,7 @@ struct SpendingView: View {
     @MainActor private func resumeConnection() async {
         guard owner, !busy else { return }
         await reload()
-        if let pending = data["pendingLinks"].list.first { await finish(pending["id"].text) }
+        if !store.spendingSyncInProgress, let pending = data["pendingLinks"].list.first { await finish(pending["id"].text) }
     }
     @MainActor private func connect(_ id: String? = nil) async {
         guard owner, !busy else { return }; busy = true; error = nil; message = nil

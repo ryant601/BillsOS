@@ -74,11 +74,49 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
   data.sessions.find(x=>x.id===s.id).phase='done';const supported=result.accounts.some(a=>a.type==='depository'&&a.subtype==='checking'&&a.balances?.iso_currency_code==='USD');if(!supported){c.status='unsupported_accounts';c.lastError='No USD checking accounts were shared. Reconnect and select your everyday checking account.';}store.write(data);return {state:supported?'connected':'no_supported_accounts',overview:present(data)};
  });
  route('post','select',req=>{const data=current(req.body),account=data.accounts.find(a=>a.id===req.body.accountId&&a.authorized);if(!account)throw new BankError('NOT_FOUND','Choose an authorized checking account.');ownedConnection(data,account.connectionId);data.selectedAccountId=account.id;save(data);return present(data);});
+ async function syncConnection(data, connection) {
+  connection.lastAttemptAt = now().toISOString();
+  save(data);
+  try {
+   const accounts = await accountsFor(connection);
+   const update = await collectSync(call, connection);
+   const next = ledger.applySync(data, connection, update, accounts.accounts, now().toISOString());
+   store.write(next);
+   return next;
+  } catch (error) {
+   const latest = read();
+   const failed = latest.connections.find(row => row.id === connection.id);
+   failed.status = error.code === 'ITEM_LOGIN_REQUIRED' ? 'reconnect_required' : 'refresh_failed';
+   failed.lastError = error instanceof BankError ? error.message : 'Refresh failed. Previous activity is still available.';
+   save(latest);
+   throw error;
+  }
+ }
  route('post','sync',async req=>{
-  requireConfig();let data=read();const c=ownedConnection(data,req.body.connectionId);if(c.lastAttemptAt&&now().getTime()-Date.parse(c.lastAttemptAt)<60000)throw new BankError('WAIT','Please wait a minute before refreshing this bank again.');
-  c.lastAttemptAt=now().toISOString();save(data);
-  try{const accounts=await accountsFor(c),update=await collectSync(call,c);data=ledger.applySync(data,c,update,accounts.accounts,now().toISOString());store.write(data);return present(data,req.body);}
-  catch(e){const latest=read(),connection=latest.connections.find(x=>x.id===c.id);connection.status=e.code==='ITEM_LOGIN_REQUIRED'?'reconnect_required':'refresh_failed';connection.lastError=e instanceof BankError?e.message:'Refresh failed. Previous activity is still available.';save(latest);throw e;}
+  requireConfig();
+  const data = read();
+  const connection = ownedConnection(data, req.body.connectionId);
+  if (now().getTime() - Date.parse(connection.lastAttemptAt) < 60000) {
+   throw new BankError('WAIT','Please wait a minute before refreshing this bank again.');
+  }
+  return present(await syncConnection(data, connection), req.body);
+ });
+ route('post','sync-on-login',async ()=>{
+  if (!config().configured) return { changed: false };
+  const data = read();
+  const selected = data.accounts.find(account => account.id === data.selectedAccountId && account.authorized);
+  const connection = selected && data.connections.find(row => row.id === selected.connectionId &&
+   row.environment === config().environment && !row.disconnected);
+  if (!connection?.accessToken || !['connected','awaiting_sync','refresh_failed'].includes(connection.status)) {
+   return { changed: false };
+  }
+  const cooldown = 2 * 60 * 60 * 1000;
+  const lastActivity = Math.max(Date.parse(connection.lastSyncedAt) || 0, Date.parse(connection.lastAttemptAt) || 0);
+  if (now().getTime() - lastActivity < cooldown) return { changed: false };
+
+  // The sync records provider errors for Spending to display, while login remains independent.
+  await syncConnection(data, connection);
+  return { changed: true };
  });
  route('post','transaction',req=>{const data=current(req.body),t=data.transactions.find(t=>t.id===req.body.id);if(!t)throw new BankError('NOT_FOUND','Choose a spending transaction.');const category=String(req.body.category||'').trim(),kind=req.body.kind;if(category.length>80||!['expense','transfer','credit'].includes(kind)||(kind==='expense'&&t.amountCents<0)||(kind==='credit'&&t.amountCents>0))throw new BankError('INVALID_INPUT','Choose a valid category and transaction kind.');t.userCategory=category||null;t.userKind=kind;save(data);return present(data,req.body);});
  route('post','disconnect',async req=>{requireConfig();const data=current(req.body),c=ownedConnection(data,req.body.connectionId);await call('/item/remove',{access_token:c.accessToken});delete c.accessToken;c.disconnected=true;c.status='disconnected';data.accounts=data.accounts.map(a=>a.connectionId===c.id?{...a,authorized:false}:a);data.sessions=data.sessions.filter(s=>s.connectionId!==c.id);save(data);return present(data);});

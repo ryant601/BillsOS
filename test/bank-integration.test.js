@@ -127,3 +127,59 @@ test('unfinished bank links are visible only to the initiating device session',a
  const finished=await h.request('link/finish',{sessionId:start.value.sessionId},{cookie:'Mac session'});assert.equal(finished.value.state,'connected');
  const shared=await h.request('overview',null,{cookie:'iPhone session'});assert.equal(shared.value.connections.length,1);assert.equal(shared.value.accounts.length,1);
 });
+
+test('login refresh shares its cooldown across devices and leaves manual refresh available', async () => {
+ const data = ledger.applySync(fixture(), connection, update([tx('existing')]), [account], '2026-12-04T13:00:00Z');
+ let clock = Date.parse('2026-12-04T14:59:59Z');
+ let releaseSync;
+ const providerWait = new Promise(resolve => { releaseSync = resolve; });
+ let syncStarted;
+ const started = new Promise(resolve => { syncStarted = resolve; });
+ const h = harness(async (path, body) => {
+  if (path !== '/transactions/sync') return link(path, body);
+  syncStarted();
+  await providerWait;
+  return { added: [tx('new')], modified: [], removed: [], next_cursor: 'updated', has_more: false, transactions_update_status: 'HISTORICAL_UPDATE_COMPLETE' };
+ }, data, { now: () => new Date(clock) });
+
+ assert.equal((await h.request('sync-on-login', {}, { role: 'viewer' })).code, 403);
+ assert.equal((await h.request('sync-on-login', {})).value.changed, false);
+ assert.equal(h.calls.length, 0);
+ clock += 1000;
+ const first = h.request('sync-on-login', {}, { cookie: 'Mac session' });
+ await started;
+ assert.equal((await h.request('sync-on-login', {}, { cookie: 'iPhone session' })).code, 409);
+ releaseSync();
+ assert.deepEqual((await first).value, { changed: true });
+ assert.equal(h.read().transactions.length, 2);
+ assert.equal((await h.request('sync-on-login', {}, { cookie: 'iPhone session' })).value.changed, false);
+ assert.equal(h.calls.length, 2);
+ clock += 60000;
+ assert.equal((await h.request('sync', { connectionId: connection.id })).code, 200);
+ assert.equal(h.calls.length, 4);
+});
+
+test('login refresh preserves stored activity and backs off after a bank error', async () => {
+ const data = ledger.applySync(fixture(), connection, update([tx('existing')]), [account], '2026-12-04T12:00:00Z');
+ let clock = Date.parse('2026-12-04T15:00:00Z');
+ const h = harness((path, body) => {
+  if (path === '/transactions/sync') throw new BankError('ITEM_LOGIN_REQUIRED', 'Reconnect your bank.');
+  return link(path, body);
+ }, data, { now: () => new Date(clock) });
+ assert.equal((await h.request('sync-on-login', {})).code, 400);
+ assert.deepEqual(h.read().transactions, data.transactions);
+ assert.equal(h.read().connections[0].status, 'reconnect_required');
+ clock += 3 * 60 * 60 * 1000;
+ assert.equal((await h.request('sync-on-login', {})).value.changed, false);
+ assert.equal(h.calls.length, 2);
+
+ const transient = structuredClone(data);
+ transient.connections[0].status = 'refresh_failed';
+ transient.connections[0].lastAttemptAt = new Date(clock - 60000).toISOString();
+ const recentFailure = harness(() => { throw Error('Unexpected provider call'); }, transient, { now: () => new Date(clock) });
+ assert.equal((await recentFailure.request('sync-on-login', {})).value.changed, false);
+ assert.equal(recentFailure.calls.length, 0);
+
+ const noSelection = harness(() => { throw Error('Unexpected provider call'); }, { ...data, selectedAccountId: null });
+ assert.equal((await noSelection.request('sync-on-login', {})).value.changed, false);
+});
