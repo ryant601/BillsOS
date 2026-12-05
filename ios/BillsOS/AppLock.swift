@@ -11,7 +11,7 @@ struct AppLockView<Content: View>: View {
     @State private var message: String?
     var body: some View {
         Group {
-            if !enabled || unlocked || store.demo { content() }
+            if !enabled || unlocked || store.demo { unlockedContent }
             else {
                 ZStack {
                     Theme.background.ignoresSafeArea()
@@ -31,6 +31,20 @@ struct AppLockView<Content: View>: View {
         }
         .onChange(of:enabled) { unlocked = true }
     }
+    @ViewBuilder private var unlockedContent: some View {
+        #if os(macOS)
+        content().task(id: phase) {
+            guard phase == .active, !store.loading, !store.demo else { return }
+            // Give the workspace time to render before an activation refresh.
+            do { try await Task.sleep(for: .milliseconds(350)) }
+            catch { return }
+            await store.refresh()
+        }
+        #else
+        content()
+        #endif
+    }
+
     @MainActor private func unlock() async {
         guard !busy else { return }; busy = true; defer { busy = false }
         do { unlocked = try await LAContext().evaluatePolicy(.deviceOwnerAuthentication,localizedReason:"Open your BillsOS plan."); message = nil }

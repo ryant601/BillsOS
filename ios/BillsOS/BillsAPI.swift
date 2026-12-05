@@ -71,6 +71,21 @@ private enum SessionVault {
     }
     #endif
 }
+private enum ResponseDecoder {
+    private static let queue = DispatchQueue(label: "com.billsos.response-decoder", qos: .userInitiated)
+
+    static func decode<Value: Decodable & Sendable>(_ type: Value.Type, from data: Data) async throws -> Value {
+        try Task.checkCancellation()
+        let value = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Value, Error>) in
+            queue.async {
+                continuation.resume(with: Result { try JSONDecoder().decode(type, from: data) })
+            }
+        }
+        try Task.checkCancellation()
+        return value
+    }
+}
+
 private final class StopRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }
@@ -171,14 +186,17 @@ enum APIError: LocalizedError {
     }
 
     func refresh() async {
-        guard !demo else { return }
+        guard !demo, !Task.isCancelled else { return }
         do {
             let (data,_) = try await request("api/mobile/calendar")
-            guard signedIn, !demo else { return }
-            snapshot = try JSONDecoder().decode(CalendarSnapshot.self,from:data)
+            let updated = try await ResponseDecoder.decode(CalendarSnapshot.self, from: data)
+            guard signedIn, !demo, !Task.isCancelled else { return }
+            snapshot = updated
             error = nil
             await refreshWorkspace()
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            if !Task.isCancelled { self.error = error.localizedDescription }
+        }
     }
     func toggle(_ payment: Payment) async {
         guard !demo, let snapshot, !snapshot.viewOnly, saving == nil else { return }
@@ -209,17 +227,18 @@ enum APIError: LocalizedError {
         guard !demo else { throw APIError.message("Planning changes are unavailable with sample data.") }
         let bytes = try body.map { try JSONSerialization.data(withJSONObject:$0) }
         let (data,_) = try await request(path,method:body == nil ? "GET" : "POST",body:bytes)
-        return try JSONDecoder().decode(JSONValue.self,from:data)
+        return try await ResponseDecoder.decode(JSONValue.self, from: data)
     }
     func refreshWorkspace() async {
         guard !demo, signedIn else { return }
         do {
             let workspace = try await json("api/mobile/workspace"), planning = try await json("api/planning")
-            guard signedIn, !demo else { return }
+            guard signedIn, !demo, !Task.isCancelled else { return }
             self.workspace = workspace; self.planning = planning
             await PlanNotifications.refresh(snapshot:snapshot, floor:workspace["floor"].number)
+        } catch {
+            if !Task.isCancelled { self.error = error.localizedDescription }
         }
-        catch { self.error = error.localizedDescription }
     }
     func mutate(_ action: String, values: [String:Any]) async throws {
         guard !demo, snapshot?.viewOnly == false, saving == nil else { throw APIError.message("Sign in with an owner account to make changes.") }

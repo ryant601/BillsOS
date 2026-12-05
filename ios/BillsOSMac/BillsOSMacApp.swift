@@ -25,7 +25,6 @@ import UserNotifications
                     #endif
                     store.showDemo()
                 } else if !store.signedIn { await store.restore() } }
-            .onChange(of:phase) { _, next in if next == .active && store.signedIn { Task { await store.refresh() } } }
             .onOpenURL { url in
                 guard url.scheme == "billsos-mac" else { return }
                 if url.host == "bank-link-complete", url.path.isEmpty { NotificationRoute.shared.tab = .spending }

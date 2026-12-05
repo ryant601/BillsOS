@@ -36,11 +36,18 @@ private struct MoveDraft: Equatable {
 
 private struct ForecastPoint: Identifiable {
     let date: String
+    let day: Date
     let current: Double
     let proposed: Double?
 
+    init(date: String, current: Double, proposed: Double?) {
+        self.date = date
+        self.day = Dates.date(date)
+        self.current = current
+        self.proposed = proposed
+    }
+
     var id: String { date }
-    var day: Date { Dates.date(date) }
 }
 
 private struct MovePreview {
@@ -84,7 +91,10 @@ struct MacWeekWorkspace: View {
         }
         return WeekWindow()
     }
-    private var weekDays: [CashDay] { calendarDays.filter { week.contains($0.date) } }
+    private var weekDays: [CashDay] {
+        let window = week
+        return calendarDays.filter { window.contains($0.date) }
+    }
     private var tableDays: [CashDay] {
         if let focusedDay { return calendarDays.filter { $0.date == focusedDay } }
         return weekDays
@@ -116,18 +126,18 @@ struct MacWeekWorkspace: View {
         activePreview?.points ?? weekDays.map { ForecastPoint(date: $0.date, current: $0.ending, proposed: nil) }
     }
 
-    private var axisDates: [Date] {
-        let series = points
+    private func axisDates(for series: [ForecastPoint]) -> [Date] {
         guard series.count > 5 else { return series.map(\.day) }
         return (0..<5).map { series[$0 * (series.count - 1) / 4].day }
     }
 
     var body: some View {
-        NavigationStack {
+        let series = points
+        return NavigationStack {
             HSplitView {
                 VStack(alignment: .leading, spacing: 16) {
                     StatusBanner()
-                    if !points.isEmpty { forecastPanel }
+                    if !series.isEmpty { forecastPanel(series) }
                     activity
                 }
                 .padding(20)
@@ -179,7 +189,7 @@ struct MacWeekWorkspace: View {
         }
     }
 
-    private var forecastPanel: some View {
+    private func forecastPanel(_ points: [ForecastPoint]) -> some View {
         Panel {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -202,7 +212,7 @@ struct MacWeekWorkspace: View {
                     }
                 }
             }
-            forecastChart
+            forecastChart(points)
             if activePreview != nil {
                 HStack(spacing: 16) {
                     Label("Current", systemImage: "line.horizontal.3").foregroundStyle(.secondary)
@@ -230,7 +240,7 @@ struct MacWeekWorkspace: View {
         }
     }
 
-    private var forecastChart: some View {
+    private func forecastChart(_ points: [ForecastPoint]) -> some View {
         Chart {
             ForEach(points) { point in
                 LineMark(x: .value("Day", point.day), y: .value("Cash", point.current),
@@ -254,7 +264,7 @@ struct MacWeekWorkspace: View {
                     .foregroundStyle(.secondary.opacity(0.55))
             }
         }
-        .chartXAxis { AxisMarks(values: axisDates) { _ in
+        .chartXAxis { AxisMarks(values: axisDates(for: points)) { _ in
             AxisValueLabel(format: .dateTime.month(.abbreviated).day())
         } }
         .chartOverlay { proxy in
