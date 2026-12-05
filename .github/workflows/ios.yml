@@ -46,6 +46,9 @@ jobs:
       - name: Launch Mac app with sample data
         run: |
           mac_app_path="$RUNNER_TEMP/billsos-mac/Build/Products/Debug/BillsOS Mac.app"
+          while IFS= read -r -d '' mac_dylib; do
+            codesign --force --sign - "$mac_dylib"
+          done < <(find "$mac_app_path/Contents" -name '*.dylib' -type f -print0)
           codesign --force --sign - --entitlements ios/BillsOSMac/BillsOSMac.entitlements "$mac_app_path"
           "$mac_app_path/Contents/MacOS/BillsOS Mac" --billsos-preview > "$RUNNER_TEMP/billsos-mac-launch.log" 2>&1 &
           preview_pid=$!
