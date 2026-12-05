@@ -18,7 +18,7 @@ import UserNotifications
             .preferredColorScheme((AppAppearance(rawValue:appearance) ?? .dark).colorScheme)
             .tint(Theme.mint)
             .frame(minWidth:1120,minHeight:720)
-            .task { if !store.signedIn { await store.restore() } }
+            .task { if MacPreview.enabled { store.showDemo() } else if !store.signedIn { await store.restore() } }
             .onChange(of:phase) { _, next in if next == .active && store.signedIn { Task { await store.refresh() } } }
             .onOpenURL { url in
                 guard url.scheme == "billsos-mac" else { return }
@@ -43,7 +43,7 @@ import UserNotifications
     }
 }
 final class MacNotificationDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
-    func applicationDidFinishLaunching(_ notification: Notification) { UNUserNotificationCenter.current().delegate = self }
+    func applicationDidFinishLaunching(_ notification: Notification) { UNUserNotificationCenter.current().delegate = self; if MacPreview.enabled { NSApplication.shared.activate() } }
     func userNotificationCenter(_ center: UNUserNotificationCenter,willPresent notification: UNNotification,withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions)->Void) { completionHandler([.banner,.sound,.list]) }
     func userNotificationCenter(_ center: UNUserNotificationCenter,didReceive response: UNNotificationResponse,withCompletionHandler completionHandler: @escaping ()->Void) {
         let info = response.notification.request.content.userInfo
@@ -59,7 +59,7 @@ private enum MacSection: String, CaseIterable, Identifiable {
 struct MacWorkspaceView: View {
     @EnvironmentObject private var store: BillsStore
     @ObservedObject private var route = NotificationRoute.shared
-    @State private var section: MacSection? = .week
+    @State private var section: MacSection? = MacPreview.enabled ? .calendar : .week
     @State private var newItem: AddItemKind?
     var body: some View {
         NavigationSplitView {
@@ -111,5 +111,15 @@ struct MacSettingsView: View {
                 Section { Button(store.demo ? "Leave demo" : "Sign out",role:.destructive) { Task { await store.logout() } } }
             }.formStyle(.grouped).navigationTitle("Settings")
         }
+    }
+}
+
+private enum MacPreview {
+    static var enabled: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("--billsos-preview")
+        #else
+        false
+        #endif
     }
 }

@@ -1,5 +1,11 @@
 # BillsOS developer handoff
 
+## December 5, 2026: Native Mac app
+
+`ios/BillsOS.xcodeproj` now has a separate BillsOSMac scheme/target (macOS 14+, bundle `$(BILLSOS_BUNDLE_ID).mac`) alongside the iPhone and widget targets. Shared SwiftUI sources and BillsStore/API retain the same server data, authentication, edit guards, forecast calculations and category rules. Platform.swift adapts input/toolbar/browser differences; Appearance, app lock and local reminders support both operating systems. The Mac has a native sidebar, keyboard commands, a desktop calendar table/inspector and a wider Spending dashboard with transaction table/category inspector. Its app sandbox permits outbound networking only. Keychain stores the Mac session independently. Mac-specific URL scheme billsos-mac prevents bank-return collisions; the public completion route selects only a fixed, allowlisted scheme using platform=mac. No provider tokens reach this route. Unfinished bank-link lists are filtered to the initiating owner/session cookie so one device cannot attempt to finish another device’s link; completed connections remain shared.
+
+Use the BillsOSMac scheme with My Mac, then sign in with the existing household login. See ios/BillsOSMac/README.md. The CI builds both native targets and launches the Mac with a DEBUG-only, network-free sample-data flag. Actual Mac sign-in, bank/browser return, Touch ID/password unlock and notification permissions still need testing on the owner’s device.
+
 ## December 4, 2026: Discoverable transaction category editing
 
 Spending activity rows support a Change category swipe action; recent rows have a tap hint and context action. The transaction editor offers common and current categories, custom names, automatic-category reset, and a separate transaction-type disclosure. It saves through the existing owner/revision-guarded transaction route; manual categories survive bank sync and override inferred Fuel categories. Pending activity also displays its category. This edits one transaction, not a merchant-wide rule.

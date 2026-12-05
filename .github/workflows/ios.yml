@@ -42,4 +42,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build native Mac app without signing
-        run: xcodebuild -project ios/BillsOS.xcodeproj -scheme BillsOSMac -configuration Debug -sdk macosx -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build
+        run: xcodebuild -project ios/BillsOS.xcodeproj -scheme BillsOSMac -configuration Debug -sdk macosx -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/billsos-mac" CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build
+      - name: Launch Mac app with sample data
+        run: |
+          mac_app_path="$RUNNER_TEMP/billsos-mac/Build/Products/Debug/BillsOS Mac.app"
+          codesign --force --sign - --entitlements ios/BillsOSMac/BillsOSMac.entitlements "$mac_app_path"
+          "$mac_app_path/Contents/MacOS/BillsOS Mac" --billsos-preview > "$RUNNER_TEMP/billsos-mac-launch.log" 2>&1 &
+          preview_pid=$!
+          sleep 6
+          if ! kill -0 "$preview_pid" 2>/dev/null; then cat "$RUNNER_TEMP/billsos-mac-launch.log"; exit 1; fi
+          screencapture -x "$RUNNER_TEMP/billsos-mac-preview.png" || true
+          kill "$preview_pid"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: billsos-mac-preview
+          path: |
+            ${{ runner.temp }}/billsos-mac-preview.png
+            ${{ runner.temp }}/billsos-mac-launch.log

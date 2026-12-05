@@ -1,3 +1,7 @@
+# Apple apps: iPhone and Mac
+
+The Xcode project has **BillsOS** (iPhone) and **BillsOSMac** (native macOS 14+) schemes. To run the desktop app, choose BillsOSMac → My Mac → Run. Sign in with the same BillsOS household account; existing bank connections and saved categories are shared. See [Mac setup](BillsOSMac/README.md) for signing, capabilities and desktop shortcuts.
+
 # BillsOS for iPhone — first native slice
 
 Open `BillsOS.xcodeproj` on a Mac with Xcode. Target: iOS 17+, SwiftUI, no third-party dependencies. The app talks to the existing HTTPS Railway service. There are no passwords, signing keys or household balances in this source tree.

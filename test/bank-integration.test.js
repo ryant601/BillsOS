@@ -118,3 +118,12 @@ test('Mac browser connection uses a fixed Mac handoff without changing the bank 
  const h=harness(link),start=await h.request('link/start',{launchMode:'external_browser',returnPlatform:'mac'});assert.equal(start.code,200);assert.equal(h.calls[0].b.hosted_link.completion_redirect_uri,'https://billsos-production.up.railway.app/bank-link/complete?platform=mac');assert.equal(h.calls[0].b.hosted_link.is_mobile_app,false);assert.equal(h.calls[0].b.redirect_uri,undefined);
  const finished=await h.request('link/finish',{sessionId:start.value.sessionId});assert.equal(finished.value.state,'connected');
 });
+
+test('unfinished bank links are visible only to the initiating device session',async()=>{
+ const h=harness(link);const start=await h.request('link/start',{launchMode:'external_browser',returnPlatform:'mac'},{cookie:'Mac session'});assert.equal(start.code,200);
+ const other=await h.request('overview',null,{cookie:'iPhone session'});assert.deepEqual(other.value.pendingLinks,[]);
+ const same=await h.request('overview',null,{cookie:'Mac session'});assert.equal(same.value.pendingLinks[0].id,start.value.sessionId);
+ assert.equal((await h.request('link/finish',{sessionId:start.value.sessionId},{cookie:'iPhone session'})).code,400);
+ const finished=await h.request('link/finish',{sessionId:start.value.sessionId},{cookie:'Mac session'});assert.equal(finished.value.state,'connected');
+ const shared=await h.request('overview',null,{cookie:'iPhone session'});assert.equal(shared.value.connections.length,1);assert.equal(shared.value.accounts.length,1);
+});
