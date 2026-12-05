@@ -48,6 +48,7 @@ jobs:
           preview_keychain_password="$(openssl rand -hex 24)"
           security create-keychain -p "$preview_keychain_password" "$RUNNER_TEMP/billsos-preview.keychain-db"
           security unlock-keychain -p "$preview_keychain_password" "$RUNNER_TEMP/billsos-preview.keychain-db"
+          security list-keychains -d user -s "$RUNNER_TEMP/billsos-preview.keychain-db"
           security default-keychain -d user -s "$RUNNER_TEMP/billsos-preview.keychain-db"
           mac_app_path="$RUNNER_TEMP/billsos-mac/Build/Products/Debug/BillsOS Mac.app"
           while IFS= read -r -d '' mac_dylib; do

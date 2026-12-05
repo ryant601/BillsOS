@@ -4,7 +4,13 @@ import Combine
 
 private enum SessionVault {
     static let service = "BillsOS.session"
-    static var query: [String: Any] { [kSecClass as String:kSecClassGenericPassword, kSecAttrService as String:service, kSecAttrAccount as String:"railway-owner-session"] }
+    static var query: [String: Any] {
+        var item: [String:Any] = [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:service,kSecAttrAccount as String:"railway-owner-session"]
+        #if os(macOS)
+        item[kSecUseDataProtectionKeychain as String] = false
+        #endif
+        return item
+    }
     static func read() -> String? { read(from:query) }
     private static func read(from keyQuery: [String:Any]) -> String? {
         var request = keyQuery
@@ -22,7 +28,8 @@ private enum SessionVault {
         #if os(iOS)
         request[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         #endif
-        guard SecItemAdd(request as CFDictionary,nil) == errSecSuccess else { throw APIError.message("Could not securely save your session.") }
+        let status = SecItemAdd(request as CFDictionary,nil)
+        guard status == errSecSuccess else { throw APIError.message("Could not securely save your session (Keychain \(status)).") }
     }
     static func clear() { SecItemDelete(query as CFDictionary) }
     #if os(macOS) && DEBUG
