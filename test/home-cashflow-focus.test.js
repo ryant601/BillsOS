@@ -10,7 +10,9 @@ const functions = source.slice(source.indexOf('  function homeCalendarDays(){'),
 function iso(date) { return date.toISOString().slice(0, 10); }
 
 test('Home focus honors the saved floor and uses the first future low day from the calendar', () => {
-  const today = new Date(); today.setHours(12, 0, 0, 0);
+  const clock = Date.UTC(2026, 5, 10, 12);
+  class FixtureDate extends Date { constructor(...args) { super(...(args.length ? args : [clock])); } static now() { return clock; } }
+  const today = new FixtureDate(); today.setHours(12, 0, 0, 0);
   const dayNodes = Array.from({ length: 12 }, (_, i) => {
     const date = new Date(today); date.setDate(today.getDate() + i);
     const ending = i === 9 ? 150 : i === 3 ? 250 : 900;
@@ -29,7 +31,7 @@ test('Home focus honors the saved floor and uses the first future low day from t
     money: value => '$' + Number(value).toLocaleString('en-US'),
     esc: value => String(value),
     isoDate: date => iso(date),
-    Date, Array, Number, String, URLSearchParams
+    Date: FixtureDate, Array, Number, String, URLSearchParams
   };
   vm.createContext(context);vm.runInContext(functions, context);
   context.renderHomeCalendar();

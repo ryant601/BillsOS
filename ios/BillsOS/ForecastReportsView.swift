@@ -163,6 +163,6 @@ struct ReportMonthItemsView: View {
                     Text(Dates.label(row["date"].text)+" · "+row["category"].text).font(.caption).foregroundStyle(.secondary)
                 }
             }
-        }.navigationTitle(Dates.monthLabel(month["key"].text)).navigationBarTitleDisplayMode(.inline)
+        }.navigationTitle(Dates.monthLabel(month["key"].text)).billsTitleStyle()
     }
 }

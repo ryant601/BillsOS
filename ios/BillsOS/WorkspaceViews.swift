@@ -4,7 +4,7 @@ import Charts
 struct MoneyField: View {
     let title: String
     @Binding var value: String
-    var body: some View { TextField(title,text:$value).keyboardType(.decimalPad) }
+    var body: some View { TextField(title,text:$value).billsKeyboard(.decimalPad) }
 }
 struct AsyncAction: View {
     let title: String
@@ -149,7 +149,7 @@ struct OccurrenceEditor: View {
                     Section { ImpactView(value:preview) }
                     Section { AsyncAction(title:"Save to calendar",disabled:store.saving != nil) { var body = payload; body["fingerprint"] = fingerprint; try await store.mutate("occurrence",values:body); dismiss() } }
                 }
-            }.navigationTitle("Edit item").navigationBarTitleDisplayMode(.inline)
+            }.navigationTitle("Edit item").billsTitleStyle()
             .environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
             .onChange(of:signature) { preview = .null }
             .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
@@ -218,11 +218,11 @@ struct ControlCenterView: View {
                 }
             }
         }.navigationTitle("Manage").searchable(text:$search,prompt:"Search saved items")
-        .toolbar { ToolbarItemGroup(placement:.topBarTrailing) { NavigationLink { RecentChangesView() } label: { Label("Recent changes",systemImage:"clock.arrow.circlepath") }; Button { settings = true } label: { Label("Settings",systemImage:"gearshape") } } }
-        .sheet(isPresented:$settings) { SettingsView() }
+        .toolbar { ToolbarItemGroup(placement:.billsTrailing) { NavigationLink { RecentChangesView() } label: { Label("Recent changes",systemImage:"clock.arrow.circlepath") }; Button { settings = true } label: { Label("Settings",systemImage:"gearshape") } } }
+        .sheet(isPresented:$settings) { SettingsView().billsSheetSize() }
         .refreshable { await store.refresh() }
-        .sheet(item:$selected) { SourceEditor(row:$0.value) }
-        .sheet(isPresented:$income) { IncomeForm() }
+        .sheet(item:$selected) { SourceEditor(row:$0.value).billsSheetSize() }
+        .sheet(isPresented:$income) { IncomeForm().billsSheetSize() }
         .task { await store.refresh() }
     }
 }
@@ -275,7 +275,7 @@ struct SourceEditor: View {
                         }
                     }
                     TextField("Payment account (label only)",text:$paymentAccount)
-                    TextField("Biller website (https://…)",text:$billerURL).textInputAutocapitalization(.never).keyboardType(.URL)
+                    TextField("Biller website (https://…)",text:$billerURL).billsCapitalization(.never).billsKeyboard(.URL)
                     if let url = URL(string:billerURL), url.scheme == "https" { Link("Open biller",destination:url) }
                     TextField("Promo APR ends (YYYY-MM-DD, optional)",text:$promoEnd)
                     AsyncAction(title:store.planning["favorites"].list.contains(where: { $0["id"].text == row["id"].text }) ? "Remove favorite" : "Favorite this item") {
@@ -296,7 +296,7 @@ struct SourceEditor: View {
                 Section { AsyncAction(title:"Save schedule",disabled:store.saving != nil) {
                     try await store.mutate("source",values:["collection":row["collection"].text,"id":row["id"].text,"amount":Double(amount) ?? -1,"notes":notes,"active":active,"dueDay":dueDay,"date":Dates.iso(date),"startDate":Dates.iso(date),"schedule":schedule,"payMethod":payMethod,"startMonth":start,"endMonth":end,"paymentAccount":paymentAccount,"billerURL":billerURL,"promoEnd":promoEnd]); dismiss()
                 } }
-            }.navigationTitle("Edit schedule").navigationBarTitleDisplayMode(.inline)
+            }.navigationTitle("Edit schedule").billsTitleStyle()
             .environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
             .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
         }

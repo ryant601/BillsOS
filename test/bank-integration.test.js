@@ -113,3 +113,8 @@ test('whole-dollar QuickChek, Wawa and 7-Eleven purchases count as Fuel with man
  assert.equal(result.transactions.find(t=>t.id.endsWith(':pending')).category,'Fuel');assert.equal(result.transactions.find(t=>t.id.endsWith(':manual')).category,'Christmas gifts');assert.equal(result.categories.find(c=>c.name==='Fuel').amountCents,9*3500);
  assert.equal(data.transactions.find(t=>t.providerId==='gas-0').providerCategory,'UNCATEGORIZED','Provider data must remain intact');
 });
+
+test('Mac browser connection uses a fixed Mac handoff without changing the bank authorization flow',async()=>{
+ const h=harness(link),start=await h.request('link/start',{launchMode:'external_browser',returnPlatform:'mac'});assert.equal(start.code,200);assert.equal(h.calls[0].b.hosted_link.completion_redirect_uri,'https://billsos-production.up.railway.app/bank-link/complete?platform=mac');assert.equal(h.calls[0].b.hosted_link.is_mobile_app,false);assert.equal(h.calls[0].b.redirect_uri,undefined);
+ const finished=await h.request('link/finish',{sessionId:start.value.sessionId});assert.equal(finished.value.state,'connected');
+});

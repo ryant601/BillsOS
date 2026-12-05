@@ -35,3 +35,11 @@ jobs:
           "$RUNNER_TEMP/billsos-bank-link-tests"
       - name: Build native app without signing
         run: xcodebuild -project ios/BillsOS.xcodeproj -scheme BillsOS -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build
+
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build native Mac app without signing
+        run: xcodebuild -project ios/BillsOS.xcodeproj -scheme BillsOSMac -configuration Debug -sdk macosx -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build

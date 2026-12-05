@@ -1,5 +1,6 @@
 import SwiftUI
 
+#if os(iOS)
 @main struct BillsOSApp: App {
     @UIApplicationDelegateAdaptor(NotificationDelegate.self) private var notificationDelegate
     @StateObject private var store = BillsStore()
@@ -34,6 +35,7 @@ import SwiftUI
         }
     }
 }
+#endif
 struct Panel<Content: View>: View {
     @ViewBuilder var content: () -> Content
     var body: some View {
@@ -57,7 +59,7 @@ struct LoginView: View {
                     Text("A little more breathing room.").font(.title3).foregroundStyle(.secondary)
                     Panel {
                         Text("Sign in").font(.title2.bold())
-                        TextField("Username",text:$username).textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        TextField("Username",text:$username).textContentType(.username).billsCapitalization(.never).autocorrectionDisabled()
                         SecureField("Password",text:$password).textContentType(.password)
                         if let error = store.error { Text(error).foregroundStyle(Theme.coral).accessibilityLabel("Error: \(error)") }
                         Button { Task { await store.login(username:username,password:password); password = "" } } label: {
@@ -71,6 +73,7 @@ struct LoginView: View {
         }
     }
 }
+#if os(iOS)
 struct WorkspaceView: View {
     @ObservedObject private var route = NotificationRoute.shared
     @EnvironmentObject private var store: BillsStore
@@ -84,6 +87,7 @@ struct WorkspaceView: View {
         }
     }
 }
+#endif
 struct StatusBanner: View {
     @EnvironmentObject private var store: BillsStore
     var body: some View {
@@ -154,7 +158,7 @@ struct DashboardView: View {
                     }.padding(20)
                 }.refreshable { await store.refresh() }
             }.navigationTitle("This Week")
-            .toolbar { ToolbarItem(placement:.topBarTrailing) { AddItemMenu() } }
+            .toolbar { ToolbarItem(placement:.billsTrailing) { AddItemMenu() } }
             .sheet(item:$detail) { CashDetailSheet(selection:$0) }
         }
     }
@@ -228,7 +232,7 @@ struct PaymentCalendarView: View {
                 }.refreshable { await store.refresh() }
             }.navigationTitle("Calendar").searchable(text:$search,prompt:"Search all calendar items")
             .toolbar {
-                ToolbarItemGroup(placement:.topBarTrailing) {
+                ToolbarItemGroup(placement:.billsTrailing) {
                     AddItemMenu()
                     Button { Task { await store.refresh() } } label: { Label("Refresh calendar",systemImage:"arrow.clockwise") }
                 }
@@ -263,7 +267,9 @@ struct SettingsView: View {
                     }
                     Section("Tools") {
                         NavigationLink { ForecastReportsView() } label: { Label("Reports",systemImage:"chart.bar.xaxis") }
+                        #if os(iOS)
                         NavigationLink { WidgetSetupView() } label: { Label("Home Screen widget",systemImage:"rectangle.on.rectangle") }
+                        #endif
                     }
                     Section("Web workspace") {
                         Link(destination:BillsStore.base.appendingPathComponent("planning.html")) { Label("Planning on the web",systemImage:"leaf") }
@@ -332,7 +338,7 @@ struct AddItemForm: View {
             Form {
                 Section("Details") {
                     TextField(kind == .bill ? "Bill name" : "Expense name",text:$name)
-                    TextField("Amount ($)",text:$amount).keyboardType(.decimalPad)
+                    TextField("Amount ($)",text:$amount).billsKeyboard(.decimalPad)
                     DatePicker(kind == .bill ? "First due date" : "Payment date",selection:$date,displayedComponents:.date)
                         .environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
                     if kind == .bill {
@@ -368,7 +374,7 @@ struct AddItemForm: View {
             }
             .disabled(submitting)
             .navigationTitle(kind.title)
-            .navigationBarTitleDisplayMode(.inline)
+            .billsTitleStyle()
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() }.disabled(submitting) }
                 ToolbarItem(placement:.confirmationAction) {

@@ -79,6 +79,20 @@ struct SpendingView: View {
                     if loading { ProgressView("Updating spending…").frame(maxWidth:.infinity) }
                     if owner && data != .null {
                         if account != .null {
+                            #if os(macOS)
+                            HStack(alignment:.top,spacing:20) {
+                                balanceCard.frame(maxWidth:.infinity)
+                                VStack(alignment:.leading,spacing:18) { periodPicker; summaryCard }.frame(maxWidth:.infinity)
+                            }
+                            if data["transactionCount"].number > 0 {
+                                LazyVGrid(columns:[GridItem(.flexible(),alignment:.topLeading),GridItem(.flexible(),alignment:.topLeading)],alignment:.leading,spacing:20) {
+                                    if !data["categories"].list.isEmpty { categoriesCard }
+                                    if !data["insights"]["daily"].list.isEmpty { dailyCard }
+                                    if !data["merchants"].list.isEmpty { merchantsCard }
+                                    recentCard
+                                }
+                            } else { emptyActivity }
+                            #else
                             balanceCard
                             periodPicker
                             summaryCard
@@ -88,13 +102,14 @@ struct SpendingView: View {
                                 if !data["merchants"].list.isEmpty { merchantsCard }
                                 recentCard
                             } else { emptyActivity }
+                            #endif
                         } else { welcome }
                     }
                 }.padding(20).padding(.bottom,20)
             }
         }
         .navigationTitle("Spending")
-        .toolbar { ToolbarItemGroup(placement:.topBarTrailing) {
+        .toolbar { ToolbarItemGroup(placement:.billsTrailing) {
             Button { Task { await sync() } } label: { Label("Sync bank activity",systemImage:"arrow.clockwise") }.disabled(busy || !owner || connection == .null || !account["authorized"].flag || !data["configured"].flag)
             Button { bankSettings = true } label: { Label("Accounts and spending settings",systemImage:"building.columns") }
         } }
@@ -102,9 +117,9 @@ struct SpendingView: View {
         .task(id:owner) { await resumeConnection() }
         .onChange(of:phase) { _, next in if next == .active { Task { await resumeConnection() } } }
         .onChange(of:period) { _, _ in Task { await reload() } }
-        .sheet(isPresented:$bankSettings) { settingsSheet }
-        .sheet(isPresented:$showGuide) { guideSheet }
-        .sheet(item:$selected) { SpendingTransactionEditor(value:$0.value,data:data,start:data["start"].text,end:data["end"].text) { _ in Task { await reload() } } }
+        .sheet(isPresented:$bankSettings) { settingsSheet.billsSheetSize() }
+        .sheet(isPresented:$showGuide) { guideSheet.billsSheetSize() }
+        .sheet(item:$selected) { SpendingTransactionEditor(value:$0.value,data:data,start:data["start"].text,end:data["end"].text) { _ in Task { await reload() } }.billsSheetSize() }
         .sheet(item:$drill,onDismiss:{ Task { await reload() } }) { request in
             SpendingActivityView(request:request,accountId:account["id"].text,start:data["start"].text,end:data["end"].text)
         }
@@ -415,9 +430,9 @@ struct SpendingView: View {
     @MainActor private func connect(_ id: String? = nil) async {
         guard owner, !busy else { return }; busy = true; error = nil; message = nil
         do {
-            let link = try await store.json("api/bank/link/start",body:id.map { ["connectionId":$0,"launchMode":"external_browser"] } ?? ["launchMode":"external_browser"])
+            let link = try await store.json("api/bank/link/start",body:id.map { ["connectionId":$0,"launchMode":"external_browser","returnPlatform":PlatformBrowser.returnPlatform] } ?? ["launchMode":"external_browser","returnPlatform":PlatformBrowser.returnPlatform])
             guard link["launchMode"].text == "external_browser", let url = BankLinkValidation.hostedURL(link["url"].text) else { throw APIError.message("The bank link could not be verified.") }
-            let opened = await UIApplication.shared.open(url)
+            let opened = await PlatformBrowser.open(url)
             busy = false
             if opened { message = "Finish in your browser, then return to the Spending tab. We’ll verify your connection here." }
             else { error = "Could not open your browser. Check your unfinished connection or try again." }
@@ -464,11 +479,37 @@ private struct SpendingActivityView: View {
     @State private var loading = false
     @State private var error: String?
     @State private var selected: SourceSelection?
+    @State private var selectedRow: String?
     @State private var generation = 0
     private var taskKey: String { search+"|"+filter }
     private var rows: [JSONValue] { data["transactions"].list }
     var body: some View {
         NavigationStack {
+            #if os(macOS)
+            HSplitView {
+                VStack(alignment:.leading,spacing:12) {
+                    HStack { Text(Dates.label(start)+" – "+Dates.label(end)); Spacer(); Text("\(Int(data["matchingTransactionCount"].number)) items") }.font(.caption).foregroundStyle(.secondary).padding(.horizontal)
+                    if loading { ProgressView() }
+                    if let error { Text(error).foregroundStyle(Theme.coral) }
+                    Table(rows.map { SpendingTableRow(value:$0) },selection:$selectedRow) {
+                        TableColumn("Date") { Text(Dates.label($0.value["date"].text)) }.width(min:100,ideal:120)
+                        TableColumn("Merchant") { Text($0.value["merchant"].text) }.width(min:150,ideal:220)
+                        TableColumn("Category") { Text($0.value["category"].text.capitalized) }.width(min:110,ideal:150)
+                        TableColumn("Amount") { Text(($0.value["amountCents"].number < 0 ? "+" : "−")+(abs($0.value["amountCents"].number)/100).dollars).monospacedDigit().foregroundStyle($0.value["amountCents"].number < 0 ? Theme.mint : .primary) }.width(100)
+                        TableColumn("Status") { Text($0.value["pending"].flag ? "Pending" : "Posted").foregroundStyle(.secondary) }.width(70)
+                    }
+                    if data["matchingTransactionCount"].number > 500 { Text("Showing the latest 500 matches. Narrow the search or dates for more.").font(.caption).padding(.horizontal) }
+                }.frame(minWidth:610)
+                Group {
+                    if let row = rows.first(where:{$0["id"].text == selectedRow}) {
+                        SpendingTransactionEditor(value:row,data:data,start:start,end:end,inline:true) { _ in Task { await load() } }.id(row["id"].text)
+                    } else { ContentUnavailableView("Choose a transaction",systemImage:"tag",description:Text("Select a row to review it and change its category.")) }
+                }.frame(minWidth:340,idealWidth:380,maxWidth:460)
+            }.frame(minWidth:1000,minHeight:620)
+            .navigationTitle(request.title).searchable(text:$search,prompt:"Search this activity")
+            .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { dismiss() } } }
+            .task(id:taskKey) { await load() }
+            #else
             List {
                 Section {
                     Text(Dates.label(start)+" – "+Dates.label(end)).font(.caption).foregroundStyle(.secondary)
@@ -490,11 +531,12 @@ private struct SpendingActivityView: View {
                         }
                 }
             }
-            .navigationTitle(request.title).navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(request.title).billsTitleStyle()
             .searchable(text:$search,prompt:"Search this activity")
             .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { dismiss() } } }
             .task(id:taskKey) { await load() }
             .sheet(item:$selected) { SpendingTransactionEditor(value:$0.value,data:data,start:start,end:end) { _ in Task { await load() } } }
+            #endif
         }
     }
     @MainActor private func load() async {
@@ -508,6 +550,9 @@ private struct SpendingActivityView: View {
         catch { if version == generation { self.error = error.localizedDescription } }
     }
 }
+#if os(macOS)
+private struct SpendingTableRow: Identifiable { let value: JSONValue; var id: String { value["id"].text } }
+#endif
 struct SpendingTransactionEditor: View {
     @EnvironmentObject private var store: BillsStore
     @Environment(\.dismiss) private var dismiss
@@ -516,6 +561,7 @@ struct SpendingTransactionEditor: View {
     let start: String
     let end: String
     let onSave: (JSONValue) -> Void
+    let inline: Bool
     @State private var category: String
     @State private var kind: String
     private var cleanCategory: String { category.trimmingCharacters(in:.whitespacesAndNewlines) }
@@ -523,7 +569,7 @@ struct SpendingTransactionEditor: View {
         let common = ["Fuel","Groceries","Dining","Coffee","Shopping","Household","Home","Personal care","Transportation","Entertainment","Travel","Health","Gifts","Kids & activities","Bills & utilities","Uncategorized"]
         return Array(Set(common+data["categories"].list.map { $0["name"].text }+[value["category"].text])).filter { !$0.isEmpty }.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
-    init(value: JSONValue,data: JSONValue,start: String,end: String,onSave: @escaping (JSONValue)->Void) { self.value = value; self.data = data; self.start = start; self.end = end; self.onSave = onSave; _category = State(initialValue:value["category"].text); _kind = State(initialValue:value["kind"].text) }
+    init(value: JSONValue,data: JSONValue,start: String,end: String,inline: Bool = false,onSave: @escaping (JSONValue)->Void) { self.inline = inline; self.value = value; self.data = data; self.start = start; self.end = end; self.onSave = onSave; _category = State(initialValue:value["category"].text); _kind = State(initialValue:value["kind"].text) }
     var body: some View {
         NavigationStack {
             Form {
@@ -540,7 +586,7 @@ struct SpendingTransactionEditor: View {
                             Button { category = option } label: { if option == cleanCategory { Label(option,systemImage:"checkmark") } else { Text(option) } }
                         }
                     } label: { Label("Choose a category",systemImage:"tag") }
-                    TextField("Category name",text:$category).textInputAutocapitalization(.words)
+                    TextField("Category name",text:$category).billsCapitalization(.words)
                     if cleanCategory.count > 80 { Text("Use 80 characters or fewer.").font(.caption).foregroundStyle(Theme.coral) }
                     Text("Choose a category or type your own. Your choice applies to this transaction and is kept when the bank syncs again.").font(.caption).foregroundStyle(.secondary)
                     Button("Use automatic category") { category = "" }
@@ -559,11 +605,11 @@ struct SpendingTransactionEditor: View {
                 Section {
                     AsyncAction(title:"Save changes") {
                         let next = try await store.json("api/bank/transaction",body:["id":value["id"].text,"revision":data["revision"].number,"category":cleanCategory,"kind":kind,"accountId":data["selectedAccountId"].text,"start":start,"end":end])
-                        onSave(next); dismiss()
+                        onSave(next); if !inline { dismiss() }
                     }.disabled(cleanCategory.count > 80)
                 }
-            }.navigationTitle("Edit transaction").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
-        }
+            }.navigationTitle("Edit transaction").billsTitleStyle()
+            .toolbar { if !inline { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } } }
+        }.billsSheetSize(!inline)
     }
 }

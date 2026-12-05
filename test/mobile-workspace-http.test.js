@@ -16,6 +16,7 @@ test('production HTTP boundaries isolate widget access and native edits survive 
   assert.equal((await call('/api/mobile/floor',{floor:950},viewer)).status,403);
   for(const file of ['mobile-history.js','mobile-workspace.js','mobile-widget.js','planning-workspace.js'])assert.equal((await call('/'+file)).status,404);
   const handoff=await call('/bank-link/complete?token=SHOULD_NOT_REFLECT&state=UNTRUSTED',null,'');assert.equal(handoff.status,200);assert.equal(handoff.headers.get('cache-control'),'no-store');assert.equal(handoff.headers.get('referrer-policy'),'no-referrer');const handoffHtml=await handoff.text();assert.match(handoffHtml,/billsos:\/\/bank-link-complete/);assert.ok(!handoffHtml.includes('SHOULD_NOT_REFLECT'));assert.ok(!handoffHtml.includes('UNTRUSTED'));assert.ok(!handoffHtml.includes('connected successfully'));
+  const macHandoff=await call('/bank-link/complete?platform=mac',null,'');assert.equal(macHandoff.status,200);assert.match(await macHandoff.text(),/billsos-mac:\/\/bank-link-complete/);const untrustedHandoff=await (await call('/bank-link/complete?platform=https://evil.invalid',null,'')).text();assert.match(untrustedHandoff,/href="billsos:\/\/bank-link-complete"/);assert.ok(!untrustedHandoff.includes('evil.invalid'));
   assert.equal((await call('/api/bank/overview',null,'')).status,401);
   assert.equal((await call('/api/bank/overview',null,viewer)).status,403);
   const bankSetup=await (await call('/api/bank/overview')).json();assert.equal(bankSetup.setupRequired,true);assert.equal(bankSetup.transactions.length,0);

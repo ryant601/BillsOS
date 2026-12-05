@@ -1,5 +1,11 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+private typealias AppearanceColor = NSColor
+#else
 import UIKit
+private typealias AppearanceColor = UIColor
+#endif
 
 enum AppAppearance: String, CaseIterable, Identifiable {
     case light, dark, system
@@ -12,13 +18,24 @@ enum AppAppearance: String, CaseIterable, Identifiable {
 enum Theme {
     static let navy = Color(red:0.035,green:0.075,blue:0.12)
     static let teal = Color(red:0.025,green:0.23,blue:0.21)
-    private static func adaptive(light: UIColor,dark: UIColor) -> Color {
-        Color(UIColor { traits in traits.userInterfaceStyle == .dark ? dark : light })
+    private static func rgba(_ r: CGFloat,_ g: CGFloat,_ b: CGFloat,_ a: CGFloat = 1) -> AppearanceColor {
+        #if os(macOS)
+        NSColor(srgbRed:r,green:g,blue:b,alpha:a)
+        #else
+        UIColor(red:r,green:g,blue:b,alpha:a)
+        #endif
     }
-    static let mint = adaptive(light:UIColor(red:0.015,green:0.37,blue:0.30,alpha:1),dark:UIColor(red:0.43,green:0.89,blue:0.72,alpha:1))
-    static let coral = adaptive(light:UIColor(red:0.66,green:0.22,blue:0.11,alpha:1),dark:UIColor(red:1,green:0.55,blue:0.40,alpha:1))
-    static let panel = adaptive(light:UIColor.white.withAlphaComponent(0.92),dark:UIColor.white.withAlphaComponent(0.07))
-    static let border = adaptive(light:UIColor(red:0.035,green:0.20,blue:0.18,alpha:0.13),dark:UIColor.white.withAlphaComponent(0.12))
+    private static func adaptive(light: AppearanceColor,dark: AppearanceColor) -> Color {
+        #if os(macOS)
+        Color(nsColor:NSColor(name:nil) { appearance in appearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua ? dark : light })
+        #else
+        Color(UIColor { traits in traits.userInterfaceStyle == .dark ? dark : light })
+        #endif
+    }
+    static let mint = adaptive(light:rgba(0.015,0.37,0.30),dark:rgba(0.43,0.89,0.72))
+    static let coral = adaptive(light:rgba(0.66,0.22,0.11),dark:rgba(1,0.55,0.40))
+    static let panel = adaptive(light:AppearanceColor.white.withAlphaComponent(0.92),dark:AppearanceColor.white.withAlphaComponent(0.07))
+    static let border = adaptive(light:rgba(0.035,0.20,0.18,0.13),dark:AppearanceColor.white.withAlphaComponent(0.12))
     static var background: some View { AppBackground() }
 }
 private struct AppBackground: View {

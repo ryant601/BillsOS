@@ -1,6 +1,10 @@
 import SwiftUI
 import UserNotifications
+#if os(macOS)
+import AppKit
+#else
 import UIKit
+#endif
 
 @MainActor final class NotificationRoute: ObservableObject {
     static let shared = NotificationRoute()
@@ -15,6 +19,7 @@ import UIKit
     }
 }
 
+#if os(iOS)
 final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
@@ -32,6 +37,7 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
     }
 }
 
+#endif
 enum NotificationSample: String, CaseIterable, Identifiable, Hashable {
     case today = "Today’s payments", tomorrow = "Tomorrow’s bills", cushion = "Cash cushion"
     var id: String { rawValue }
@@ -63,8 +69,11 @@ struct NotificationSettingsView: View {
     private var permissionLabel: String {
         switch permission {
         case .authorized: return "Allowed"
-        case .provisional, .ephemeral: return "Quiet delivery"
-        case .denied: return "Off in iPhone Settings"
+        case .provisional: return "Quiet delivery"
+        #if os(iOS)
+        case .ephemeral: return "Quiet delivery"
+        #endif
+        case .denied: return "Off in system settings"
         default: return "Not requested yet"
         }
     }
@@ -73,8 +82,8 @@ struct NotificationSettingsView: View {
             Theme.background
             Form {
                 Section("Calendar reminders") {
-                    Toggle("Remind me on this iPhone",isOn:$reminders)
-                    Text("Schedules tomorrow’s outflows and a cash-cushion alert from your latest calendar. Open BillsOS regularly: changes made elsewhere cannot update these reminders until this iPhone refreshes. These are local reminders; live push is not connected yet.").font(.footnote).foregroundStyle(.secondary)
+                    Toggle("Remind me on this device",isOn:$reminders)
+                    Text("Schedules tomorrow’s outflows and a cash-cushion alert from your latest calendar. Open BillsOS regularly: changes made elsewhere cannot update these reminders until this device refreshes. These are local reminders; live push is not connected yet.").font(.footnote).foregroundStyle(.secondary)
                     if reminders { Text("A successful refresh replaces the next 14 days of reminders. Notification text omits account names and amounts.").font(.caption) }
                 }
                 Section {
@@ -93,7 +102,7 @@ struct NotificationSettingsView: View {
                     } label: {
                         Label(sending ? "Scheduling…" : "Send preview in 10 seconds", systemImage:"bell.and.waves.left.and.right")
                     }.disabled(sending)
-                    Text("You can lock your phone or switch apps, then tap the notification to open Calendar. Focus and notification settings may silence it.").font(.footnote).foregroundStyle(.secondary)
+                    Text("You can switch apps, then tap the notification to open Calendar. Focus and notification settings may silence it.").font(.footnote).foregroundStyle(.secondary)
                     if let message { Text(message).font(.footnote) }
                     Button("Clear preview alerts", systemImage:"bell.slash") {
                         center.removePendingNotificationRequests(withIdentifiers:["billsos-preview"])
@@ -103,9 +112,13 @@ struct NotificationSettingsView: View {
                 }
                 Section("Permission") {
                     LabeledContent("Notifications", value:permissionLabel)
+                    #if os(iOS)
                     if let url = URL(string:UIApplication.openSettingsURLString) {
                         Link("Open iPhone Settings", destination:url)
                     }
+                    #else
+                    Text("Change permission in System Settings → Notifications → BillsOS.").font(.footnote)
+                    #endif
                 }
             }.scrollContentBackground(.hidden)
         }.navigationTitle("Notifications")
@@ -116,7 +129,7 @@ struct NotificationSettingsView: View {
                     do {
                         if await center.notificationSettings().authorizationStatus == .notDetermined { _ = try await center.requestAuthorization(options:[.alert,.sound]) }
                         await updatePermission()
-                        guard [.authorized,.provisional,.ephemeral].contains(permission) else { reminders = false; message = "Allow notifications in iPhone Settings first."; return }
+                        guard NotificationPermission.allowed(permission) else { reminders = false; message = "Allow notifications in system settings first."; return }
                         await PlanNotifications.refresh(snapshot:store.snapshot,floor:store.workspace["floor"].number)
                     } catch { reminders = false; message = error.localizedDescription }
                 } else { PlanNotifications.clear() }
@@ -137,8 +150,8 @@ struct NotificationSettingsView: View {
                 _ = try await center.requestAuthorization(options:[.alert, .sound])
             }
             await updatePermission()
-            guard permission == .authorized || permission == .provisional || permission == .ephemeral else {
-                message = "Allow BillsOS notifications in iPhone Settings, then try again."
+            guard NotificationPermission.allowed(permission) else {
+                message = "Allow BillsOS notifications in system settings, then try again."
                 return
             }
             let content = UNMutableNotificationContent()
@@ -170,7 +183,7 @@ struct NotificationSettingsView: View {
         guard UserDefaults.standard.bool(forKey:key), let snapshot else { return }
         suspended = false
         let center = UNUserNotificationCenter.current(),settings = await center.notificationSettings()
-        guard generation == version, !suspended, [.authorized,.provisional,.ephemeral].contains(settings.authorizationStatus) else { return }
+        guard generation == version, !suspended, NotificationPermission.allowed(settings.authorizationStatus) else { return }
         let requests = await center.pendingNotificationRequests()
         guard generation == version, !suspended else { return }
         center.removePendingNotificationRequests(withIdentifiers:requests.filter { $0.identifier.hasPrefix("billsos-plan-") }.map(\.identifier))
@@ -202,5 +215,17 @@ struct NotificationSettingsView: View {
         let parts = calendar.dateComponents([.timeZone,.year,.month,.day,.hour,.minute],from:fire)
         do { try await center.add(UNNotificationRequest(identifier:id,content:content,trigger:UNCalendarNotificationTrigger(dateMatching:parts,repeats:false))); if suspended { center.removePendingNotificationRequests(withIdentifiers:[id]) } }
         catch { /* The settings screen reports system permission; refresh retries scheduling. */ }
+    }
+}
+
+enum NotificationPermission {
+    static func allowed(_ status: UNAuthorizationStatus) -> Bool {
+        switch status {
+        case .authorized, .provisional: return true
+        #if os(iOS)
+        case .ephemeral: return true
+        #endif
+        default: return false
+        }
     }
 }

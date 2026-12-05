@@ -53,7 +53,7 @@ struct CashDetailSheet: View {
                         }
                     }.padding(20)
                 }.refreshable { await store.refresh() }
-            }.navigationTitle(selection.title).navigationBarTitleDisplayMode(.inline)
+            }.navigationTitle(selection.title).billsTitleStyle()
             .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { dismiss() } } }
         }.presentationDetents([.medium,.large]).presentationDragIndicator(.visible)
     }

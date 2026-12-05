@@ -62,7 +62,7 @@ struct DebtWorkspaceView: View {
                 }.refreshable { await load() }
             }.navigationTitle("Debt").searchable(text:$search,prompt:"Search accounts")
             .toolbar {
-                if section == "liabilities" { ToolbarItem(placement:.topBarTrailing) { Button { addLiability = true } label: { Label("Add liability",systemImage:"plus.circle") }.disabled(store.demo || store.snapshot?.viewOnly != false || liabilities == .null) } }
+                if section == "liabilities" { ToolbarItem(placement:.billsTrailing) { Button { addLiability = true } label: { Label("Add liability",systemImage:"plus.circle") }.disabled(store.demo || store.snapshot?.viewOnly != false || liabilities == .null) } }
             }
             .sheet(isPresented:$addLiability) { LiabilityEditor(item:.null,portfolio:$liabilities) }
             .task { await load() }
@@ -140,7 +140,7 @@ struct CardAccountView: View {
                 }
                 Text("Estimates use the recorded APR and scheduled payments, with no new purchases or fees assumed. Confirm issuer balances before paying.").font(.footnote).foregroundStyle(.secondary)
             }
-        }.navigationTitle(card["name"].text).navigationBarTitleDisplayMode(.inline)
+        }.navigationTitle(card["name"].text).billsTitleStyle()
         .sheet(isPresented:$editing) { CardBalanceEditor(card:card,revision:Int(portfolio["revision"].number)) { portfolio = $0 } }
         .refreshable { do { portfolio = try await store.json("api/credit-cards") } catch { store.error = error.localizedDescription } }
     }
@@ -189,7 +189,7 @@ struct LiabilityAccountView: View {
             }
             if let removalError { Section { Text(removalError).foregroundStyle(Theme.coral) } }
             Section { Button("Remove from tracking",role:.destructive) { confirmRemoval = true }.disabled(store.snapshot?.viewOnly != false) }
-        }.navigationTitle("Liability").navigationBarTitleDisplayMode(.inline)
+        }.navigationTitle("Liability").billsTitleStyle()
         .sheet(isPresented:$editing) { LiabilityEditor(item:item,portfolio:$portfolio) }
         .confirmationDialog("Remove from tracking? Existing calendar payments will stay in place.",isPresented:$confirmRemoval,titleVisibility:.visible) {
             Button("Remove from tracking",role:.destructive) {
@@ -259,7 +259,7 @@ struct LiabilityEditor: View {
                     value["balanceAsOf"] = Dates.iso(date); value["firstDate"] = Dates.iso(firstDate); value["linkedBillId"] = linkedBill; value["archived"] = archived
                     portfolio = try await store.json("api/liabilities",body:["revision":portfolio["revision"].number,"item":value]); dismiss()
                 }
-            }.navigationTitle(item == .null ? "Add liability" : "Edit liability").navigationBarTitleDisplayMode(.inline)
+            }.navigationTitle(item == .null ? "Add liability" : "Edit liability").billsTitleStyle()
             .environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
             .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
         }
@@ -317,7 +317,7 @@ struct LiabilityPaymentView: View {
                 }
             }
             if let message { Text(message).foregroundStyle(Theme.mint) }
-        }.navigationTitle("Plan liability payments").navigationBarTitleDisplayMode(.inline)
+        }.navigationTitle("Plan liability payments").billsTitleStyle()
         .environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
         .onChange(of:signature) { result = .null; message = nil }
     }
