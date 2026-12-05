@@ -4,6 +4,8 @@ import Combine
 
 private enum SessionVault {
     static let service = "BillsOS.session"
+    // Keychain IPC and authorization can block. Serialize it off the UI thread.
+    private static let queue = DispatchQueue(label: "com.billsos.session-vault", qos: .userInitiated)
     static var query: [String: Any] {
         var item: [String:Any] = [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:service,kSecAttrAccount as String:"railway-owner-session"]
         #if os(macOS)
@@ -11,7 +13,11 @@ private enum SessionVault {
         #endif
         return item
     }
-    static func read() -> String? { read(from:query) }
+    static func read() async -> String? {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: read(from: query)) }
+        }
+    }
     private static func read(from keyQuery: [String:Any]) -> String? {
         var request = keyQuery
         request[kSecReturnData as String] = true
@@ -20,7 +26,13 @@ private enum SessionVault {
         guard SecItemCopyMatching(request as CFDictionary, &value) == errSecSuccess, let data = value as? Data else { return nil }
         return String(data:data,encoding:.utf8)
     }
-    static func write(_ token: String) throws { try write(token,to:query) }
+    static func write(_ token: String) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async {
+                continuation.resume(with: Result { try write(token, to: query) })
+            }
+        }
+    }
     private static func write(_ token: String,to keyQuery: [String:Any]) throws {
         SecItemDelete(keyQuery as CFDictionary)
         var request = keyQuery
@@ -31,15 +43,31 @@ private enum SessionVault {
         let status = SecItemAdd(request as CFDictionary,nil)
         guard status == errSecSuccess else { throw APIError.message("Could not securely save your session (Keychain \(status)).") }
     }
-    static func clear() { SecItemDelete(query as CFDictionary) }
+    static func clear() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            queue.async {
+                SecItemDelete(query as CFDictionary)
+                continuation.resume()
+            }
+        }
+    }
     #if os(macOS) && DEBUG
-    static func verifyStorage() throws {
-        var probe = query
-        probe[kSecAttrService as String] = service+".self-test"
-        probe[kSecAttrAccount as String] = UUID().uuidString
-        defer { SecItemDelete(probe as CFDictionary) }
-        try write("synthetic-session-probe",to:probe)
-        guard read(from:probe) == "synthetic-session-probe" else { throw APIError.message("Mac Keychain session storage could not be verified.") }
+    static func verifyStorage() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async {
+                dispatchPrecondition(condition: .notOnQueue(.main))
+                continuation.resume(with: Result {
+                    var probe = query
+                    probe[kSecAttrService as String] = service + ".self-test"
+                    probe[kSecAttrAccount as String] = UUID().uuidString
+                    defer { SecItemDelete(probe as CFDictionary) }
+                    try write("synthetic-session-probe", to: probe)
+                    guard read(from: probe) == "synthetic-session-probe" else {
+                        throw APIError.message("Mac Keychain session storage could not be verified.")
+                    }
+                })
+            }
+        }
     }
     #endif
 }
@@ -52,7 +80,7 @@ enum APIError: LocalizedError {
 }
 @MainActor final class BillsStore: ObservableObject {
     #if os(macOS) && DEBUG
-    static func verifySessionStorage() throws { try SessionVault.verifyStorage() }
+    static func verifySessionStorage() async throws { try await SessionVault.verifyStorage() }
     #endif
     static let base = URL(string:"https://billsos-production.up.railway.app")!
     @Published var signedIn = false
@@ -79,20 +107,30 @@ enum APIError: LocalizedError {
         request.httpMethod = method
         request.httpBody = body
         request.setValue(contentType,forHTTPHeaderField:"Content-Type")
-        if let token = SessionVault.read() { request.setValue("billsos_session=\(token)",forHTTPHeaderField:"Cookie") }
+        if let token = await SessionVault.read() { request.setValue("billsos_session=\(token)",forHTTPHeaderField:"Cookie") }
+        try Task.checkCancellation()
         let (data,response) = try await session.data(for:request)
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw APIError.message("Could not reach BillsOS.") }
-        if http.statusCode == 401 { SessionVault.clear(); PlanNotifications.clear(); planning = .null; workspace = .null; signedIn = false; snapshot = nil; throw APIError.message("Please sign in again.") }
+        if http.statusCode == 401 {
+            PlanNotifications.clear()
+            planning = .null
+            workspace = .null
+            signedIn = false
+            snapshot = nil
+            await SessionVault.clear()
+            throw APIError.message("Please sign in again.")
+        }
         if !(200...399).contains(http.statusCode) {
             throw APIError.message((try? JSONDecoder().decode(APIMessage.self,from:data).error) ?? "BillsOS could not complete this request.")
         }
         return (data,http)
     }
     func restore() async {
-        guard SessionVault.read() != nil else { return }
+        guard !loading else { return }
         loading = true
         defer { loading = false }
+        guard await SessionVault.read() != nil else { return }
         do {
             let (data,_) = try await request("api/session")
             let info = try JSONDecoder().decode(SessionInfo.self,from:data)
@@ -111,7 +149,7 @@ enum APIError: LocalizedError {
             let (_,response) = try await request("login",method:"POST",body:body,contentType:"application/x-www-form-urlencoded")
             let fields = response.allHeaderFields.reduce(into:[String:String]()) { result,pair in result[String(describing:pair.key)] = String(describing:pair.value) }
             guard let cookie = HTTPCookie.cookies(withResponseHeaderFields:fields,for:Self.base).first(where:{$0.name == "billsos_session"}) else { throw APIError.message("Sign-in failed. Check your username and password.") }
-            try SessionVault.write(cookie.value)
+            try await SessionVault.write(cookie.value)
             let (data,_) = try await request("api/session")
             let info = try JSONDecoder().decode(SessionInfo.self,from:data)
             signedIn = info.authenticated
@@ -208,6 +246,7 @@ enum APIError: LocalizedError {
         loginSpendingSync = nil
         spendingSyncInProgress = false
         if !demo { _ = try? await request("logout",method:"POST") }
-        PlanNotifications.clear(); planning = .null; workspace = .null; SessionVault.clear(); snapshot = nil; signedIn = false; demo = false; error = nil; notice = nil
+        PlanNotifications.clear(); planning = .null; workspace = .null; snapshot = nil; signedIn = false; demo = false; error = nil; notice = nil
+        await SessionVault.clear()
     }
 }

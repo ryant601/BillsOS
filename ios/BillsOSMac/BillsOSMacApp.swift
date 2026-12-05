@@ -20,7 +20,7 @@ import UserNotifications
             .frame(minWidth:1000,minHeight:620)
             .task { if MacPreview.enabled {
                     #if DEBUG
-                    do { try BillsStore.verifySessionStorage(); FileHandle.standardOutput.write(Data("BillsOS Mac Keychain round-trip passed\n".utf8)) }
+                    do { try await BillsStore.verifySessionStorage(); FileHandle.standardOutput.write(Data("BillsOS Mac Keychain round-trip passed\n".utf8)) }
                     catch { preconditionFailure(error.localizedDescription) }
                     #endif
                     store.showDemo()
