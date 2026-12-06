@@ -19,7 +19,7 @@ private func spendingQuery(period: String,start: String,end: String,filter: Stri
     return "?"+(parts.percentEncodedQuery ?? "")
 }
 private enum SpendingStyle {
-    static let colors: [Color] = [Theme.mint,Theme.coral,.cyan,.purple,.yellow,.blue,.pink,.teal]
+    static let colors: [Color] = [Theme.positive,Theme.coral,.cyan,.purple,.yellow,.blue,.pink,.teal]
     static func color(_ index: Int) -> Color { colors[index % colors.count] }
     static func icon(_ category: String) -> String {
         let value = category.lowercased()
@@ -34,6 +34,7 @@ private enum SpendingStyle {
     }
 }
 struct SpendingView: View {
+    @Environment(\.theme) private var theme
     @EnvironmentObject private var store: BillsStore
     @Environment(\.scenePhase) private var phase
     @AppStorage("spending-period") private var period = SpendingPeriod.cycle.rawValue
@@ -70,12 +71,12 @@ struct SpendingView: View {
     private func dollars(_ value: JSONValue) -> Double { value.number/100 }
     var body: some View {
         ZStack {
-            Theme.background
+            AppBackground()
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:18) {
                     if !owner { welcome }
                     if let error { notice(error,icon:"exclamationmark.circle",color:Theme.coral) }
-                    if let message { notice(message,icon:"info.circle",color:Theme.mint) }
+                    if let message { notice(message,icon:"info.circle",color:theme.accent) }
                     if loading || store.spendingSyncInProgress { ProgressView("Updating spending…").frame(maxWidth:.infinity) }
                     if owner && data != .null {
                         if account != .null {
@@ -129,11 +130,11 @@ struct SpendingView: View {
 
     }
     private func notice(_ text: String,icon: String,color: Color) -> some View {
-        Label(text,systemImage:icon).font(.footnote).foregroundStyle(color).padding(16).frame(maxWidth:.infinity,alignment:.leading).background(Theme.panel,in:RoundedRectangle(cornerRadius:18))
+        Label(text,systemImage:icon).font(.footnote).foregroundStyle(color).padding(16).frame(maxWidth:.infinity,alignment:.leading).background(theme.panel,in:RoundedRectangle(cornerRadius:18))
     }
     private var welcome: some View {
         Panel {
-            Image(systemName:"cart.fill").font(.system(size:36)).foregroundStyle(Theme.mint)
+            Image(systemName:"cart.fill").font(.system(size:36)).foregroundStyle(theme.accent)
             Text("Everyday money, in focus.").font(.title.bold())
             Text(owner ? "See your spending between transfers, the places you visit, and what’s available for the days ahead." : "Sign in with the owner account to see your connected spending account.").foregroundStyle(.secondary)
             if owner { Button("Choose or connect an account",systemImage:"building.columns") { bankSettings = true }.buttonStyle(.borderedProminent) }
@@ -149,7 +150,7 @@ struct SpendingView: View {
             VStack(alignment:.leading,spacing:4) {
                 Text(account["authorized"].flag ? "Available in your spending account" : "Saved balance · disconnected").font(.subheadline).foregroundStyle(.secondary)
                 if account["availableCents"] != .null {
-                    Text(dollars(account["availableCents"]).dollars).font(.system(size:44,weight:.bold,design:.rounded)).foregroundStyle(Theme.mint).minimumScaleFactor(0.5).lineLimit(1)
+                    Text(dollars(account["availableCents"]).dollars).font(.system(size:44,weight:.bold,design:.rounded)).foregroundStyle(theme.accent).minimumScaleFactor(0.5).lineLimit(1)
                 } else { Text("Balance unavailable").font(.title2.bold()) }
                 if let date = Dates.timestamp(account["retrievedAt"].text) {
                     HStack(spacing:4) { Image(systemName:fresh ? "checkmark.circle" : "clock"); Text("Retrieved"); Text(date,style:.relative); Text("ago") }.font(.caption).foregroundStyle(.secondary)
@@ -179,11 +180,11 @@ struct SpendingView: View {
                     HStack {
                         VStack(alignment:.leading,spacing:3) {
                             Text("A daily guide until funding").font(.caption).foregroundStyle(.secondary)
-                            Text(guide.dollars+" / day").font(.title3.bold()).foregroundStyle(Theme.mint)
+                            Text(guide.dollars+" / day").font(.title3.bold()).foregroundStyle(theme.accent)
                         }
                         Spacer()
-                        Image(systemName:"info.circle").foregroundStyle(Theme.mint)
-                    }.padding(14).background(Theme.mint.opacity(0.09),in:RoundedRectangle(cornerRadius:16))
+                        Image(systemName:"info.circle").foregroundStyle(theme.accent)
+                    }.padding(14).background(theme.accent.opacity(0.09),in:RoundedRectangle(cornerRadius:16))
                 }.buttonStyle(.plain)
             } else if account["authorized"].flag && !fresh { Text("Sync for a recent balance before using a daily guide.").font(.caption).foregroundStyle(.secondary) }
         }
@@ -191,16 +192,16 @@ struct SpendingView: View {
     private var lastTransferCard: some View {
         VStack(alignment:.leading,spacing:10) {
             HStack {
-                Label(data["latestFunding"]["count"].number > 1 ? "Last transfer day" : "Last transfer received",systemImage:"arrow.down.circle.fill").font(.subheadline.bold()).foregroundStyle(Theme.mint)
+                Label(data["latestFunding"]["count"].number > 1 ? "Last transfer day" : "Last transfer received",systemImage:"arrow.down.circle.fill").font(.subheadline.bold()).foregroundStyle(theme.accent)
                 Spacer()
-                if data["latestFunding"] != .null { Text("Posted").font(.caption2.bold()).padding(.horizontal,8).padding(.vertical,4).background(Theme.mint.opacity(0.14),in:Capsule()) }
+                if data["latestFunding"] != .null { Text("Posted").font(.caption2.bold()).padding(.horizontal,8).padding(.vertical,4).background(theme.accent.opacity(0.14),in:Capsule()) }
             }
             if data["latestFunding"] != .null {
                 Text(SpendingFunding.postedDate(data["latestFunding"]["date"].text)).font(.title3.bold()).fixedSize(horizontal:false,vertical:true)
                 HStack(alignment:.firstTextBaseline) {
                     Text(dollars(data["latestFunding"]["count"].number > 1 ? data["latestFunding"]["totalCents"] : data["latestFunding"]["amountCents"]).dollars).font(.title2.bold()).monospacedDigit()
                     Spacer()
-                    Text(SpendingFunding.age(of:data["latestFunding"]["date"].text,today:data["today"].text.isEmpty ? Dates.today : data["today"].text)).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.mint)
+                    Text(SpendingFunding.age(of:data["latestFunding"]["date"].text,today:data["today"].text.isEmpty ? Dates.today : data["today"].text)).font(.subheadline.weight(.semibold)).foregroundStyle(theme.accent)
                 }
                 Text(data["latestFunding"]["count"].number > 1 ? "\(Int(data["latestFunding"]["count"].number)) transfers received on this date" : data["latestFunding"]["merchant"].text).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 Text("Latest incoming transfers · bank-posted date").font(.caption2).foregroundStyle(.secondary)
@@ -208,8 +209,8 @@ struct SpendingView: View {
                 Text("No posted incoming transfer in the imported history.").font(.subheadline).foregroundStyle(.secondary)
             }
         }.padding(16).frame(maxWidth:.infinity,alignment:.leading)
-        .background(Theme.mint.opacity(0.08),in:RoundedRectangle(cornerRadius:18))
-        .overlay(RoundedRectangle(cornerRadius:18).stroke(Theme.mint.opacity(0.25)))
+        .background(theme.accent.opacity(0.08),in:RoundedRectangle(cornerRadius:18))
+        .overlay(RoundedRectangle(cornerRadius:18).stroke(theme.accent.opacity(0.25)))
         .accessibilityElement(children:.combine)
     }
     private var periodPicker: some View {
@@ -242,7 +243,7 @@ struct SpendingView: View {
             }.buttonStyle(.plain)
             if data["insights"]["comparison"]["available"].flag {
                 let difference = dollars(data["insights"]["comparison"]["differenceCents"])
-                Label(abs(difference).dollars+(difference > 0 ? " more" : difference < 0 ? " less" : " change")+" than the previous period",systemImage:difference > 0 ? "arrow.up.right" : "arrow.down.right").font(.caption).foregroundStyle(difference > 0 ? Theme.coral : Theme.mint)
+                Label(abs(difference).dollars+(difference > 0 ? " more" : difference < 0 ? " less" : " change")+" than the previous period",systemImage:difference > 0 ? "arrow.up.right" : "arrow.down.right").font(.caption).foregroundStyle(difference > 0 ? Theme.coral : Theme.positive)
                 Text("Compared with "+Dates.label(data["insights"]["comparison"]["previousStart"].text)+" – "+Dates.label(data["insights"]["comparison"]["previousEnd"].text)).font(.caption2).foregroundStyle(.secondary)
             }
             HStack(spacing:12) {
@@ -262,7 +263,7 @@ struct SpendingView: View {
     }
     private func smallMetric(_ title: String,value: Double,icon: String,filter: String) -> some View {
         Button { drill = SpendingDrill(title:title,filter:filter) } label: {
-            VStack(alignment:.leading,spacing:8) { Label(title,systemImage:icon).font(.caption).foregroundStyle(.secondary); Text(value.dollars).font(.headline).monospacedDigit() }.frame(maxWidth:.infinity,alignment:.leading).padding(12).background(Theme.panel,in:RoundedRectangle(cornerRadius:14))
+            VStack(alignment:.leading,spacing:8) { Label(title,systemImage:icon).font(.caption).foregroundStyle(.secondary); Text(value.dollars).font(.headline).monospacedDigit() }.frame(maxWidth:.infinity,alignment:.leading).padding(12).background(theme.panel,in:RoundedRectangle(cornerRadius:14))
         }.buttonStyle(.plain)
     }
     private var categoriesCard: some View {
@@ -286,11 +287,11 @@ struct SpendingView: View {
     }
     private var dailyCard: some View {
         Panel {
-            HStack { Text("The rhythm of your spending").font(.headline); Spacer(); Image(systemName:"chart.bar.xaxis").foregroundStyle(Theme.mint) }
+            HStack { Text("The rhythm of your spending").font(.headline); Spacer(); Image(systemName:"chart.bar.xaxis").foregroundStyle(theme.accent) }
             Text("Posted purchases by day").font(.caption).foregroundStyle(.secondary)
             Chart(data["insights"]["daily"].list.indices,id:\.self) { i in
                 let point = data["insights"]["daily"].list[i]
-                BarMark(x:.value("Day",Dates.date(point["date"].text),unit:.day),y:.value("Purchases",dollars(point["amountCents"]))).foregroundStyle(Theme.mint.gradient).cornerRadius(3)
+                BarMark(x:.value("Day",Dates.date(point["date"].text),unit:.day),y:.value("Purchases",dollars(point["amountCents"]))).foregroundStyle(theme.accent.gradient).cornerRadius(3)
             }.frame(height:140).chartYAxis { AxisMarks(position:.leading) }.chartXAxis { AxisMarks(values:.automatic(desiredCount:4)) { _ in AxisValueLabel(format:.dateTime.month(.abbreviated).day()) } }
         }
     }
@@ -320,13 +321,13 @@ struct SpendingView: View {
         }
     }
     private var emptyActivity: some View {
-        Panel { Image(systemName:"sparkles").font(.title).foregroundStyle(Theme.mint); Text("Room for a fresh view").font(.headline); Text("No purchases in this window yet. Try another period or sync to check for new activity.").font(.subheadline).foregroundStyle(.secondary) }
+        Panel { Image(systemName:"sparkles").font(.title).foregroundStyle(theme.accent); Text("Room for a fresh view").font(.headline); Text("No purchases in this window yet. Try another period or sync to check for new activity.").font(.subheadline).foregroundStyle(.secondary) }
     }
     private var settingsSheet: some View {
         NavigationStack {
             List {
                 if let error { Section { Text(error).foregroundStyle(Theme.coral) } }
-                if let message { Section { Text(message).foregroundStyle(Theme.mint) } }
+                if let message { Section { Text(message).foregroundStyle(theme.accent) } }
                 if busy { ProgressView("Working…") }
                 Section("Daily guide") {
                     Picker("Keep a cushion",selection:$cushion) { ForEach([0.0,100,250,500,1000],id:\.self) { Text($0.dollars).tag($0) } }
@@ -393,7 +394,7 @@ struct SpendingView: View {
             ForEach(data["accounts"].list.indices,id:\.self) { i in
                 let a = data["accounts"].list[i]
                 Button { Task { await perform { data = try await store.json("api/bank/select",body:["accountId":a["id"].text,"revision":data["revision"].number]); await reload() } } } label: {
-                    HStack { VStack(alignment:.leading) { Text(a["name"].text); Text("••••\(a["mask"].text) · \(a["institution"].text)").font(.caption).foregroundStyle(.secondary) }; Spacer(); if a["id"] == data["selectedAccountId"] { Image(systemName:"checkmark.circle.fill").foregroundStyle(Theme.mint) } }
+                    HStack { VStack(alignment:.leading) { Text(a["name"].text); Text("••••\(a["mask"].text) · \(a["institution"].text)").font(.caption).foregroundStyle(.secondary) }; Spacer(); if a["id"] == data["selectedAccountId"] { Image(systemName:"checkmark.circle.fill").foregroundStyle(theme.accent) } }
                 }.disabled(busy || !a["authorized"].flag)
             }
             if account != .null {
@@ -459,13 +460,13 @@ private struct SpendingTransactionRow: View {
     let value: JSONValue
     var body: some View {
         HStack(spacing:12) {
-            Image(systemName:value["kind"].text == "transfer" ? "arrow.left.arrow.right" : SpendingStyle.icon(value["category"].text)).font(.subheadline).foregroundStyle(Theme.mint).frame(width:34,height:34).background(Theme.mint.opacity(0.1),in:Circle())
+            Image(systemName:value["kind"].text == "transfer" ? "arrow.left.arrow.right" : SpendingStyle.icon(value["category"].text)).font(.subheadline).foregroundStyle(Theme.positive).frame(width:34,height:34).background(Theme.positive.opacity(0.1),in:Circle())
             VStack(alignment:.leading,spacing:4) {
                 Text(value["merchant"].text).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
                 Text(Dates.label(value["date"].text)+" · "+(value["category"].text.capitalized+(value["pending"].flag ? " · Pending" : ""))).font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength:8)
-            Text((value["amountCents"].number < 0 ? "+" : "")+(abs(value["amountCents"].number)/100).dollars).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(value["amountCents"].number < 0 ? Theme.mint : .primary)
+            Text((value["amountCents"].number < 0 ? "+" : "")+(abs(value["amountCents"].number)/100).dollars).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(value["amountCents"].number < 0 ? Theme.positive : .primary)
         }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
     }
 }
@@ -498,7 +499,7 @@ private struct SpendingActivityView: View {
                         TableColumn("Date") { Text(Dates.label($0.value["date"].text)) }.width(min:100,ideal:120)
                         TableColumn("Merchant") { Text($0.value["merchant"].text) }.width(min:150,ideal:220)
                         TableColumn("Category") { Text($0.value["category"].text.capitalized) }.width(min:110,ideal:150)
-                        TableColumn("Amount") { Text(($0.value["amountCents"].number < 0 ? "+" : "−")+(abs($0.value["amountCents"].number)/100).dollars).monospacedDigit().foregroundStyle($0.value["amountCents"].number < 0 ? Theme.mint : .primary) }.width(100)
+                        TableColumn("Amount") { Text(($0.value["amountCents"].number < 0 ? "+" : "−")+(abs($0.value["amountCents"].number)/100).dollars).monospacedDigit().foregroundStyle($0.value["amountCents"].number < 0 ? Theme.positive : .primary) }.width(100)
                         TableColumn("Status") { Text($0.value["pending"].flag ? "Pending" : "Posted").foregroundStyle(.secondary) }.width(70)
                     }
                     if data["matchingTransactionCount"].number > 500 { Text("Showing the latest 500 matches. Narrow the search or dates for more.").font(.caption).padding(.horizontal) }

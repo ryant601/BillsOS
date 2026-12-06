@@ -73,6 +73,7 @@ private struct MovePreview {
 }
 
 struct MacWeekWorkspace: View {
+    @Environment(\.theme) private var theme
     @EnvironmentObject private var store: BillsStore
     @State private var selectedID: WeekPayment.ID?
     @State private var focusedDay: String?
@@ -145,7 +146,7 @@ struct MacWeekWorkspace: View {
                 inspector
                     .frame(minWidth: 250, idealWidth: 285, maxWidth: 410, maxHeight: .infinity, alignment: .top)
             }
-            .background(Theme.background)
+            .background(AppBackground())
             .navigationTitle("This Week")
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
@@ -216,7 +217,7 @@ struct MacWeekWorkspace: View {
             if activePreview != nil {
                 HStack(spacing: 16) {
                     Label("Current", systemImage: "line.horizontal.3").foregroundStyle(.secondary)
-                    Label("Proposed", systemImage: "line.diagonal").foregroundStyle(Theme.mint)
+                    Label("Proposed", systemImage: "line.diagonal").foregroundStyle(theme.accent)
                     Label("Lower than current", systemImage: "circle.fill").foregroundStyle(Theme.coral)
                 }
                 .font(.caption)
@@ -228,7 +229,7 @@ struct MacWeekWorkspace: View {
                     Text(point.current.dollars).monospacedDigit()
                     if let proposed = point.proposed {
                         Text("→").foregroundStyle(.secondary)
-                        Text(proposed.dollars).monospacedDigit().foregroundStyle(Theme.mint)
+                        Text(proposed.dollars).monospacedDigit().foregroundStyle(theme.accent)
                     }
                 }
                 .font(.caption)
@@ -245,16 +246,16 @@ struct MacWeekWorkspace: View {
             ForEach(points) { point in
                 LineMark(x: .value("Day", point.day), y: .value("Cash", point.current),
                          series: .value("Series", "Current"))
-                    .foregroundStyle(activePreview == nil ? Theme.mint : Color.secondary)
+                    .foregroundStyle(activePreview == nil ? theme.accent : Color.secondary)
                     .lineStyle(StrokeStyle(lineWidth: 2, dash: activePreview == nil ? [] : [5, 4]))
                 if let proposed = point.proposed {
                     LineMark(x: .value("Day", point.day), y: .value("Cash", proposed),
                              series: .value("Series", "Proposed"))
-                        .foregroundStyle(Theme.mint)
+                        .foregroundStyle(theme.accent)
                         .lineStyle(StrokeStyle(lineWidth: 3))
                     if abs(proposed - point.current) >= 0.005 {
                         PointMark(x: .value("Day", point.day), y: .value("Cash", proposed))
-                            .foregroundStyle(proposed > point.current ? Theme.mint : Theme.coral)
+                            .foregroundStyle(proposed > point.current ? Theme.positive : Theme.coral)
                             .symbolSize(18)
                     }
                 }

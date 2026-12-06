@@ -17,7 +17,7 @@ struct DebtWorkspaceView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Theme.background
+                AppBackground()
                 ScrollView {
                     VStack(alignment:.leading,spacing:20) {
                         StatusBanner()
@@ -79,6 +79,7 @@ struct DebtWorkspaceView: View {
     }
 }
 struct CardAccountSummary: View {
+    @Environment(\.theme) private var theme
     let card: JSONValue
     let estimate: JSONValue
     var showsChevron = true
@@ -87,7 +88,7 @@ struct CardAccountSummary: View {
             HStack { Text(card["name"].text).font(.headline); Spacer(); if showsChevron { Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(.secondary) } }
             if card["balance"] != .null { MetricLine(label:"Recorded balance",value:card["balance"].number) }
             else { Text("Add a confirmed balance").foregroundStyle(.secondary) }
-            if estimate["available"].flag { MetricLine(label:"Estimated today",value:estimate["current"].number).foregroundStyle(Theme.mint) }
+            if estimate["available"].flag { MetricLine(label:"Estimated today",value:estimate["current"].number).foregroundStyle(theme.accent) }
             else { Text("Estimate needs a dated balance and APR").font(.caption).foregroundStyle(.secondary) }
             HStack {
                 Text(card["apr"] == .null ? "APR needed" : "APR \(card["apr"].text)%")
@@ -102,12 +103,13 @@ struct CardAccountSummary: View {
     }
 }
 struct CreditUseView: View {
+    @Environment(\.theme) private var theme
     let balance: Double
     let limit: Double
     private var ratio: Double { limit > 0 ? balance/limit : 0 }
     var body: some View {
         VStack(alignment:.leading,spacing:6) {
-            ProgressView(value:min(1,max(0,ratio))).tint(Theme.mint)
+            ProgressView(value:min(1,max(0,ratio))).tint(theme.accent)
             Text(String(format:"%.1f%%",ratio*100)+" of recorded limit used").font(.caption).foregroundStyle(.secondary)
         }.accessibilityElement(children:.combine)
     }
@@ -266,6 +268,7 @@ struct LiabilityEditor: View {
     }
 }
 struct LiabilityPaymentView: View {
+    @Environment(\.theme) private var theme
     @EnvironmentObject private var store: BillsStore
     let item: JSONValue
     let revision: Int
@@ -316,7 +319,7 @@ struct LiabilityPaymentView: View {
                     }
                 }
             }
-            if let message { Text(message).foregroundStyle(Theme.mint) }
+            if let message { Text(message).foregroundStyle(theme.accent) }
         }.navigationTitle("Plan liability payments").billsTitleStyle()
         .environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
         .onChange(of:signature) { result = .null; message = nil }

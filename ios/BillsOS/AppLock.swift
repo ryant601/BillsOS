@@ -2,6 +2,7 @@ import SwiftUI
 import LocalAuthentication
 
 struct AppLockView<Content: View>: View {
+    @Environment(\.theme) private var theme
     @ViewBuilder let content: () -> Content
     @EnvironmentObject private var store: BillsStore
     @Environment(\.scenePhase) private var phase
@@ -14,9 +15,9 @@ struct AppLockView<Content: View>: View {
             if !enabled || unlocked || store.demo { unlockedContent }
             else {
                 ZStack {
-                    Theme.background.ignoresSafeArea()
+                    AppBackground().ignoresSafeArea()
                     VStack(spacing:24) {
-                        Image(systemName:"lock.shield").font(.system(size:48)).foregroundStyle(Theme.mint)
+                        Image(systemName:"lock.shield").font(.system(size:48)).foregroundStyle(theme.accent)
                         Text("BillsOS is locked").font(.title.bold())
                         Button("Unlock",systemImage:PlatformPrivacy.unlockIcon) { Task { await unlock() } }.buttonStyle(.borderedProminent).disabled(busy)
                         if let message { Text(message).font(.footnote).multilineTextAlignment(.center) }

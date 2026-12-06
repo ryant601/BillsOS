@@ -25,7 +25,7 @@ struct ForecastReportsView: View {
     }
     var body: some View {
         ZStack {
-            Theme.background
+            AppBackground()
             ScrollView {
                 VStack(alignment:.leading,spacing:20) {
                     Text("Your saved cash-flow plan, not bank-posted spending.").font(.subheadline).foregroundStyle(.secondary)
@@ -92,7 +92,7 @@ struct ForecastReportsView: View {
                         MetricLine(label:"Bills & expenses",value:month["expenses"].number)
                         MetricLine(label:"Transfers out",value:month["transferOut"].number)
                         MetricLine(label:"Ending cash",value:month["ending"].number)
-                        MetricLine(label:"Lowest cash",value:month["low"].number).foregroundStyle(month["low"].number < 0 ? Theme.coral : Theme.mint)
+                        MetricLine(label:"Lowest cash",value:month["low"].number).foregroundStyle(month["low"].number < 0 ? Theme.coral : Theme.positive)
                         Text("Low on \(Dates.label(month["lowDate"].text))").font(.caption).foregroundStyle(.secondary)
                         NavigationLink { ReportMonthItemsView(month:month) } label: { Label("View scheduled items",systemImage:"list.bullet") }
                     }.padding(.vertical,8)
@@ -125,6 +125,7 @@ struct ForecastReportsView: View {
     }
 }
 struct ForecastReportCharts: View {
+    @Environment(\.theme) private var theme
     let months: [JSONValue]
     var body: some View {
         Panel {
@@ -132,22 +133,22 @@ struct ForecastReportCharts: View {
             Chart {
                 ForEach(months.indices,id:\.self) { i in
                     let month = months[i], date = Dates.date(month["key"].text+"-01")
-                    BarMark(x:.value("Month",date,unit:.month),y:.value("Income",month["income"].number)).foregroundStyle(Theme.mint).position(by:.value("Series","Income"))
+                    BarMark(x:.value("Month",date,unit:.month),y:.value("Income",month["income"].number)).foregroundStyle(Theme.positive).position(by:.value("Series","Income"))
                     BarMark(x:.value("Month",date,unit:.month),y:.value("Outflow",month["outflow"].number)).foregroundStyle(Theme.coral).position(by:.value("Series","Outflow"))
                 }
             }.frame(height:180)
-            HStack { Text("Income").foregroundStyle(Theme.mint); Text("Outflow incl. transfers").foregroundStyle(Theme.coral) }.font(.caption)
+            HStack { Text("Income").foregroundStyle(Theme.positive); Text("Outflow incl. transfers").foregroundStyle(Theme.coral) }.font(.caption)
             Divider()
             Text("Projected cash").font(.headline)
             Chart {
                 ForEach(months.indices,id:\.self) { i in
                     let month = months[i], date = Dates.date(month["key"].text+"-01")
-                    LineMark(x:.value("Month",date),y:.value("Month-end cash",month["ending"].number)).foregroundStyle(Theme.mint)
-                    PointMark(x:.value("Month",date),y:.value("Month-end cash",month["ending"].number)).foregroundStyle(Theme.mint)
+                    LineMark(x:.value("Month",date),y:.value("Month-end cash",month["ending"].number)).foregroundStyle(theme.accent)
+                    PointMark(x:.value("Month",date),y:.value("Month-end cash",month["ending"].number)).foregroundStyle(theme.accent)
                     PointMark(x:.value("Month",date),y:.value("Lowest cash",month["low"].number)).foregroundStyle(Theme.coral)
                 }
             }.frame(height:160)
-            HStack { Text("Month end").foregroundStyle(Theme.mint); Text("Lowest day").foregroundStyle(Theme.coral) }.font(.caption)
+            HStack { Text("Month end").foregroundStyle(theme.accent); Text("Lowest day").foregroundStyle(Theme.coral) }.font(.caption)
         }
     }
 }

@@ -25,7 +25,7 @@ struct CashDetailSheet: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Theme.background
+                AppBackground()
                 ScrollView {
                     VStack(alignment:.leading,spacing:20) {
                         Panel {

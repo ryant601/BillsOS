@@ -40,7 +40,7 @@ struct PaydayPanel: View {
             Panel {
                 Label("Until next payday",systemImage:"banknote").font(.headline)
                 if payday["paydayToday"].flag {
-                    Text("Payday is today. Review today’s income and payments.").foregroundStyle(Theme.mint)
+                    Text("Payday is today. Review today’s income and payments.").foregroundStyle(Theme.positive)
                     Button("View today’s activity",systemImage:"chevron.right") { detail = CashDetailSelection(title:"Today’s activity",start:start,end:start,kind:.balance) }
                 } else {
                     Text(payday["nextDate"].text.isEmpty ? "Next payday is outside the forecast. Showing the next two weeks." : "Before \(Dates.label(payday["nextDate"].text))").font(.subheadline).foregroundStyle(.secondary)
@@ -48,7 +48,7 @@ struct PaydayPanel: View {
                     DetailMetricButton(label:"Scheduled outflows",value:summary.outflow) { detail = CashDetailSelection(title:"Scheduled outflows",start:start,end:end,kind:.outflow) }
                     if let low {
                         DetailMetricButton(label:"Lowest projected cash",value:low.ending) { detail = CashDetailSelection(title:"Lowest projected cash",start:start,end:low.date,kind:.balance) }
-                            .foregroundStyle(low.ending < 0 ? Theme.coral : Theme.mint)
+                            .foregroundStyle(low.ending < 0 ? Theme.coral : Theme.positive)
                         Text("Low on \(Dates.label(low.date)) · forecast, not a bank balance").font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -57,6 +57,7 @@ struct PaydayPanel: View {
     }
 }
 struct CashChart: View {
+    @Environment(\.theme) private var theme
     let days: [CashDay]
     var floor: Double = 950
     var body: some View {
@@ -65,7 +66,7 @@ struct CashChart: View {
                 Label("Cash outlook",systemImage:"chart.xyaxis.line").font(.headline)
                 Chart {
                     ForEach(days) { day in
-                        LineMark(x:.value("Day",Dates.date(day.date)),y:.value("Projected cash",day.ending)).foregroundStyle(Theme.mint)
+                        LineMark(x:.value("Day",Dates.date(day.date)),y:.value("Projected cash",day.ending)).foregroundStyle(theme.accent)
                     }
                     RuleMark(y:.value("Cushion",floor)).foregroundStyle(Theme.coral.opacity(0.7)).lineStyle(StrokeStyle(dash:[4]))
                 }.frame(height:170)
@@ -336,7 +337,7 @@ struct RecentChangesView: View {
                 VStack(alignment:.leading,spacing:8) {
                     Text(entry["label"].text).bold()
                     Text(Dates.timestamp(entry["at"].text)?.formatted(date:.abbreviated,time:.shortened) ?? entry["at"].text).font(.caption).foregroundStyle(.secondary)
-                    if entry["undone"].flag { Text("Undone").foregroundStyle(Theme.mint) }
+                    if entry["undone"].flag { Text("Undone").foregroundStyle(Theme.positive) }
                     else { AsyncAction(title:"Undo this change",disabled:store.snapshot?.viewOnly != false || store.saving != nil) { try await store.mutate("undo",values:["id":entry["id"].text]) } }
                 }
             }

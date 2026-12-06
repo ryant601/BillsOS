@@ -79,7 +79,7 @@ struct NotificationSettingsView: View {
     }
     var body: some View {
         ZStack {
-            Theme.background
+            AppBackground()
             Form {
                 Section("Calendar reminders") {
                     Toggle("Remind me on this device",isOn:$reminders)

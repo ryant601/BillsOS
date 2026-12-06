@@ -1,13 +1,13 @@
 import SwiftUI
 #if os(macOS)
 import AppKit
-private typealias AppearanceColor = NSColor
 #else
 import UIKit
-private typealias AppearanceColor = UIColor
 #endif
 
 enum AppAppearance: String, CaseIterable, Identifiable {
+    static let storageKey = "billsos-appearance"
+
     case light, dark, system
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
@@ -15,45 +15,176 @@ enum AppAppearance: String, CaseIterable, Identifiable {
         switch self { case .light: return .light; case .dark: return .dark; case .system: return nil }
     }
 }
-enum Theme {
-    static let navy = Color(red:0.035,green:0.075,blue:0.12)
-    static let teal = Color(red:0.025,green:0.23,blue:0.21)
-    private static func rgba(_ r: CGFloat,_ g: CGFloat,_ b: CGFloat,_ a: CGFloat = 1) -> AppearanceColor {
-        #if os(macOS)
-        NSColor(srgbRed:r,green:g,blue:b,alpha:a)
-        #else
-        UIColor(red:r,green:g,blue:b,alpha:a)
-        #endif
+
+enum AppPalette: String, CaseIterable, Identifiable {
+    static let storageKey = "billsos-palette"
+
+    case midnight, coastal, plum, sepia
+
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+
+    func colors(for scheme: ColorScheme) -> PaletteColors {
+        switch (self, scheme) {
+        case (.midnight, .dark): PaletteColors(start: 0x09131F, end: 0x063B36, accent: 0x6EE3B8, surface: 0xFFFFFF)
+        case (.midnight, _):     PaletteColors(start: 0xF7FAF9, end: 0xE3F2EC, accent: 0x045E4D, surface: 0xFFFFFF)
+        case (.coastal, .dark):  PaletteColors(start: 0x0D182A, end: 0x193654, accent: 0x94CAFF, surface: 0xCBEDFF)
+        case (.coastal, _):      PaletteColors(start: 0xF6FAFF, end: 0xDFECFC, accent: 0x21568E, surface: 0xF9FCFF)
+        case (.plum, .dark):     PaletteColors(start: 0x1D1427, end: 0x3C284C, accent: 0xDDB5FC, surface: 0xF4D6FF)
+        case (.plum, _):         PaletteColors(start: 0xFBF7FF, end: 0xEFE3F8, accent: 0x754094, surface: 0xFEFBFF)
+        case (.sepia, .dark):    PaletteColors(start: 0x1E1814, end: 0x413124, accent: 0xFFD396, surface: 0xFFE1AF)
+        case (.sepia, _):        PaletteColors(start: 0xFFF9EE, end: 0xF4E7D2, accent: 0x804C15, surface: 0xFFFCF5)
+        }
     }
-    private static func adaptive(light: AppearanceColor,dark: AppearanceColor) -> Color {
-        #if os(macOS)
-        Color(nsColor:NSColor(name:nil) { appearance in appearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua ? dark : light })
-        #else
-        Color(UIColor { traits in traits.userInterfaceStyle == .dark ? dark : light })
-        #endif
-    }
-    static let mint = adaptive(light:rgba(0.015,0.37,0.30),dark:rgba(0.43,0.89,0.72))
-    static let coral = adaptive(light:rgba(0.66,0.22,0.11),dark:rgba(1,0.55,0.40))
-    static let panel = adaptive(light:AppearanceColor.white.withAlphaComponent(0.92),dark:AppearanceColor.white.withAlphaComponent(0.07))
-    static let border = adaptive(light:rgba(0.035,0.20,0.18,0.13),dark:AppearanceColor.white.withAlphaComponent(0.12))
-    static var background: some View { AppBackground() }
 }
-private struct AppBackground: View {
+
+struct PaletteColors {
+    let start: UInt32
+    let end: UInt32
+    let accent: UInt32
+    let surface: UInt32
+
+    var gradient: LinearGradient {
+        LinearGradient(colors: [Color(rgb: start), Color(rgb: end)], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
+private extension Color {
+    init(rgb: UInt32, opacity: Double = 1) {
+        self.init(.sRGB, red: Double((rgb >> 16) & 255) / 255,
+                  green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255, opacity: opacity)
+    }
+
+    static func adaptive(light: UInt32, dark: UInt32, lightOpacity: Double = 1, darkOpacity: Double = 1) -> Color {
+        #if os(macOS)
+        func nativeColor(_ rgb: UInt32, alpha: Double) -> NSColor {
+            NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                    blue: CGFloat(rgb & 255) / 255, alpha: alpha)
+        }
+        let lightColor = nativeColor(light, alpha: lightOpacity)
+        let darkColor = nativeColor(dark, alpha: darkOpacity)
+        return Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? darkColor : lightColor
+        })
+        #else
+        func nativeColor(_ rgb: UInt32, alpha: Double) -> UIColor {
+            UIColor(red: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                    blue: CGFloat(rgb & 255) / 255, alpha: alpha)
+        }
+        let lightColor = nativeColor(light, alpha: lightOpacity)
+        let darkColor = nativeColor(dark, alpha: darkOpacity)
+        return Color(UIColor { traits in
+            traits.userInterfaceStyle == .dark ? darkColor : lightColor
+        })
+        #endif
+    }
+}
+
+struct Theme {
+    static let positive = Color.adaptive(light: 0x045E4D, dark: 0x6EE3B8)
+    static let coral = Color.adaptive(light: 0xA8381C, dark: 0xFF9B79)
+
+    let palette: AppPalette
+    let accent: Color
+    let panel: Color
+    let border: Color
+
+    init(palette: AppPalette) {
+        self.palette = palette
+        let light = palette.colors(for: .light)
+        let dark = palette.colors(for: .dark)
+        accent = .adaptive(light: light.accent, dark: dark.accent)
+        panel = .adaptive(light: light.surface, dark: dark.surface, lightOpacity: 0.92, darkOpacity: 0.07)
+        border = .adaptive(light: palette == .midnight ? 0x09332E : light.accent, dark: dark.surface,
+                           lightOpacity: 0.13, darkOpacity: 0.12)
+    }
+}
+
+private struct ThemeKey: EnvironmentKey {
+    static let defaultValue = Theme(palette: .midnight)
+}
+
+extension EnvironmentValues {
+    var theme: Theme {
+        get { self[ThemeKey.self] }
+        set { self[ThemeKey.self] = newValue }
+    }
+}
+
+struct AppBackground: View {
+    @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var scheme
+
     var body: some View {
-        let colors: [Color] = scheme == .dark ? [Theme.navy,Theme.teal] : [Color(red:0.97,green:0.98,blue:0.975),Color(red:0.89,green:0.95,blue:0.925)]
-        LinearGradient(colors:colors,startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea()
+        theme.palette.colors(for: scheme).gradient.ignoresSafeArea()
     }
 }
+
+struct AppAppearanceStyle: ViewModifier {
+    @AppStorage(AppAppearance.storageKey) private var appearance = AppAppearance.dark
+    @AppStorage(AppPalette.storageKey) private var palette = AppPalette.midnight
+
+    func body(content: Content) -> some View {
+        let theme = Theme(palette: palette)
+        content
+            .environment(\.theme, theme)
+            .tint(theme.accent)
+            .preferredColorScheme(appearance.colorScheme)
+    }
+}
+
 struct AppearancePicker: View {
-    @AppStorage("billsos-appearance") private var appearance = AppAppearance.dark.rawValue
+    @AppStorage(AppAppearance.storageKey) private var appearance = AppAppearance.dark
+    @AppStorage(AppPalette.storageKey) private var palette = AppPalette.midnight
+
     var body: some View {
         Section {
-            Label("Appearance",systemImage:"circle.lefthalf.filled")
-            Picker("Appearance",selection:$appearance) {
-                ForEach(AppAppearance.allCases) { Text($0.title).tag($0.rawValue) }
-            }.pickerStyle(.segmented)
-            .accessibilityHint("System follows your iPhone’s Light or Dark appearance.")
-        } footer: { Text("Choose a look, or follow your iPhone’s appearance.") }
+            Picker("Appearance", selection: $appearance) {
+                ForEach(AppAppearance.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityHint("System follows this device’s Light or Dark appearance.")
+        } header: {
+            Label("Appearance", systemImage: "circle.lefthalf.filled")
+        }
+
+        Section {
+            ForEach(AppPalette.allCases) { option in
+                Button { palette = option } label: {
+                    HStack(spacing: 10) {
+                        Text(option.title).foregroundStyle(.primary)
+                        Spacer(minLength: 6)
+                        PaletteSwatch(colors: option.colors(for: .light))
+                        PaletteSwatch(colors: option.colors(for: .dark))
+                        Image(systemName: "checkmark")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tint)
+                            .opacity(palette == option ? 1 : 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(palette == option ? [.isSelected] : [])
+            }
+        } header: {
+            Label("Color palette", systemImage: "paintpalette")
+        } footer: {
+            Text("Each palette includes a light and dark version.")
+        }
+    }
+}
+
+private struct PaletteSwatch: View {
+    let colors: PaletteColors
+
+    var body: some View {
+        Capsule()
+            .fill(colors.gradient)
+            .overlay(alignment: .trailing) {
+                Circle().fill(Color(rgb: colors.accent)).frame(width: 11, height: 11).padding(.trailing, 4)
+            }
+            .overlay(Capsule().strokeBorder(Color(rgb: colors.accent, opacity: 0.3)))
+            .frame(width: 30, height: 19)
+            .accessibilityHidden(true)
     }
 }

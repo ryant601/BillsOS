@@ -6,17 +6,14 @@ import UserNotifications
     @NSApplicationDelegateAdaptor(MacNotificationDelegate.self) private var delegate
     @StateObject private var store = BillsStore()
     @Environment(\.scenePhase) private var phase
-    @AppStorage("billsos-appearance") private var appearance = AppAppearance.dark.rawValue
     @AppStorage("billsos-app-lock") private var locked = false
     var body: some Scene {
         WindowGroup("BillsOS") {
             Group {
                 if store.signedIn { AppLockView { MacWorkspaceView() } }
-                else { LoginView().frame(maxWidth:620,maxHeight:.infinity).frame(maxWidth:.infinity,maxHeight:.infinity).background(Theme.background) }
+                else { LoginView().frame(maxWidth:620,maxHeight:.infinity).frame(maxWidth:.infinity,maxHeight:.infinity).background(AppBackground()) }
             }
             .environmentObject(store)
-            .preferredColorScheme((AppAppearance(rawValue:appearance) ?? .dark).colorScheme)
-            .tint(Theme.mint)
             .frame(minWidth:1000,minHeight:620)
             .task { if MacPreview.enabled {
                     #if DEBUG
@@ -33,7 +30,8 @@ import UserNotifications
                     NotificationRoute.shared.open(["destination":"calendar","date":date])
                 }
             }
-            .overlay { if locked && phase != .active { Theme.background.overlay(Text("BillsOS").font(.largeTitle.bold())) } }
+            .overlay { if locked && phase != .active { AppBackground().overlay(Text("BillsOS").font(.largeTitle.bold())) } }
+            .modifier(AppAppearanceStyle())
         }
         .defaultSize(width:1400,height:920)
         .commands {
@@ -44,7 +42,12 @@ import UserNotifications
                 Button("Refresh shared data") { Task { await store.refresh() } }.keyboardShortcut("r").disabled(!store.signedIn || store.demo)
             }
         }
-        Settings { MacSettingsView().environmentObject(store).frame(width:620,height:650).preferredColorScheme((AppAppearance(rawValue:appearance) ?? .dark).colorScheme) }
+        Settings {
+            MacSettingsView()
+                .environmentObject(store)
+                .frame(width: 620, height: 650)
+                .modifier(AppAppearanceStyle())
+        }
     }
 }
 final class MacNotificationDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
@@ -92,7 +95,7 @@ struct MacWorkspaceView: View {
                 case .reports: NavigationStack { ForecastReportsView() }
                 case .settings: MacSettingsView()
                 }
-            }.id(section).background(Theme.background)
+            }.id(section).background(AppBackground())
         }
         .navigationSplitViewStyle(.balanced)
         .onChange(of:route.tab) { _, tab in if tab == .calendar { section = .calendar }; if tab == .spending { section = .spending } }
@@ -114,7 +117,11 @@ struct MacSettingsView: View {
                     Text("Your Mac, iPhone and web app use the same saved plan. Bank connections and categories are shared; appearance and notification preferences are local to this device.").font(.caption).foregroundStyle(.secondary)
                 }
                 Section { Button(store.demo ? "Leave demo" : "Sign out",role:.destructive) { Task { await store.logout() } } }
-            }.formStyle(.grouped).navigationTitle("Settings")
+            }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .background { AppBackground() }
+            .navigationTitle("Settings")
         }
     }
 }

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct DebtPlannerView: View {
+    @Environment(\.theme) private var theme
     @EnvironmentObject private var store: BillsStore
     let bonus: Bool
     @AppStorage("bonus-gross") private var gross = ""
@@ -82,7 +83,7 @@ struct DebtPlannerView: View {
                     if signature == version { reviewed = payload; result = answer; message = nil }
                 }
                 if bonus { AsyncAction(title:"Save bonus inputs",disabled:store.demo || store.snapshot?.viewOnly != false) { try await saveDraft(input); message = "Bonus inputs saved across devices." } }
-                if let message { Text(message).font(.footnote).foregroundStyle(Theme.mint) }
+                if let message { Text(message).font(.footnote).foregroundStyle(theme.accent) }
             }
             if result != .null {
                 Section("Keep a named comparison") {
@@ -131,7 +132,7 @@ struct DebtPlannerView: View {
                 MoneyField(title:"Savings reserve ($)",value:$reserve)
                 MoneyField(title:"Keep in bill-pay cushion ($)",value:$cushion)
                 MetricLine(label:"Take-home",value:takeHome)
-                MetricLine(label:"Available for debt",value:debtBudget).foregroundStyle(debtBudget < 0 ? Theme.coral : Theme.mint)
+                MetricLine(label:"Available for debt",value:debtBudget).foregroundStyle(debtBudget < 0 ? Theme.coral : Theme.positive)
                 Toggle("Consider 2027 LMCC dues",isOn:$lmcc)
                 Toggle("Funding already on calendar",isOn:$scheduled)
                 Text("Home renovations and savings stay outside the bill-pay forecast. Only the debt budget and any bill-pay cushion enter it. Balances are estimated on your payout date.").font(.footnote).foregroundStyle(.secondary)
@@ -194,11 +195,11 @@ struct DebtScenarioCard: View {
     var body: some View {
         Section(title) {
             MetricLine(label:"Debt payments added",value:plan["deployed"].number)
-            MetricLine(label:"Potential monthly outflow freed",value:plan["monthlyRelief"].number).foregroundStyle(Theme.mint)
+            MetricLine(label:"Potential monthly outflow freed",value:plan["monthlyRelief"].number).foregroundStyle(Theme.positive)
             MetricLine(label:"Estimated interest saved",value:baseline["interest"].number-plan["interest"].number)
             MetricLine(label:"Remaining debt at forecast end",value:plan["remaining"].number)
             MetricLine(label:"Lowest projected cash",value:plan["lowest"].number)
-            Text("Low on \(Dates.label(plan["lowestDate"].text)) · \(plan["safe"].flag ? "Meets cash floor" : "Below cash floor")").font(.footnote).foregroundStyle(plan["safe"].flag ? Theme.mint : Theme.coral)
+            Text("Low on \(Dates.label(plan["lowestDate"].text)) · \(plan["safe"].flag ? "Meets cash floor" : "Below cash floor")").font(.footnote).foregroundStyle(plan["safe"].flag ? Theme.positive : Theme.coral)
             if plan["temporaryRelief"].number > 0 { Text("Includes \(plan["temporaryRelief"].number.dollars)/month in temporary LMCC relief.").font(.footnote) }
             DisclosureGroup("Estimated balances on deployment date") {
                 ForEach(plan["atDeployment"].list.indices,id:\.self) { i in

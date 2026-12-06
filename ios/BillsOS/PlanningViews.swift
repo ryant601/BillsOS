@@ -2,6 +2,7 @@ import SwiftUI
 import Charts
 
 struct PlanningHomePanel: View {
+    @Environment(\.theme) private var theme
     @EnvironmentObject private var store: BillsStore
     var body: some View {
         if store.planning != .null {
@@ -11,7 +12,7 @@ struct PlanningHomePanel: View {
                 if current != .null {
                     NavigationLink { PaycheckPlanView() } label: {
                         VStack(alignment:.leading,spacing:6) {
-                            Text(current["headroom"].number.dollars).font(.title.bold()).foregroundStyle(Theme.mint)
+                            Text(current["headroom"].number.dollars).font(.title.bold()).foregroundStyle(theme.accent)
                             Text("Projected flexibility through \(Dates.label(current["end"].text))").font(.subheadline)
                         }
                     }.buttonStyle(.plain)
@@ -63,7 +64,7 @@ struct PaycheckSection: View {
     var body: some View {
         Section(value["label"].text) {
             Text("\(Dates.label(value["start"].text)) – \(Dates.label(value["end"].text))").font(.subheadline)
-            Text(value["shortfall"].number > 0 ? "Review your cushion" : "Scheduled outflows covered").font(.headline).foregroundStyle(value["shortfall"].number > 0 ? Theme.coral : Theme.mint)
+            Text(value["shortfall"].number > 0 ? "Review your cushion" : "Scheduled outflows covered").font(.headline).foregroundStyle(value["shortfall"].number > 0 ? Theme.coral : Theme.positive)
             MetricLine(label:"Projected flexibility",value:value["headroom"].number)
             MetricLine(label:"Opening forecast",value:value["opening"].number)
             MetricLine(label:"Scheduled income",value:value["income"].number)
@@ -92,6 +93,7 @@ struct PlanningPaymentLink: View {
     }
 }
 struct BreathingRoomView: View {
+    @Environment(\.theme) private var theme
     @EnvironmentObject private var store: BillsStore
     private var months: [JSONValue] { store.planning["months"].list }
     var body: some View {
@@ -99,7 +101,7 @@ struct BreathingRoomView: View {
             Section {
                 Text("Watch your scheduled commitments change").font(.headline)
                 Chart(Array(months.enumerated()),id:\.offset) { _,m in
-                    BarMark(x:.value("Month",Dates.date(m["month"].text+"-01")),y:.value("Recurring commitments",m["committed"].number)).foregroundStyle(Theme.mint)
+                    BarMark(x:.value("Month",Dates.date(m["month"].text+"-01")),y:.value("Recurring commitments",m["committed"].number)).foregroundStyle(theme.accent)
                 }.frame(height:190).chartXAxis { AxisMarks(values:.automatic(desiredCount:4)) { _ in AxisValueLabel(format:.dateTime.month(.abbreviated).year(.twoDigits)) } }
                 Text("Recurring calendar outflows, including spending-account funding and linked splits. These are scheduled commitments, not a prediction of all spending.").font(.footnote).foregroundStyle(.secondary)
             }
@@ -130,6 +132,7 @@ struct BreathingRoomView: View {
     }
 }
 struct SavingsPocketsView: View {
+    @Environment(\.theme) private var theme
     @EnvironmentObject private var store: BillsStore
     @State private var selected: SourceSelection?
     var body: some View {
@@ -142,7 +145,7 @@ struct SavingsPocketsView: View {
             ForEach(store.planning["pockets"].list.indices,id:\.self) { i in
                 let p = store.planning["pockets"].list[i]
                 Section(p["name"].text) {
-                    ProgressView(value:min(p["balance"].number,max(1,p["target"].number)),total:max(1,p["target"].number)).tint(Theme.mint)
+                    ProgressView(value:min(p["balance"].number,max(1,p["target"].number)),total:max(1,p["target"].number)).tint(theme.accent)
                     MetricLine(label:"Earmarked",value:p["balance"].number)
                     MetricLine(label:"Target",value:p["target"].number)
                     Text("\(p["location"].text == "bill-pay" ? "In bill-pay" : "External savings") · by \(Dates.label(p["targetDate"].text))").font(.caption)
@@ -197,6 +200,7 @@ struct PocketEditor: View {
     }
 }
 struct WeeklyReviewView: View {
+    @Environment(\.theme) private var theme
     @EnvironmentObject private var store: BillsStore
     @State private var balance = ""
     @State private var checkedBalance = false
@@ -210,7 +214,7 @@ struct WeeklyReviewView: View {
                 Text("A short check for the week of \(Dates.label(week["start"].text))").font(.headline)
                 let previous = week["lastReview"]
                 if previous != .null {
-                    Text("Last reviewed \(Dates.label(previous["date"].text))").foregroundStyle(Theme.mint)
+                    Text("Last reviewed \(Dates.label(previous["date"].text))").foregroundStyle(theme.accent)
                     if previous["calendarRevision"] != store.planning["calendarRevision"] { Text("Your calendar has changed since that review.").font(.caption) }
                 }
             }
@@ -233,7 +237,7 @@ struct WeeklyReviewView: View {
                 AsyncAction(title:"Mark week reviewed",disabled:!checkedBalance || !checkedPayments || !checkedOutlook || Double(balance) == nil || store.snapshot?.viewOnly != false) {
                     try await store.plan("review",values:["balance":Double(balance) ?? 0,"balanceChecked":checkedBalance,"paymentsChecked":checkedPayments,"outlookChecked":checkedOutlook]); message = "Week reviewed. Balance check recorded; forecast unchanged."
                 }
-                if let message { Text(message).foregroundStyle(Theme.mint) }
+                if let message { Text(message).foregroundStyle(theme.accent) }
             }
             Section("Recent balance checks") {
                 ForEach(Array(store.planning["reviews"].list.suffix(8).reversed().enumerated()),id:\.offset) { _,r in
@@ -266,7 +270,7 @@ struct SavedScenariosView: View {
                                 VStack(alignment:.leading,spacing:14) {
                                     Text(s["name"].text).font(.headline)
                                     Text(String(s["at"].text.prefix(10))).font(.caption)
-                                    Text("Potential monthly relief").font(.caption); Text(p["monthlyRelief"].number.dollars).font(.title.bold()).foregroundStyle(Theme.mint)
+                                    Text("Potential monthly relief").font(.caption); Text(p["monthlyRelief"].number.dollars).font(.title.bold()).foregroundStyle(Theme.positive)
                                     MetricLine(label:"Interest saved",value:s["interestSaved"].number)
                                     MetricLine(label:"Debt remaining",value:p["remaining"].number)
                                     MetricLine(label:"Cash low",value:p["lowest"].number)
