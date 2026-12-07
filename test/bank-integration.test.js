@@ -183,3 +183,72 @@ test('login refresh preserves stored activity and backs off after a bank error',
  const noSelection = harness(() => { throw Error('Unexpected provider call'); }, { ...data, selectedAccountId: null });
  assert.equal((await noSelection.request('sync-on-login', {})).value.changed, false);
 });
+
+test('income deposits have their own totals and filters while refunds, transfers and purchases retain their meaning', () => {
+ const data = ledger.applySync(fixture(), connection, update([
+  tx('payout', -125, {personal_finance_category:{primary:'INCOME'}}),
+  tx('pending-income', -50, {pending:true, personal_finance_category:{primary:'INCOME'}}),
+  tx('refund', -12),
+  tx('funding', -2000, {personal_finance_category:{primary:'TRANSFER_IN'}}),
+  tx('purchase', 30),
+ ]), [account], '2026-12-04T15:00:00Z');
+ const config = {configured:true,environment:'sandbox'}, query = {start:'2026-12-01',end:'2026-12-04'};
+ const overview = ledger.present(data, config, query);
+ assert.equal(overview.totals.incomeCents, 12500);
+ assert.equal(overview.totals.creditsCents, 1200);
+ assert.equal(overview.totals.transfersInCents, 200000);
+ assert.equal(overview.totals.postedSpendingCents, 3000);
+ assert.equal(overview.latestFunding.amountCents, 200000);
+ assert.deepEqual(overview.incomeCategories, [{name:'Income',amountCents:12500}]);
+ assert.deepEqual(ledger.present(data, config, {...query,filter:'income'}).transactions.map(t => t.merchant), ['Sample merchant']);
+ assert.equal(ledger.present(data, config, {...query,filter:'income'}).transactions[0].id.endsWith(':payout'), true);
+ assert.equal(ledger.present(data, config, {...query,filter:'credits'}).transactions[0].id.endsWith(':refund'), true);
+});
+
+test('owners can reclassify a refund or transfer as delivery income and retain custom income categories through bank sync', async () => {
+ const initial = ledger.applySync(fixture(), connection, update([
+  tx('payout', -90, {personal_finance_category:{primary:'TRANSFER_IN'}}),
+  tx('purchase', 10),
+ ]), [account], '2026-12-04T15:00:00Z');
+ const h = harness(link, initial), payout = initial.transactions[0];
+ let result = await h.request('transaction', {
+  id:payout.id, revision:initial.revision, category:'Delivery income', kind:'income',
+  start:'2026-12-01', end:'2026-12-04',
+ });
+ assert.equal(result.code, 200);
+ assert.equal(result.value.transactions.find(t => t.id === payout.id).kind, 'income');
+ assert.equal(result.value.totals.incomeCents, 9000);
+ assert.equal(result.value.totals.transfersInCents, 0);
+ assert.equal(result.value.latestFunding, null);
+ assert.ok(result.value.categoryChoices.includes('Delivery income'));
+ const refreshed = ledger.applySync(h.read(), connection, update([], [
+  tx('payout', -90, {personal_finance_category:{primary:'TRANSFER_IN'}}),
+ ]), [account], '2026-12-04T16:00:00Z');
+ assert.equal(ledger.transactionKind(refreshed.transactions[0]), 'income');
+ assert.equal(refreshed.transactions[0].userCategory, 'Delivery income');
+ const custom = await h.request('transaction', {
+  id:payout.id, revision:h.read().revision, category:'Shipt tips', kind:'income',
+  start:'2026-12-01', end:'2026-12-04',
+ });
+ assert.equal(custom.code, 200);
+ assert.deepEqual(custom.value.incomeCategories, [{name:'Shipt tips',amountCents:9000}]);
+ const rejected = await h.request('transaction', {
+  id:initial.transactions[1].id, revision:h.read().revision, category:'Delivery income', kind:'income',
+ });
+ assert.equal(rejected.code, 400);
+ assert.equal(ledger.transactionKind(h.read().transactions[1]), 'expense');
+ // Explicit refunds override the provider's income inference.
+ assert.equal(ledger.transactionKind({amountCents:-10,providerCategory:'INCOME',userKind:'credit'}), 'credit');
+});
+
+test('income classification follows a pending deposit into its posted replacement', () => {
+ let data = ledger.applySync(fixture(), connection, update([tx('pending', -80, {pending:true})]), [account], '2026-12-04T15:00:00Z');
+ data.transactions[0].userCategory = 'Delivery income';
+ data.transactions[0].userKind = 'income';
+ data = ledger.applySync(data, connection, update([tx('posted', -80, {pending_transaction_id:'pending'})]), [account], '2026-12-04T16:00:00Z');
+ const overview = ledger.present(data, {configured:true,environment:'sandbox'}, {start:'2026-12-01',end:'2026-12-04',filter:'income'});
+ assert.equal(overview.transactions.length, 1);
+ assert.equal(overview.transactions[0].category, 'Delivery income');
+ assert.equal(overview.totals.incomeCents, 8000);
+ assert.equal(overview.totals.creditsCents, 0);
+});

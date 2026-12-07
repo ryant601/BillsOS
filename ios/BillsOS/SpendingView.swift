@@ -23,6 +23,7 @@ private enum SpendingStyle {
     static func color(_ index: Int) -> Color { colors[index % colors.count] }
     static func icon(_ category: String) -> String {
         let value = category.lowercased()
+        if value.contains("income") { return "banknote" }
         if value.contains("grocer") { return "basket" }
         if value.contains("dining") || value.contains("food") { return "fork.knife" }
         if value.contains("coffee") { return "cup.and.saucer" }
@@ -249,6 +250,20 @@ struct SpendingView: View {
             HStack(spacing:12) {
                 smallMetric("Pending purchases",value:dollars(data["totals"]["pendingSpendingCents"]),icon:"clock",filter:"pending")
                 smallMetric("Credits & refunds",value:dollars(data["totals"]["creditsCents"]),icon:"arrow.uturn.backward",filter:"credits")
+            }
+            smallMetric("Income",value:dollars(data["totals"]["incomeCents"]),icon:"banknote",filter:"income")
+            ForEach(data["incomeCategories"].list.indices,id:\.self) { index in
+                let entry = data["incomeCategories"].list[index]
+                Button {
+                    drill = SpendingDrill(title:entry["name"].text,filter:"income",category:entry["name"].text)
+                } label: {
+                    HStack {
+                        Text(entry["name"].text)
+                        Spacer()
+                        Text(dollars(entry["amountCents"]).dollars).monospacedDigit()
+                        Image(systemName:"chevron.right").font(.caption)
+                    }.font(.subheadline)
+                }.buttonStyle(.plain)
             }
             if period == "cycle" {
                 if data["funding"] != .null {
@@ -493,6 +508,9 @@ private struct SpendingActivityView: View {
             HSplitView {
                 VStack(alignment:.leading,spacing:12) {
                     HStack { Text(Dates.label(start)+" – "+Dates.label(end)); Spacer(); Text("\(Int(data["matchingTransactionCount"].number)) items") }.font(.caption).foregroundStyle(.secondary).padding(.horizontal)
+                    if request.filter == "all" && request.category.isEmpty && request.merchant.isEmpty {
+                        activityFilter.padding(.horizontal)
+                    }
                     if loading { ProgressView() }
                     if let error { Text(error).foregroundStyle(Theme.coral) }
                     Table(rows.map { SpendingTableRow(value:$0) },selection:$selectedRow) {
@@ -518,7 +536,7 @@ private struct SpendingActivityView: View {
                 Section {
                     Text(Dates.label(start)+" – "+Dates.label(end)).font(.caption).foregroundStyle(.secondary)
                     if request.filter == "all" && request.category.isEmpty && request.merchant.isEmpty {
-                        Picker("Activity",selection:$filter) { Text("All").tag("all"); Text("Purchases").tag("purchases"); Text("Pending").tag("pending"); Text("Transfers").tag("transfers"); Text("Credits").tag("credits") }.pickerStyle(.menu)
+                        activityFilter
                     }
                     Text("\(Int(data["matchingTransactionCount"].number)) matching items").font(.caption).foregroundStyle(.secondary)
                     Text("Tap a transaction or swipe left to change its category.").font(.caption).foregroundStyle(.secondary)
@@ -542,6 +560,16 @@ private struct SpendingActivityView: View {
             .sheet(item:$selected) { SpendingTransactionEditor(value:$0.value,data:data,start:start,end:end) { _ in Task { await load() } } }
             #endif
         }
+    }
+    private var activityFilter: some View {
+        Picker("Activity",selection:$filter) {
+            Text("All").tag("all")
+            Text("Purchases").tag("purchases")
+            Text("Pending").tag("pending")
+            Text("Income").tag("income")
+            Text("Transfers").tag("transfers")
+            Text("Credits & refunds").tag("credits")
+        }.pickerStyle(.menu)
     }
     @MainActor private func load() async {
         generation += 1; let version = generation; loading = true
@@ -570,8 +598,9 @@ struct SpendingTransactionEditor: View {
     @State private var kind: String
     private var cleanCategory: String { category.trimmingCharacters(in:.whitespacesAndNewlines) }
     private var categories: [String] {
-        let common = ["Fuel","Groceries","Dining","Coffee","Shopping","Household","Home","Personal care","Transportation","Entertainment","Travel","Health","Gifts","Kids & activities","Bills & utilities","Uncategorized"]
-        return Array(Set(common+data["categories"].list.map { $0["name"].text }+[value["category"].text])).filter { !$0.isEmpty }.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        let income = value["amountCents"].number < 0 ? ["Income","Delivery income"] : []
+        let common = income+["Fuel","Groceries","Dining","Coffee","Shopping","Household","Home","Personal care","Transportation","Entertainment","Travel","Health","Gifts","Kids & activities","Bills & utilities","Uncategorized"]
+        return Array(Set(common+data["categories"].list.map { $0["name"].text }+data["categoryChoices"].list.map(\.text)+[value["category"].text])).filter { !$0.isEmpty }.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
     init(value: JSONValue,data: JSONValue,start: String,end: String,inline: Bool = false,onSave: @escaping (JSONValue)->Void) { self.inline = inline; self.value = value; self.data = data; self.start = start; self.end = end; self.onSave = onSave; _category = State(initialValue:value["category"].text); _kind = State(initialValue:value["kind"].text) }
     var body: some View {
@@ -583,6 +612,17 @@ struct SpendingTransactionEditor: View {
                     Text(SpendingFunding.postedDate(value["date"].text)).font(.subheadline)
                     if value["pending"].flag { Label("Pending",systemImage:"clock").font(.caption) }
                     if !value["description"].text.isEmpty { Text(value["description"].text).font(.caption).foregroundStyle(.secondary) }
+                }
+                Section("Transaction type") {
+                    Picker("Count as",selection:$kind) {
+                        if value["amountCents"].number >= 0 { Text("Spending").tag("expense") }
+                        Text("Transfer").tag("transfer")
+                        if value["amountCents"].number < 0 { Text("Income").tag("income") }
+                        if value["amountCents"].number <= 0 { Text("Credit / refund").tag("credit") }
+                    }
+                    if kind == "income" {
+                        Text("Counts toward income for this period. Choose Delivery income or enter a category name below.").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 Section("Category") {
                     Menu {
@@ -597,22 +637,17 @@ struct SpendingTransactionEditor: View {
                     if cleanCategory.isEmpty { Text("The automatic category will be used when you save.").font(.caption).foregroundStyle(.secondary) }
                 }
                 Section {
-                    DisclosureGroup("Transaction type") {
-                        Picker("Count as",selection:$kind) {
-                            if value["amountCents"].number >= 0 { Text("Spending").tag("expense") }
-                            Text("Transfer").tag("transfer")
-                            if value["amountCents"].number <= 0 { Text("Credit / refund").tag("credit") }
-                        }
-                        Text("Transfers stay out of purchase totals. Changing a category does not move money or change the bank amount.").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Section {
                     AsyncAction(title:"Save changes") {
                         let next = try await store.json("api/bank/transaction",body:["id":value["id"].text,"revision":data["revision"].number,"category":cleanCategory,"kind":kind,"accountId":data["selectedAccountId"].text,"start":start,"end":end])
                         onSave(next); if !inline { dismiss() }
                     }.disabled(cleanCategory.count > 80)
                 }
             }.navigationTitle("Edit transaction").billsTitleStyle()
+            .onChange(of:category) { _, next in
+                if value["amountCents"].number < 0 && ["income","delivery income"].contains(next.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()) {
+                    kind = "income"
+                }
+            }
             .toolbar { if !inline { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } } }
         }.billsSheetSize(!inline)
     }
