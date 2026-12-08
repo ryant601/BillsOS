@@ -836,3 +836,131 @@ struct SpendingTransactionEditor: View {
         if !inline { dismiss() }
     }
 }
+
+#if os(iOS)
+struct BillsCalendarAccountCard: View {
+    @EnvironmentObject private var store: BillsStore
+    let refreshRevision: Int
+    @State private var bankData: JSONValue = .null
+    @State private var bankError: String?
+    @State private var loadingBank = false
+    @State private var showHistory = false
+
+    private var canViewBillsAccount: Bool {
+        store.signedIn && !store.demo && store.snapshot?.viewOnly == false
+    }
+
+    private var billsAccount: JSONValue {
+        let matches = bankData["accounts"].list.filter { $0["mask"].text == "6189" && $0["authorized"].flag }
+        return matches.count == 1 ? matches[0] : .null
+    }
+    private var bankConnection: JSONValue {
+        bankData["connections"].list.first { $0["id"] == billsAccount["connectionId"] } ?? .null
+    }
+
+    var body: some View {
+        Panel {
+            HStack {
+                Text("Bills account ••••6189").font(.headline)
+                Spacer()
+                if loadingBank { ProgressView().controlSize(.small) }
+                if ["connected","awaiting_sync","refresh_failed"].contains(bankConnection["status"].text) {
+                    Button {
+                        Task { await loadBank(sync:true) }
+                    } label: {
+                        Label("Sync bills account",systemImage:"arrow.clockwise").labelStyle(.iconOnly)
+                    }.buttonStyle(.borderless).disabled(loadingBank)
+                }
+            }
+            if billsAccount != .null {
+                let current = billsAccount["currentCents"]
+                let available = billsAccount["availableCents"]
+                if current != .null || available != .null {
+                    Text(((current == .null ? available : current).number / 100).dollars)
+                        .font(.title3.bold()).monospacedDigit()
+                    Text(current == .null ? "Available bank balance" : "Current bank balance")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("Balance unavailable").font(.caption).foregroundStyle(.secondary)
+                }
+                if let date = Dates.timestamp(billsAccount["retrievedAt"].text) {
+                    Text("Bank reported \(date.formatted(date:.abbreviated,time:.shortened))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if bankConnection["status"].text == "reconnect_required" {
+                    Text("Reconnect this account in Spending to refresh its balance.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Divider()
+                let recent = bankData["transactions"].list.prefix(3)
+                if recent.isEmpty {
+                    Text("No recent bank activity").font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(recent.indices,id:\.self) { index in
+                    let transaction = recent[index]
+                    let amount = transaction["amountCents"].number
+                    HStack(spacing:6) {
+                        Text(Dates.label(transaction["date"].text)).foregroundStyle(.secondary)
+                        Text(transaction["merchant"].text).lineLimit(1)
+                        if transaction["pending"].flag { Text("Pending").foregroundStyle(.secondary) }
+                        Spacer(minLength:2)
+                        Text((amount < 0 ? "+" : amount > 0 ? "−" : "") + (abs(amount) / 100).dollars)
+                            .monospacedDigit()
+                    }.font(.caption)
+                }
+                Button("View account history") { showHistory = true }
+            } else if !loadingBank && bankError == nil {
+                Text("Connect account ••••6189 in Spending to see its balance and activity.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let bankError { Text(bankError).font(.caption).foregroundStyle(.secondary) }
+        }
+        .task { await loadBank() }
+        .onChange(of:refreshRevision) { Task { await loadBank() } }
+        .sheet(isPresented:$showHistory,onDismiss:{ Task { await loadBank() } }) {
+            SpendingActivityView(
+                request:SpendingDrill(title:"Bills account ••••6189"),
+                accountId:billsAccount["id"].text,
+                start:bankData["start"].text,
+                end:bankData["end"].text
+            )
+        }
+    }
+
+    @MainActor private func loadBank(sync: Bool = false) async {
+        guard canViewBillsAccount, !loadingBank else { return }
+        loadingBank = true
+        bankError = nil
+        defer { loadingBank = false }
+        do {
+            if sync {
+                _ = try await store.json("api/bank/sync",body:["connectionId":bankConnection["id"].text])
+            }
+            let start = Dates.iso(Calendar.current.date(byAdding:.day,value:-89,to:Date()) ?? Date())
+            let query = "api/bank/overview?period=custom&start=\(start)&end=\(Dates.today)"
+            let overview = try await store.json(query)
+            let matches = overview["accounts"].list.filter { $0["mask"].text == "6189" && $0["authorized"].flag }
+            guard !Task.isCancelled, canViewBillsAccount else { return }
+            if matches.count == 1 {
+                let accountID = matches[0]["id"].text
+                if overview["selectedAccountId"].text == accountID {
+                    bankData = overview
+                    return
+                }
+                var accountQuery = URLComponents(string:query)
+                accountQuery?.queryItems?.append(URLQueryItem(name:"accountId",value:accountID))
+                guard let path = accountQuery?.string else { return }
+                let detail = try await store.json(path)
+                guard !Task.isCancelled, canViewBillsAccount, detail["selectedAccountId"].text == accountID else { return }
+                bankData = detail
+            } else {
+                bankData = .null
+                if matches.count > 1 { bankError = "More than one linked account ends in 6189." }
+            }
+        } catch is CancellationError {
+        } catch {
+            if !Task.isCancelled, canViewBillsAccount { bankError = error.localizedDescription }
+        }
+    }
+}
+#endif
