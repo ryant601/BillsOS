@@ -80,7 +80,7 @@ struct WorkspaceView: View {
     var body: some View {
         TabView(selection:$route.tab) {
             DashboardView().tabItem { Label("This Week",systemImage:"calendar.badge.clock") }.tag(AppTab.thisWeek)
-            PaymentCalendarView().tabItem { Label("Calendar",systemImage:"calendar") }.tag(AppTab.calendar)
+            PaymentCalendarView().tabItem { Label("Bills Calendar",systemImage:"calendar") }.tag(AppTab.calendar)
             NavigationStack { SpendingView() }.tabItem { Label("Spending",systemImage:"cart.fill") }.tag(AppTab.spending)
             DebtWorkspaceView().tabItem { Label("Debt",systemImage:"creditcard") }.tag(AppTab.debt)
             NavigationStack { ControlCenterView() }.tabItem { Label("Manage",systemImage:"slider.horizontal.3") }.tag(AppTab.manage)
@@ -194,6 +194,8 @@ struct PaymentCalendarView: View {
     @EnvironmentObject private var store: BillsStore
     @State private var month = ""
     @State private var search = ""
+    @State private var bankRefreshRevision = 0
+    @AppStorage("calendar-forecast-expanded") private var forecastExpanded = false
     @AppStorage("calendar-unpaid-only") private var unpaidOnly = false
     private func visible(_ day: CashDay) -> [Payment] { day.items.filter { (!unpaidOnly || !$0.completed) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)) } }
     private var months: [String] { Array(Set(store.snapshot?.days.map{String($0.date.prefix(7))} ?? [])).sorted() }
@@ -211,16 +213,16 @@ struct PaymentCalendarView: View {
                         }
                         Toggle("Unpaid only",isOn:$unpaidOnly)
                         Picker("Month",selection:$month) { ForEach(months,id:\.self) { Text(Dates.monthLabel($0)).tag($0) } }.pickerStyle(.menu)
-                        if let end = days.last {
-                            Panel {
-                                Text("MONTH-END OUTLOOK").font(.caption.bold()).tracking(2)
-                                Button { detail = CashDetailSelection(title:"Month-end cash",start:month+"-01",end:end.date,kind:.balance) } label: {
-                                    HStack { Text(end.ending.dollars).font(.largeTitle.bold()).foregroundStyle(end.ending < 0 ? Theme.coral : Theme.positive); Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(.secondary) }
-                                }.buttonStyle(.plain).accessibilityHint("Shows this month’s income, outflows, and projected ending cash.")
-                                Text("All scheduled items included, whether marked paid or not.").font(.caption).foregroundStyle(.secondary)
+                        if search.isEmpty {
+                            if let low = days.min(by: { $0.ending < $1.ending }) {
+                                forecast(low:low)
                             }
+                            #if os(iOS)
+                            if store.signedIn && !store.demo && store.snapshot?.viewOnly == false {
+                                BillsCalendarAccountCard(refreshRevision:bankRefreshRevision)
+                            }
+                            #endif
                         }
-                        CashChart(days:days,floor:store.workspace["floor"] == .null ? 950 : store.workspace["floor"].number)
                         if !search.isEmpty {
                             Text("Search results across all months").font(.headline)
                         }
@@ -231,12 +233,12 @@ struct PaymentCalendarView: View {
                             }
                         }
                     }.padding(20)
-                }.refreshable { await store.refresh() }
-            }.navigationTitle("Calendar").searchable(text:$search,prompt:"Search all calendar items")
+                }.refreshable { await refreshCalendar() }
+            }.navigationTitle("Bills Calendar").searchable(text:$search,prompt:"Search all calendar items")
             .toolbar {
                 ToolbarItemGroup(placement:.billsTrailing) {
                     AddItemMenu()
-                    Button { Task { await store.refresh() } } label: { Label("Refresh calendar",systemImage:"arrow.clockwise") }
+                    Button { Task { await refreshCalendar() } } label: { Label("Refresh calendar",systemImage:"arrow.clockwise") }
                 }
             }
             .onAppear { selectMonth(); openNotificationMonth() }
@@ -245,6 +247,37 @@ struct PaymentCalendarView: View {
             .sheet(item:$detail) { CashDetailSheet(selection:$0) }
         }
     }
+    private func forecast(low: CashDay) -> some View {
+        Panel {
+            DisclosureGroup(isExpanded:$forecastExpanded) {
+                CashChart(days:days,floor:store.workspace["floor"] == .null ? 950 : store.workspace["floor"].number)
+                if let end = days.last {
+                    Button {
+                        detail = CashDetailSelection(title:"Month-end cash",start:month+"-01",end:end.date,kind:.balance)
+                    } label: {
+                        LabeledContent("Month-end forecast") {
+                            Text(end.ending.dollars).monospacedDigit()
+                            Image(systemName:"chevron.right").font(.caption)
+                        }
+                    }.accessibilityHint("Shows this month’s income, outflows, and projected ending cash.")
+                }
+            } label: {
+                VStack(alignment:.leading,spacing:4) {
+                    Text("Cash outlook").font(.headline)
+                    Text("Month’s lowest projected balance").font(.caption).foregroundStyle(.secondary)
+                    Text(low.ending.dollars).font(.title3.bold()).monospacedDigit()
+                        .foregroundStyle(low.ending < 0 ? Theme.coral : .primary)
+                    Text(Dates.label(low.date)).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @MainActor private func refreshCalendar() async {
+        await store.refresh()
+        bankRefreshRevision += 1
+    }
+
     private func openNotificationMonth() {
         guard let date = route.date else { return }
         let requested = String(date.prefix(7))
