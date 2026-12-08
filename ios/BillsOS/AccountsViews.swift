@@ -15,11 +15,12 @@ struct DebtWorkspaceView: View {
         return all.filter { search.isEmpty || $0["name"].text.localizedCaseInsensitiveContains(search) }.sorted { $0["name"].text < $1["name"].text }
     }
     var body: some View {
+        let rows = self.rows
         NavigationStack {
             ZStack {
                 AppBackground()
                 ScrollView {
-                    VStack(alignment:.leading,spacing:20) {
+                    LazyVStack(alignment:.leading,spacing:20) {
                         StatusBanner()
                         Panel {
                             Text("Make room in your monthly cash flow.").font(.headline)

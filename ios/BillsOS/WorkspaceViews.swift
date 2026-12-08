@@ -283,20 +283,23 @@ struct ControlCenterView: View {
     private func isHidden(_ row: JSONValue) -> Bool {
         store.planning["hiddenSources"].list.contains { $0["sourceId"] == row["id"] && $0["collection"] == row["collection"] }
     }
-    private var rows: [JSONValue] { matchingRows.filter { showHidden || !isHidden($0) } }
-    private var hiddenCount: Int { matchingRows.filter { isHidden($0) }.count }
-    private var matchingRows: [JSONValue] {
+    private func matchingRows(favorites: Set<String>) -> [JSONValue] {
         store.workspace["sources"].list.filter { row in
             let funding = row["name"].text.localizedCaseInsensitiveContains("fund") && row["name"].text.localizedCaseInsensitiveContains("spending")
             let match = section == "funding" ? funding : row["collection"].text == section && !funding
             return match && (search.isEmpty || row["name"].text.localizedCaseInsensitiveContains(search))
         }.sorted { a,b in
-            let ids = Set(store.planning["favorites"].list.map { $0["id"].text })
-            if ids.contains(a["id"].text) != ids.contains(b["id"].text) { return ids.contains(a["id"].text) }
+            let aIsFavorite = favorites.contains(a["id"].text)
+            let bIsFavorite = favorites.contains(b["id"].text)
+            if aIsFavorite != bIsFavorite { return aIsFavorite }
             return a["name"].text < b["name"].text
         }
     }
     var body: some View {
+        let favorites = Set(store.planning["favorites"].list.map { $0["id"].text })
+        let matches = matchingRows(favorites:favorites).map { (row:$0, hidden:isHidden($0)) }
+        let hiddenCount = matches.filter { $0.hidden }.count
+        let rows = showHidden ? matches : matches.filter { !$0.hidden }
         List {
             Section {
                 NavigationLink { PlanningHubView() } label: { Label("Your plan",systemImage:"leaf") }
@@ -313,22 +316,22 @@ struct ControlCenterView: View {
             }
             if rows.isEmpty { Text(store.demo ? "Sign in to manage your saved schedules." : "No matching items.").foregroundStyle(.secondary) }
             ForEach(rows.indices,id:\.self) { i in
-                let row = rows[i]
+                let (row, hidden) = rows[i]
                 Button { selected = SourceSelection(value:row) } label: {
                     HStack {
-                        VStack(alignment:.leading) { Text(row["name"].text); if isHidden(row) { Label("Hidden from Manage",systemImage:"eye.slash").font(.caption).foregroundStyle(.secondary) }; Text(row["active"] == .bool(false) ? "Inactive" : row["date"].text.isEmpty ? "Recurring schedule" : Dates.label(row["date"].text)).font(.caption).foregroundStyle(.secondary) }
+                        VStack(alignment:.leading) { Text(row["name"].text); if hidden { Label("Hidden from Manage",systemImage:"eye.slash").font(.caption).foregroundStyle(.secondary) }; Text(row["active"] == .bool(false) ? "Inactive" : row["date"].text.isEmpty ? "Recurring schedule" : Dates.label(row["date"].text)).font(.caption).foregroundStyle(.secondary) }
                         Spacer(); Text(abs(row["amount"].number).dollars).monospacedDigit()
                     }
                 }.disabled(store.demo || store.snapshot?.viewOnly != false)
                 .swipeActions(edge:.trailing,allowsFullSwipe:false) {
-                    visibilityButton(row).tint(isHidden(row) ? .teal : .gray)
+                    visibilityButton(row,hidden:hidden).tint(hidden ? .teal : .gray)
                 }
                 .contextMenu {
-                    let favorite = store.planning["favorites"].list.contains { $0["id"].text == row["id"].text }
+                    let favorite = favorites.contains(row["id"].text)
                     Button(favorite ? "Remove favorite" : "Favorite this item",systemImage:favorite ? "star.slash" : "star") {
                         updateOrganization("favorite",values:["id":row["id"].text,"favorite":!favorite])
                     }.disabled(!canOrganize)
-                    visibilityButton(row)
+                    visibilityButton(row,hidden:hidden)
                 }
             }
         }.navigationTitle("Manage").searchable(text:$search,prompt:"Search saved items")
@@ -343,8 +346,7 @@ struct ControlCenterView: View {
         !store.demo && store.snapshot?.viewOnly == false && store.saving == nil && store.planning != .null
     }
 
-    private func visibilityButton(_ row: JSONValue) -> some View {
-        let hidden = isHidden(row)
+    private func visibilityButton(_ row: JSONValue, hidden: Bool) -> some View {
         return Button(hidden ? "Restore in Manage" : "Hide from Manage",systemImage:hidden ? "eye" : "eye.slash") {
             updateOrganization("source-visibility",values:["id":row["id"].text,"collection":row["collection"].text,"hidden":!hidden])
         }.disabled(!canOrganize)

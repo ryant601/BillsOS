@@ -76,7 +76,6 @@ struct LoginView: View {
 #if os(iOS)
 struct WorkspaceView: View {
     @ObservedObject private var route = NotificationRoute.shared
-    @EnvironmentObject private var store: BillsStore
     var body: some View {
         TabView(selection:$route.tab) {
             DashboardView().tabItem { Label("This Week",systemImage:"calendar.badge.clock") }.tag(AppTab.thisWeek)
@@ -111,10 +110,12 @@ struct DashboardView: View {
         let date = store.demo ? ISO8601DateFormatter().date(from:"2027-03-10T12:00:00Z")! : Date()
         return WeekWindow(containing:date)
     }
-    private var weekDays: [CashDay] { store.snapshot?.days.filter { week.contains($0.date) } ?? [] }
-    private var weekItems: [CashDay] { weekDays.filter { !$0.items.isEmpty } }
-    private var remainingDays: [CashDay] { weekDays.filter { store.demo || $0.date >= Dates.today } }
     var body: some View {
+        let week = self.week
+        let weekDays = store.snapshot?.days.filter { week.contains($0.date) } ?? []
+        let weekItems = weekDays.filter { !$0.items.isEmpty }
+        let today = Dates.today
+        let remainingDays = store.demo ? weekDays : weekDays.filter { $0.date >= today }
         NavigationStack {
             ZStack {
                 AppBackground()
@@ -189,6 +190,12 @@ struct PaymentRow: View {
     }
 }
 struct PaymentCalendarView: View {
+    private struct VisibleDay: Identifiable {
+        let day: CashDay
+        let payments: [Payment]
+        var id: String { day.id }
+    }
+
     @State private var detail: CashDetailSelection?
     @ObservedObject private var route = NotificationRoute.shared
     @EnvironmentObject private var store: BillsStore
@@ -197,15 +204,22 @@ struct PaymentCalendarView: View {
     @State private var bankRefreshRevision = 0
     @AppStorage("calendar-forecast-expanded") private var forecastExpanded = false
     @AppStorage("calendar-unpaid-only") private var unpaidOnly = false
-    private func visible(_ day: CashDay) -> [Payment] { day.items.filter { (!unpaidOnly || !$0.completed) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)) } }
-    private var months: [String] { Array(Set(store.snapshot?.days.map{String($0.date.prefix(7))} ?? [])).sorted() }
-    private var days: [CashDay] { store.snapshot?.days.filter{$0.date.hasPrefix(month)} ?? [] }
     var body: some View {
+        let calendarDays = store.snapshot?.days ?? []
+        let months = Set(calendarDays.map { String($0.date.prefix(7)) }).sorted()
+        let monthDays = month.isEmpty ? [] : calendarDays.filter { $0.date.hasPrefix(month) }
+        let visibleDays = (search.isEmpty ? monthDays : calendarDays).compactMap { day -> VisibleDay? in
+            let payments = day.items.filter {
+                (!unpaidOnly || !$0.completed) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
+            }
+            guard !payments.isEmpty || (search.isEmpty && day.ending < 0) else { return nil }
+            return VisibleDay(day:day,payments:payments)
+        }
         NavigationStack {
             ZStack {
                 AppBackground()
                 ScrollView {
-                    VStack(alignment:.leading,spacing:18) {
+                    LazyVStack(alignment:.leading,spacing:18) {
                         StatusBanner()
                         Panel {
                             NavigationLink { PaymentDayView() } label: { Label("Find a payment day",systemImage:"calendar.badge.plus") }
@@ -214,8 +228,8 @@ struct PaymentCalendarView: View {
                         Toggle("Unpaid only",isOn:$unpaidOnly)
                         Picker("Month",selection:$month) { ForEach(months,id:\.self) { Text(Dates.monthLabel($0)).tag($0) } }.pickerStyle(.menu)
                         if search.isEmpty {
-                            if let low = days.min(by: { $0.ending < $1.ending }) {
-                                forecast(low:low)
+                            if let low = monthDays.min(by: { $0.ending < $1.ending }) {
+                                forecast(days:monthDays,low:low)
                             }
                             #if os(iOS)
                             if store.signedIn && !store.demo && store.snapshot?.viewOnly == false {
@@ -226,10 +240,11 @@ struct PaymentCalendarView: View {
                         if !search.isEmpty {
                             Text("Search results across all months").font(.headline)
                         }
-                        ForEach((search.isEmpty ? days : store.snapshot?.days ?? []).filter{!visible($0).isEmpty || (search.isEmpty && $0.ending < 0)}) { day in
+                        ForEach(visibleDays) { row in
+                            let day = row.day
                             Panel {
                                 HStack { Text(Dates.label(day.date)).font(.headline); Spacer(); Text(day.ending.dollars).font(.subheadline.monospacedDigit()).foregroundStyle(day.ending < 0 ? Theme.coral : Theme.positive) }
-                                ForEach(visible(day)) { payment in PaymentRow(payment:payment) }
+                                ForEach(row.payments) { payment in PaymentRow(payment:payment) }
                             }
                         }
                     }.padding(20)
@@ -241,13 +256,13 @@ struct PaymentCalendarView: View {
                     Button { Task { await refreshCalendar() } } label: { Label("Refresh calendar",systemImage:"arrow.clockwise") }
                 }
             }
-            .onAppear { selectMonth(); openNotificationMonth() }
-            .onChange(of:months) { selectMonth(); openNotificationMonth() }
-            .onChange(of:route.requestID) { openNotificationMonth() }
+            .onAppear { selectMonth(from:months); openNotificationMonth(from:months) }
+            .onChange(of:months) { _, updated in selectMonth(from:updated); openNotificationMonth(from:updated) }
+            .onChange(of:route.requestID) { openNotificationMonth(from:months) }
             .sheet(item:$detail) { CashDetailSheet(selection:$0) }
         }
     }
-    private func forecast(low: CashDay) -> some View {
+    private func forecast(days: [CashDay], low: CashDay) -> some View {
         Panel {
             DisclosureGroup(isExpanded:$forecastExpanded) {
                 CashChart(days:days,floor:store.workspace["floor"] == .null ? 950 : store.workspace["floor"].number)
@@ -278,12 +293,12 @@ struct PaymentCalendarView: View {
         bankRefreshRevision += 1
     }
 
-    private func openNotificationMonth() {
+    private func openNotificationMonth(from months: [String]) {
         guard let date = route.date else { return }
         let requested = String(date.prefix(7))
         if months.contains(requested) { month = requested; route.date = nil }
     }
-    private func selectMonth() {
+    private func selectMonth(from months: [String]) {
         if !months.contains(month) { let current = String(Dates.today.prefix(7)); month = months.contains(current) ? current : months.first ?? "" }
     }
 }
