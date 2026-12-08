@@ -56,8 +56,12 @@ struct SpendingView: View {
     #if os(macOS)
     @Environment(MacSpendingActivity.self) private var activity
     @Environment(\.openWindow) private var openWindow
+    private let dashboardSpacing: CGFloat = 20
+    private let scrollBottomPadding: CGFloat = 0
     #else
     @State private var drill: SpendingDrill?
+    private let dashboardSpacing: CGFloat = 18
+    private let scrollBottomPadding: CGFloat = 20
     #endif
     private var owner: Bool { store.snapshot?.viewOnly == false && !store.demo }
     private var account: JSONValue { data["accounts"].list.first { $0["id"] == data["selectedAccountId"] } ?? .null }
@@ -79,7 +83,7 @@ struct SpendingView: View {
         ZStack {
             AppBackground()
             ScrollView {
-                LazyVStack(alignment:.leading,spacing:18) {
+                LazyVStack(alignment:.leading,spacing:dashboardSpacing) {
                     if !owner { welcome }
                     if let error { notice(error,icon:"exclamationmark.circle",color:Theme.coral) }
                     if let message { notice(message,icon:"info.circle",color:theme.accent) }
@@ -87,18 +91,7 @@ struct SpendingView: View {
                     if owner && data != .null {
                         if account != .null {
                             #if os(macOS)
-                            HStack(alignment:.top,spacing:20) {
-                                balanceCard.frame(maxWidth:.infinity)
-                                VStack(alignment:.leading,spacing:18) { periodPicker; summaryCard }.frame(maxWidth:.infinity)
-                            }
-                            if data["transactionCount"].number > 0 {
-                                LazyVGrid(columns:[GridItem(.flexible(),alignment:.topLeading),GridItem(.flexible(),alignment:.topLeading)],alignment:.leading,spacing:20) {
-                                    if !data["categories"].list.isEmpty { categoriesCard }
-                                    if !data["insights"]["daily"].list.isEmpty { dailyCard }
-                                    if !data["merchants"].list.isEmpty { merchantsCard }
-                                    recentCard
-                                }
-                            } else { emptyActivity }
+                            macDashboard
                             #else
                             balanceCard
                             periodPicker
@@ -112,7 +105,7 @@ struct SpendingView: View {
                             #endif
                         } else { welcome }
                     }
-                }.padding(20).padding(.bottom,20)
+                }.padding(20).padding(.bottom,scrollBottomPadding)
             }
         }
         .navigationTitle("Spending")
@@ -138,6 +131,31 @@ struct SpendingView: View {
         }
         #endif
     }
+    #if os(macOS)
+    private var macDashboard: some View {
+        let column = GridItem(.flexible(minimum: 0), spacing: dashboardSpacing, alignment: .topLeading)
+        let hasActivity = data["transactionCount"].number > 0
+
+        return VStack(alignment: .leading, spacing: dashboardSpacing) {
+            periodPicker
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            LazyVGrid(columns: [column, column], alignment: .leading, spacing: dashboardSpacing) {
+                balanceCard
+                summaryCard
+                if hasActivity {
+                    if !data["categories"].list.isEmpty { categoriesCard }
+                    if !data["insights"]["daily"].list.isEmpty { dailyCard }
+                    if !data["merchants"].list.isEmpty { merchantsCard }
+                    recentCard
+                }
+            }
+
+            if !hasActivity { emptyActivity }
+        }
+    }
+    #endif
+
     private func showActivity(_ drill: SpendingDrill) {
         #if os(macOS)
         activity.request = .init(drill:drill,accountId:account["id"].text,start:data["start"].text,end:data["end"].text)
