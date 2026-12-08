@@ -224,7 +224,7 @@ enum APIError: LocalizedError {
         try Task.checkCancellation()
         let (data,response) = try await session.data(for:request)
         try Task.checkCancellation()
-        guard let http = response as? HTTPURLResponse else { throw APIError.message("Could not reach BillsOS.") }
+        guard let http = response as? HTTPURLResponse else { throw APIError.message("Could not reach Spareday.") }
         if http.statusCode == 401 {
             PlanNotifications.clear()
             planning = .null
@@ -235,7 +235,7 @@ enum APIError: LocalizedError {
             throw APIError.message("Please sign in again.")
         }
         if !(200...399).contains(http.statusCode) {
-            let message = (try? JSONDecoder().decode(APIMessage.self,from:data).error) ?? "BillsOS could not complete this request."
+            let message = (try? JSONDecoder().decode(APIMessage.self,from:data).error) ?? "Spareday could not complete this request."
             throw http.statusCode == 409 ? APIError.conflict(message) : APIError.message(message)
         }
         return (data,http)
@@ -268,7 +268,7 @@ enum APIError: LocalizedError {
             let info = try JSONDecoder().decode(SessionInfo.self,from:data)
             signedIn = info.authenticated
             if signedIn && !persisted {
-                notice = "This Mac build keeps you signed in until you quit BillsOS."
+                notice = "This Mac build keeps you signed in until you quit Spareday."
             }
             refreshSpendingAfterSignIn(info)
             await refresh()

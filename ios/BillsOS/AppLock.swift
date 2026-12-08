@@ -18,7 +18,7 @@ struct AppLockView<Content: View>: View {
                     AppBackground().ignoresSafeArea()
                     VStack(spacing:24) {
                         Image(systemName:"lock.shield").font(.system(size:48)).foregroundStyle(theme.accent)
-                        Text("BillsOS is locked").font(.title.bold())
+                        Text("Spareday is locked").font(.title.bold())
                         Button("Unlock",systemImage:PlatformPrivacy.unlockIcon) { Task { await unlock() } }.buttonStyle(.borderedProminent).disabled(busy)
                         if let message { Text(message).font(.footnote).multilineTextAlignment(.center) }
                         Button("Sign out") { Task { await store.logout() } }
@@ -48,7 +48,7 @@ struct AppLockView<Content: View>: View {
 
     @MainActor private func unlock() async {
         guard !busy else { return }; busy = true; defer { busy = false }
-        do { unlocked = try await LAContext().evaluatePolicy(.deviceOwnerAuthentication,localizedReason:"Open your BillsOS plan."); message = nil }
+        do { unlocked = try await LAContext().evaluatePolicy(.deviceOwnerAuthentication,localizedReason:"Open your Spareday plan."); message = nil }
         catch { message = "Use \(PlatformPrivacy.unlockMethod) to unlock." }
     }
 }
@@ -61,7 +61,7 @@ struct AppLockSettings: View {
             Toggle("Require \(PlatformPrivacy.unlockMethod)",isOn:Binding(get:{enabled},set:{ next in
                 guard !busy else { return }; busy = true
                 Task { do {
-                    if try await LAContext().evaluatePolicy(.deviceOwnerAuthentication,localizedReason:next ? "Protect BillsOS when you leave the app." : "Turn off the BillsOS app lock.") { enabled = next; message = nil }
+                    if try await LAContext().evaluatePolicy(.deviceOwnerAuthentication,localizedReason:next ? "Protect Spareday when you leave the app." : "Turn off the Spareday app lock.") { enabled = next; message = nil }
                 } catch { message = "The lock setting was not changed." }; busy = false }
             })).disabled(busy)
             Text("Locks when you leave the app. Notification previews have separate system settings.").font(.caption).foregroundStyle(.secondary)

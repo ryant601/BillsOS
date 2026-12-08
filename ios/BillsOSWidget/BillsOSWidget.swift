@@ -5,8 +5,8 @@ import Security
 import CryptoKit
 
 struct CalendarWidgetIntent: WidgetConfigurationIntent {
-    static var title: LocalizedStringResource = "BillsOS calendar"
-    static var description = IntentDescription("Connect a read-only summary from BillsOS → More → Home Screen widget.")
+    static var title: LocalizedStringResource = "Spareday calendar"
+    static var description = IntentDescription("Connect a read-only summary from Spareday → Manage → Settings → Home Screen widget.")
     @Parameter(title:"Connection code",default:"") var connectionCode: String
 }
 private enum WidgetVault {
@@ -46,12 +46,12 @@ struct CalendarWidgetProvider: AppIntentTimelineProvider {
     }
     func timeline(for configuration: CalendarWidgetIntent,in context: Context) async -> Timeline<CalendarWidgetEntry> {
         let entry = await load(configuration)
-        let expires = CalendarWidgetEntry(date:Date().addingTimeInterval(3600),summary:nil,message:"Open BillsOS for the latest forecast")
+        let expires = CalendarWidgetEntry(date:Date().addingTimeInterval(3600),summary:nil,message:"Open Spareday for the latest forecast")
         return Timeline(entries:[entry,expires],policy:.after(Date().addingTimeInterval(1800)))
     }
     private func load(_ configuration: CalendarWidgetIntent) async -> CalendarWidgetEntry {
         let code = configuration.connectionCode.trimmingCharacters(in:.whitespacesAndNewlines)
-        guard !code.isEmpty else { return CalendarWidgetEntry(date:Date(),summary:nil,message:"Connect in BillsOS → More → Home Screen widget") }
+        guard !code.isEmpty else { return CalendarWidgetEntry(date:Date(),summary:nil,message:"Connect in Spareday → Manage → Settings → Home Screen widget") }
         let config = URLSessionConfiguration.ephemeral; config.urlCache = nil; config.httpShouldSetCookies = false; config.timeoutIntervalForRequest = 15
         let session = URLSession(configuration:config)
         defer { session.invalidateAndCancel() }
@@ -72,7 +72,7 @@ struct CalendarWidgetProvider: AppIntentTimelineProvider {
             let summary = try JSONDecoder().decode(WidgetSummary.self,from:data)
             return CalendarWidgetEntry(date:Date(),summary:summary,message:"")
         } catch {
-            return CalendarWidgetEntry(date:Date(),summary:nil,message:"Open BillsOS to check your connection or create a new widget code")
+            return CalendarWidgetEntry(date:Date(),summary:nil,message:"Open Spareday to check your connection or create a new widget code")
         }
     }
 }
@@ -80,7 +80,7 @@ struct CalendarWidgetView: View {
     let entry: CalendarWidgetEntry
     var body: some View {
         VStack(alignment:.leading,spacing:8) {
-            Label("BillsOS",systemImage:"calendar.badge.clock").font(.caption.bold()).foregroundStyle(.mint)
+            Label("Spareday",systemImage:"calendar.badge.clock").font(.caption.bold()).foregroundStyle(.mint)
             if let summary = entry.summary {
                 if let next = summary.next {
                     Text(next.name).font(.headline).lineLimit(2)
@@ -99,7 +99,7 @@ struct CalendarWidgetView: View {
 @main struct BillsOSCalendarWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind:"BillsOSCalendar",intent:CalendarWidgetIntent.self,provider:CalendarWidgetProvider()) { CalendarWidgetView(entry:$0) }
-            .configurationDisplayName("BillsOS outlook")
+            .configurationDisplayName("Spareday outlook")
             .description("Your next unpaid payment and this week’s projected cash.")
             .supportedFamilies([.systemSmall,.systemMedium])
     }

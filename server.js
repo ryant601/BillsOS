@@ -232,7 +232,7 @@ function loginPage(error = "") {
 <html>
 <head>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>BillsOS Login</title>
+  <title>Sign in · Spareday</title>
 <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap');
     body { margin: 0; font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: radial-gradient(circle at 18% 0%, rgba(36,64,107,.06), transparent 36%), #f6f7f4; color: #1a2233; min-height: 100vh; display: grid; place-items: center; letter-spacing: -.008em; }
@@ -249,8 +249,8 @@ function loginPage(error = "") {
 </head>
 <body>
 <form class="card" method="POST" action="/login">
-<h1>BillsOS</h1>
-<p>Sign in as Owner or Viewer.</p>
+<h1>Spareday</h1>
+<p>See what’s due and what’s left.</p>
 <label>Username</label>
 <input name="username" autocomplete="username" required>
 <label>Password</label>
@@ -264,7 +264,7 @@ function loginPage(error = "") {
 }
 
 function setupRequiredPage() {
-  return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>BillsOS setup required</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f172a;color:#fff;font-family:system-ui,sans-serif}.card{width:min(92vw,520px);padding:24px;border:1px solid #334155;border-radius:18px;background:#111827}h1{margin-top:0}p,li{color:#cbd5e1;line-height:1.5}code{color:#bae6fd}</style></head><body><main class="card"><h1>BillsOS setup required</h1><p>Access is locked until the missing Railway variables are configured:</p><ul>${access.missing.map(name => `<li><code>${escapeHtml(name)}</code></li>`).join("")}</ul><p>No credentials are stored in the app.</p></main></body></html>`;
+  return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Spareday setup required</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f172a;color:#fff;font-family:system-ui,sans-serif}.card{width:min(92vw,520px);padding:24px;border:1px solid #334155;border-radius:18px;background:#111827}h1{margin-top:0}p,li{color:#cbd5e1;line-height:1.5}code{color:#bae6fd}</style></head><body><main class="card"><h1>Spareday setup required</h1><p>Access is locked until the missing Railway variables are configured:</p><ul>${access.missing.map(name => `<li><code>${escapeHtml(name)}</code></li>`).join("")}</ul><p>No credentials are stored in the app.</p></main></body></html>`;
 }
 
 // Public handoff contains no bank result, identity, token or session state.
@@ -274,7 +274,7 @@ app.get('/bank-link/complete', (req,res) => {
   res.setHeader('Cache-Control','no-store');
   res.setHeader('Referrer-Policy','no-referrer');
   res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
-  res.type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Return to BillsOS</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:linear-gradient(135deg,#0b1525,#073d38);color:#f3f6f8;font-family:system-ui,sans-serif}main{margin:24px;padding:28px;max-width:420px;border:1px solid #527372;border-radius:24px;background:#ffffff0d}h1{font-size:28px}p{line-height:1.6;color:#c6d8da}a{display:block;padding:15px;background:#ff926b;border-radius:14px;color:#14232a;text-align:center;text-decoration:none;font-weight:700}</style></head><body><main><h1>Return to BillsOS</h1><p>The bank connection step has ended. BillsOS will check whether an account was connected.</p><a href="${returnURI}">Open BillsOS</a><p>Open the Spending tab to finish. If the button does not open the app, switch back to BillsOS yourself. You can close this tab.</p></main></body></html>`);
+  res.type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Return to Spareday</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:linear-gradient(135deg,#0b1525,#073d38);color:#f3f6f8;font-family:system-ui,sans-serif}main{margin:24px;padding:28px;max-width:420px;border:1px solid #527372;border-radius:24px;background:#ffffff0d}h1{font-size:28px}p{line-height:1.6;color:#c6d8da}a{display:block;padding:15px;background:#ff926b;border-radius:14px;color:#14232a;text-align:center;text-decoration:none;font-weight:700}</style></head><body><main><h1>Return to Spareday</h1><p>The bank connection step has ended. Spareday will check whether an account was connected.</p><a href="${returnURI}">Open Spareday</a><p>Open the Spending tab to finish. If the button does not open the app, switch back to Spareday. You can close this tab.</p></main></body></html>`);
 });
 
 app.get("/login", (req, res) => {

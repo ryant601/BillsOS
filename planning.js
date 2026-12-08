@@ -38,5 +38,5 @@
  function applyTheme(){document.body.classList.toggle('light',localStorage.getItem('billsos-theme-v2')==='light');}applyTheme();$('#theme').onclick=()=>{localStorage.setItem('billsos-theme-v2',document.body.classList.contains('light')?'dark':'light');applyTheme();};
  addEventListener('hashchange',()=>{section=location.hash.slice(1);if(plan)render();});
  $('#refresh').onclick=()=>load().catch(e=>$('#status').textContent=e.message);
- load().catch(e=>$('#status').textContent=e.message+' Refresh this page or sign in from BillsOS.');
+ load().catch(e=>$('#status').textContent=e.message+' Refresh this page or sign in from Spareday.');
 })();

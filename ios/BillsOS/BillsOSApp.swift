@@ -27,7 +27,7 @@ import SwiftUI
                 if next == .active && store.signedIn { Task { await store.refresh() } }
             }
             .overlay {
-                if phase != .active { AppBackground().overlay(Text("BillsOS").font(.largeTitle.bold()).foregroundStyle(.primary)) }
+                if phase != .active { AppBackground().overlay(Text("Spareday").font(.largeTitle.bold()).foregroundStyle(.primary)) }
             }
             .modifier(AppAppearanceStyle())
         }
@@ -75,8 +75,8 @@ struct LoginView: View {
             ScrollView {
                 VStack(alignment:.leading,spacing:28) {
                     Image(systemName:"calendar.badge.clock").font(.system(size:42)).foregroundStyle(theme.accent)
-                    Text("BillsOS").font(.system(size:44,weight:.bold))
-                    Text("A little more breathing room.").font(.title3).foregroundStyle(.secondary)
+                    Text("Spareday").font(.system(size:44,weight:.bold))
+                    Text("See what’s due and what’s left.").font(.title3).foregroundStyle(.secondary)
                     Panel {
                         Text("Sign in").font(.title2.bold())
                         TextField("Username",text:$username).textContentType(.username).billsCapitalization(.never).autocorrectionDisabled()
@@ -87,7 +87,7 @@ struct LoginView: View {
                         }.buttonStyle(.borderedProminent).disabled(store.loading || username.isEmpty || password.isEmpty)
                     }.textFieldStyle(.roundedBorder)
                     Button("Explore with sample data",systemImage:"sparkles") { store.showDemo() }
-                    Text("Use the same login as your BillsOS website.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Use the same login as the Spareday website.").font(.footnote).foregroundStyle(.secondary)
                     BuildVersionLabel()
                 }.padding(28).padding(.top,40)
             }
@@ -426,7 +426,7 @@ struct AddItemForm: View {
                     TextField("Notes (optional)",text:$notes,axis:.vertical).lineLimit(2...5)
                 }
                 Section {
-                    Text("Adds this item to the shared BillsOS forecast. No money is sent. Dates are in New York time; the current forecast runs through December 2027.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Adds this item to the shared Spareday forecast. No money is sent. Dates are in New York time; the current forecast runs through December 2027.").font(.footnote).foregroundStyle(.secondary)
                 }
             }
             .navigationTitle(kind.title)

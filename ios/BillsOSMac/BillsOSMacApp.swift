@@ -9,7 +9,7 @@ import UserNotifications
     @Environment(\.scenePhase) private var phase
     @AppStorage("billsos-app-lock") private var locked = false
     var body: some Scene {
-        WindowGroup("BillsOS") {
+        WindowGroup("Spareday") {
             Group {
                 if store.signedIn {
                     AppLockView {
@@ -37,7 +37,7 @@ import UserNotifications
                     NotificationRoute.shared.open(["destination":"calendar","date":date])
                 }
             }
-            .overlay { if locked && phase != .active { AppBackground().overlay(Text("BillsOS").font(.largeTitle.bold())) } }
+            .overlay { if locked && phase != .active { AppBackground().overlay(Text("Spareday").font(.largeTitle.bold())) } }
             .modifier(AppAppearanceStyle())
         }
         .defaultSize(width:1400,height:920)
@@ -90,7 +90,7 @@ struct MacWorkspaceView: View {
                 Section {
                     HStack(spacing:10) {
                         Image(nsImage:NSApplication.shared.applicationIconImage).resizable().frame(width:38,height:38)
-                        VStack(alignment:.leading,spacing:3) { Text("BillsOS").font(.title2.bold()); Text("A little breathing room.").font(.caption).foregroundStyle(.secondary) }
+                        VStack(alignment:.leading,spacing:3) { Text("Spareday").font(.title2.bold()); Text("See what’s due and what’s left.").font(.caption).foregroundStyle(.secondary) }
                     }.padding(.vertical,14)
                 }
                 Section("Your household") { ForEach(MacSection.allCases.filter { $0 != .settings }) { item in Label(item.title,systemImage:item.icon).tag(item) } }
@@ -128,7 +128,7 @@ struct MacSettingsView: View {
                 Section("Privacy") { AppLockSettings() }
                 Section("Notifications") { NavigationLink { NotificationSettingsView() } label: { Label("Calendar reminders",systemImage:"bell.badge") } }
                 Section("Web workspace") {
-                    Link("Open BillsOS on the web",destination:BillsStore.base)
+                    Link("Open Spareday on the web",destination:BillsStore.base)
                     Text("Your Mac, iPhone and web app use the same saved plan. Bank connections and categories are shared; appearance and notification preferences are local to this device.").font(.caption).foregroundStyle(.secondary)
                 }
                 Section { Button(store.demo ? "Leave demo" : "Sign out",role:.destructive) { Task { await store.logout() } } }

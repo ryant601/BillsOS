@@ -43,9 +43,9 @@ enum NotificationSample: String, CaseIterable, Identifiable, Hashable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .today: return "BillsOS · Sample daily summary"
-        case .tomorrow: return "BillsOS · Sample bill reminder"
-        case .cushion: return "BillsOS · Sample cash outlook"
+        case .today: return "Spareday · Sample daily summary"
+        case .tomorrow: return "Spareday · Sample bill reminder"
+        case .cushion: return "Spareday · Sample cash outlook"
         }
     }
     var body: String {
@@ -83,7 +83,7 @@ struct NotificationSettingsView: View {
             Form {
                 Section("Calendar reminders") {
                     Toggle("Remind me on this device",isOn:$reminders)
-                    Text("Schedules tomorrow’s outflows and a cash-cushion alert from your latest calendar. Open BillsOS regularly: changes made elsewhere cannot update these reminders until this device refreshes. These are local reminders; live push is not connected yet.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Schedules tomorrow’s outflows and a cash-cushion alert from your latest calendar. Open Spareday regularly: changes made elsewhere cannot update these reminders until this device refreshes. These are local reminders; live push is not connected yet.").font(.footnote).foregroundStyle(.secondary)
                     if reminders { Text("A successful refresh replaces the next 14 days of reminders. Notification text omits account names and amounts.").font(.caption) }
                 }
                 Section {
@@ -117,7 +117,7 @@ struct NotificationSettingsView: View {
                         Link("Open iPhone Settings", destination:url)
                     }
                     #else
-                    Text("Change permission in System Settings → Notifications → BillsOS.").font(.footnote)
+                    Text("Change permission in System Settings → Notifications → Spareday.").font(.footnote)
                     #endif
                 }
             }.scrollContentBackground(.hidden)
@@ -151,7 +151,7 @@ struct NotificationSettingsView: View {
             }
             await updatePermission()
             guard NotificationPermission.allowed(permission) else {
-                message = "Allow BillsOS notifications in system settings, then try again."
+                message = "Allow Spareday notifications in system settings, then try again."
                 return
             }
             let content = UNMutableNotificationContent()
@@ -197,7 +197,7 @@ struct NotificationSettingsView: View {
             if !unpaid.isEmpty {
                 let fireDay = calendar.date(byAdding:.day,value:-1,to:date) ?? date
                 if let fire = calendar.date(bySettingHour:18,minute:0,second:0,of:fireDay), fire > now {
-                    await add(id:"billsos-plan-bills-"+day.date,title:"BillsOS · Upcoming payments",body:"You have \(unpaid.count) scheduled outflow\(unpaid.count == 1 ? "" : "s") tomorrow. Review your latest calendar before paying.",date:day.date,fire:fire,calendar:calendar,center:center,version:version)
+                    await add(id:"billsos-plan-bills-"+day.date,title:"Spareday · Upcoming payments",body:"You have \(unpaid.count) scheduled outflow\(unpaid.count == 1 ? "" : "s") tomorrow. Review your latest calendar before paying.",date:day.date,fire:fire,calendar:calendar,center:center,version:version)
                 }
             }
         }
@@ -205,7 +205,7 @@ struct NotificationSettingsView: View {
         if let low = snapshot.days.first(where: { $0.date > Dates.today && Dates.date($0.date) <= end && $0.ending < floor }) {
             let before = calendar.date(byAdding:.day,value:-1,to:Dates.date(low.date)) ?? now
             let proposed = calendar.date(bySettingHour:9,minute:0,second:0,of:before) ?? now
-            if proposed > now { await add(id:"billsos-plan-cushion",title:"BillsOS · Review your cushion",body:"Your saved forecast has a day below your chosen cushion. Tap to review the outlook.",date:low.date,fire:proposed,calendar:calendar,center:center,version:version) }
+            if proposed > now { await add(id:"billsos-plan-cushion",title:"Spareday · Review your cushion",body:"Your saved forecast has a day below your chosen cushion. Tap to review the outlook.",date:low.date,fire:proposed,calendar:calendar,center:center,version:version) }
         }
     }
     private static func add(id: String,title: String,body: String,date: String,fire: Date,calendar: Calendar,center: UNUserNotificationCenter,version: Int) async {
