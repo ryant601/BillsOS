@@ -589,7 +589,7 @@ private struct SpendingActivityView: View {
                         TableColumn("Date") { Text(Dates.label($0.value["date"].text)) }.width(min:95,ideal:116)
                         TableColumn("Merchant") { Text($0.value["merchant"].text) }.width(min:125,ideal:190)
                         TableColumn("Category") { Text($0.value["category"].text.capitalized) }.width(min:105,ideal:140)
-                        TableColumn("Amount") { Text(($0.value["amountCents"].number < 0 ? "+" : "−")+(abs($0.value["amountCents"].number)/100).dollars).monospacedDigit().foregroundStyle($0.value["amountCents"].number < 0 ? Theme.positive : .primary) }.width(90)
+                        TableColumn("Amount") { Text(($0.value["amountCents"].number < 0 ? "+" : "−")+(abs($0.value["amountCents"].number)/100).dollars).monospacedDigit().foregroundStyle($0.value["amountCents"].number < 0 ? Theme.positive : .primary).frame(maxWidth:.infinity,alignment:.trailing) }.width(90)
                         TableColumn("Status") { Text($0.value["pending"].flag ? "Pending" : "Posted").foregroundStyle(.secondary) }.width(64)
                     }
                     .frame(maxWidth:.infinity,maxHeight:.infinity)
@@ -605,18 +605,14 @@ private struct SpendingActivityView: View {
                     }
                 }
                 .frame(minWidth:570,maxHeight:.infinity)
-                Group {
-                    if let row = rows.first(where: { $0["id"].text == selectedRow }) {
-                        SpendingTransactionEditor(value:row,data:data,start:start,end:end,inline:true) { _ in
-                            onSave()
-                            await load()
-                        }
-                        .id(row["id"].text)
-                    } else {
-                        ContentUnavailableView("Choose a transaction",systemImage:"tag",description:Text("Select a row to review it and change its category."))
+                if let row = rows.first(where: { $0["id"].text == selectedRow }) {
+                    SpendingTransactionEditor(value:row,data:data,start:start,end:end,inline:true) { _ in
+                        onSave()
+                        await load()
                     }
+                    .id(row["id"].text)
+                    .frame(minWidth:300,idealWidth:340,maxWidth:460,maxHeight:.infinity)
                 }
-                .frame(minWidth:300,idealWidth:340,maxWidth:460,maxHeight:.infinity)
             }
             .frame(maxWidth:.infinity,maxHeight:.infinity)
             .navigationTitle(request.title)
@@ -715,6 +711,9 @@ struct SpendingTransactionEditor: View {
     let inline: Bool
     @State private var draft: Draft
 
+    @State private var choosingCategory = false
+    @State private var categoryQuery = ""
+
     private var savedDraft: Draft { Draft(value:value) }
     private var amount: Double { value["amountCents"].number }
     private var categories: [String] {
@@ -774,15 +773,31 @@ struct SpendingTransactionEditor: View {
                 }
             }
             Section {
-                Picker("Category",selection:Binding(get:{ draft.choice },set:{ draft.choice = $0; categorizeIncome() })) {
-                    Text(automaticLabel).tag(CategoryChoice.automatic)
-                    ForEach(categories,id:\.self) { Text($0).tag(CategoryChoice.named($0)) }
-                    Text("Custom…").tag(CategoryChoice.custom)
-                }.pickerStyle(.menu)
-                if draft.choice == .custom {
-                    TextField("Custom category",text:Binding(get:{ draft.customName },set:{ draft.customName = $0; categorizeIncome() }))
-                        .billsCapitalization(.words)
-                    if draft.category.count > 80 { Text("Use 80 characters or fewer.").font(.caption).foregroundStyle(Theme.coral) }
+                LabeledContent("Category") {
+                    Button(draft.choice == .automatic ? automaticLabel : draft.category) {
+                        categoryQuery = ""
+                        choosingCategory = true
+                    }
+                    .popover(isPresented:$choosingCategory) {
+                        VStack(alignment:.leading,spacing:8) {
+                            TextField("Find or create a category",text:$categoryQuery)
+                                .textFieldStyle(.roundedBorder).padding([.horizontal,.top])
+                            List {
+                                Button(automaticLabel) { choose(.automatic) }
+                                ForEach(categories.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) },id:\.self) { name in
+                                    Button(name) { choose(.named(name)) }
+                                }
+                                if !query.isEmpty && !categories.contains(where:{ $0.localizedCaseInsensitiveCompare(query) == .orderedSame }) {
+                                    Button("Create “\(query)”") {
+                                        draft.customName = query
+                                        choose(.custom)
+                                    }.disabled(query.count > 80)
+                                    if query.count > 80 { Text("Use 80 characters or fewer.").font(.caption) }
+                                }
+                            }
+                        }
+                        .frame(idealWidth:300,idealHeight:340)
+                    }
                 }
                 Picker("Count as",selection:$draft.kind) {
                     if amount >= 0 { Text("Spending").tag("expense") }
@@ -796,6 +811,14 @@ struct SpendingTransactionEditor: View {
             // Refresh the form after saving, without replacing an unrelated draft mid-edit.
             if draft == previous || (draft.category == current.category && draft.kind == current.kind) { draft = current }
         }
+    }
+
+    private var query: String { categoryQuery.trimmingCharacters(in:.whitespacesAndNewlines) }
+
+    private func choose(_ choice: CategoryChoice) {
+        draft.choice = choice
+        categorizeIncome()
+        choosingCategory = false
     }
 
     private func categorizeIncome() {
