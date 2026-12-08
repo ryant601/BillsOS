@@ -717,10 +717,13 @@ struct SpendingTransactionEditor: View {
     private var savedDraft: Draft { Draft(value:value) }
     private var amount: Double { value["amountCents"].number }
     private var categories: [String] {
-        let income = amount < 0 ? ["Income","Delivery income"] : []
-        let common = income+["Fuel","Groceries","Dining","Coffee","Shopping","Household","Home","Personal care","Transportation","Entertainment","Travel","Health","Gifts","Kids & activities","Bills & utilities","Uncategorized"]
-        return Array(Set(common+data["categories"].list.map { $0["name"].text }+data["categoryChoices"].list.map(\.text)+[value["category"].text]))
-            .filter { !$0.isEmpty }.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        var names: Set<String> = ["Fuel","Groceries","Dining","Coffee","Shopping","Household","Home","Personal care","Transportation","Entertainment","Travel","Health","Gifts","Kids & activities","Bills & utilities","Uncategorized"]
+        if amount < 0 { names.formUnion(["Income","Delivery income"]) }
+        names.formUnion(data["categories"].list.map { $0["name"].text })
+        names.formUnion(data["categoryChoices"].list.map(\.text))
+        names.insert(value["category"].text)
+        names.remove("")
+        return names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
     private var automaticLabel: String {
         let current = value["category"].text
