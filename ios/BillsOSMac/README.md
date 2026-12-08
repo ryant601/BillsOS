@@ -8,7 +8,7 @@ Native SwiftUI macOS 14+ app in the existing `ios/BillsOS.xcodeproj`; it is not 
 2. Open `ios/BillsOS.xcodeproj` if it is not already open.
 3. Select the **BillsOSMac** scheme, then **My Mac** as the run destination.
 4. Use your existing signing team. The Mac target inherits `Configuration/Local.xcconfig` and uses your base bundle identifier with `.mac` appended. If Xcode asks for signing, select your team under BillsOSMac → Signing & Capabilities, or choose Sign to Run Locally for local Mac testing.
-5. Press **⌘R**. Sign in using the same household username/password as the iPhone/web app. A separate Mac session is stored in your Mac login Keychain; no bank relinking is needed to see your already imported spending.
+5. Press **⌘R**. Sign in using the same household username/password as the iPhone/web app. BillsOS keeps the session in the Mac data protection keychain when the build has access. Local builds without access keep the session until the app quits. The first run after upgrading from the old login-keychain storage requires a fresh BillsOS sign-in.
 
 The sidebar and calendar adapt to smaller windows, with the detail pane moving below the table when needed. The app appears in the Dock as BillsOS. Xcode builds the product named `BillsOS Mac.app`. This development build is for local testing; App Store/TestFlight distribution, notarization and automatic Mac updates are not configured.
 
@@ -26,4 +26,4 @@ Appearance, protected spending cushion, app-lock preference and local notificati
 
 ## Verification
 
-GitHub Actions builds both iPhone simulator and native Mac targets. It ad-hoc signs the disposable CI Mac build and launches it with `--billsos-preview`, a DEBUG-only sample-calendar mode which skips sign-in and makes no bank/API requests. Release builds ignore the flag. The launch check uses a disposable CI keychain to verify writing/reading a synthetic session (never a real login), confirms the process stays running, and saves a screenshot when screen capture is available. The sample image contains synthetic data only.
+GitHub Actions builds both iPhone simulator and native Mac targets. It ad-hoc signs the disposable CI Mac build and launches it with `--billsos-preview`, a DEBUG-only sample-calendar mode which skips sign-in and makes no bank/API requests. Release builds ignore the flag. The launch check verifies storing and clearing a synthetic session, confirms the process stays running, and saves a screenshot when screen capture is available. The sample image contains synthetic data only.

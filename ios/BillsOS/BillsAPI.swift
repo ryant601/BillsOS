@@ -1,74 +1,169 @@
 import Foundation
 import Security
 import Combine
+#if os(macOS)
+import LocalAuthentication
+#endif
 
 private enum SessionVault {
-    static let service = "BillsOS.session"
-    // Keychain IPC and authorization can block. Serialize it off the UI thread.
     private static let queue = DispatchQueue(label: "com.billsos.session-vault", qos: .userInitiated)
-    static var query: [String: Any] {
-        var item: [String:Any] = [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:service,kSecAttrAccount as String:"railway-owner-session"]
-        #if os(macOS)
-        item[kSecUseDataProtectionKeychain as String] = false
-        #endif
-        return item
-    }
+
+    #if os(macOS)
+    private static var macSession = MacSession(service:"BillsOS.session.mac",account:"railway-owner-session")
+    #else
+    private static let query: [String:Any] = [
+        kSecClass as String:kSecClassGenericPassword,
+        kSecAttrService as String:"BillsOS.session",
+        kSecAttrAccount as String:"railway-owner-session"
+    ]
+    #endif
+
     static func read() async -> String? {
         await withCheckedContinuation { continuation in
-            queue.async { continuation.resume(returning: read(from: query)) }
-        }
-    }
-    private static func read(from keyQuery: [String:Any]) -> String? {
-        var request = keyQuery
-        request[kSecReturnData as String] = true
-        request[kSecMatchLimit as String] = kSecMatchLimitOne
-        var value: CFTypeRef?
-        guard SecItemCopyMatching(request as CFDictionary, &value) == errSecSuccess, let data = value as? Data else { return nil }
-        return String(data:data,encoding:.utf8)
-    }
-    static func write(_ token: String) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async {
-                continuation.resume(with: Result { try write(token, to: query) })
+                #if os(macOS)
+                continuation.resume(returning:macSession.read())
+                #else
+                continuation.resume(returning:readItem(query))
+                #endif
             }
         }
     }
-    private static func write(_ token: String,to keyQuery: [String:Any]) throws {
-        SecItemDelete(keyQuery as CFDictionary)
-        var request = keyQuery
-        request[kSecValueData as String] = Data(token.utf8)
-        #if os(iOS)
-        request[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        #endif
-        let status = SecItemAdd(request as CFDictionary,nil)
-        guard status == errSecSuccess else { throw APIError.message("Could not securely save your session (Keychain \(status)).") }
+
+    private static func readItem(_ query: [String:Any]) -> String? {
+        var request = query
+        request[kSecReturnData as String] = true
+        request[kSecMatchLimit as String] = kSecMatchLimitOne
+        var value: CFTypeRef?
+        guard SecItemCopyMatching(request as CFDictionary,&value) == errSecSuccess,
+              let data = value as? Data else { return nil }
+        return String(data:data,encoding:.utf8)
     }
+
+    static func write(_ token: String) async throws -> Bool {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Bool, Error>) in
+            queue.async {
+                #if os(macOS)
+                continuation.resume(returning:macSession.write(token))
+                #else
+                continuation.resume(with:Result {
+                    SecItemDelete(query as CFDictionary)
+                    let status = addItem(token,query:query)
+                    guard status == errSecSuccess else {
+                        throw APIError.message("Could not securely save your session (Keychain \(status)).")
+                    }
+                    return true
+                })
+                #endif
+            }
+        }
+    }
+
+    private static func addItem(_ token: String,query: [String:Any]) -> OSStatus {
+        var request = query
+        request[kSecValueData as String] = Data(token.utf8)
+        request[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        return SecItemAdd(request as CFDictionary,nil)
+    }
+
     static func clear() async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             queue.async {
+                #if os(macOS)
+                macSession.clear()
+                #else
                 SecItemDelete(query as CFDictionary)
+                #endif
                 continuation.resume()
             }
         }
     }
-    #if os(macOS) && DEBUG
+
+    #if os(macOS)
+    // Accessed only on the vault queue. Local builds without a provisioned
+    // Keychain identity can still use the session for the life of the process.
+    private struct MacSession {
+        let service: String
+        let account: String
+        private var loaded = false
+        private var token: String?
+
+        init(service: String,account: String) {
+            self.service = service
+            self.account = account
+        }
+
+        var skipRestoreKey: String { service+"."+account+".skipRestore" }
+
+        private var query: [String:Any] {
+            let authentication = LAContext()
+            authentication.interactionNotAllowed = true
+            return [
+                kSecClass as String:kSecClassGenericPassword,
+                kSecAttrService as String:service,
+                kSecAttrAccount as String:account,
+                kSecUseDataProtectionKeychain as String:true,
+                kSecUseAuthenticationContext as String:authentication
+            ]
+        }
+
+        mutating func read() -> String? {
+            if !loaded {
+                loaded = true
+                if !UserDefaults.standard.bool(forKey:skipRestoreKey) { token = readItem(query) }
+            }
+            return token
+        }
+
+        mutating func write(_ value: String) -> Bool {
+            loaded = true
+            token = value
+            let key = query
+            let replacement = [kSecValueData as String:Data(value.utf8)]
+            let update = SecItemUpdate(key as CFDictionary,replacement as CFDictionary)
+            let persisted = (update == errSecItemNotFound ? addItem(value,query:key) : update) == errSecSuccess
+            UserDefaults.standard.set(!persisted,forKey:skipRestoreKey)
+            return persisted
+        }
+
+        mutating func clear() {
+            loaded = true
+            token = nil
+            // If access is unavailable, suppress restoration of the old cookie on the next launch.
+            UserDefaults.standard.set(true,forKey:skipRestoreKey)
+            SecItemDelete(query as CFDictionary)
+        }
+    }
+
+    #if DEBUG
     static func verifyStorage() async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async {
                 dispatchPrecondition(condition: .notOnQueue(.main))
-                continuation.resume(with: Result {
-                    var probe = query
-                    probe[kSecAttrService as String] = service + ".self-test"
-                    probe[kSecAttrAccount as String] = UUID().uuidString
-                    defer { SecItemDelete(probe as CFDictionary) }
-                    try write("synthetic-session-probe", to: probe)
-                    guard read(from: probe) == "synthetic-session-probe" else {
-                        throw APIError.message("Mac Keychain session storage could not be verified.")
+                continuation.resume(with:Result {
+                    let service = "BillsOS.session.mac.self-test"
+                    let account = UUID().uuidString
+                    var probe = MacSession(service:service,account:account)
+                    let value = "synthetic-session-probe"
+                    defer {
+                        probe.clear()
+                        UserDefaults.standard.removeObject(forKey:probe.skipRestoreKey)
+                    }
+                    let persisted = probe.write(value)
+                    var reopened = MacSession(service:service,account:account)
+                    guard probe.read() == value, reopened.read() == (persisted ? value : nil) else {
+                        throw APIError.message("Mac session storage could not be verified.")
+                    }
+                    probe.clear()
+                    reopened = MacSession(service:service,account:account)
+                    guard probe.read() == nil, reopened.read() == nil else {
+                        throw APIError.message("Mac session storage did not clear the test session.")
                     }
                 })
             }
         }
     }
+    #endif
     #endif
 }
 private enum ResponseDecoder {
@@ -120,12 +215,12 @@ enum APIError: LocalizedError {
         config.timeoutIntervalForRequest = 25
         return URLSession(configuration:config,delegate:StopRedirects(),delegateQueue:nil)
     }()
-    private func request(_ path: String, method: String = "GET", body: Data? = nil, contentType: String = "application/json") async throws -> (Data,HTTPURLResponse) {
+    private func request(_ path: String, method: String = "GET", body: Data? = nil, contentType: String = "application/json", useSession: Bool = true) async throws -> (Data,HTTPURLResponse) {
         var request = URLRequest(url:URL(string:path,relativeTo:Self.base)!.absoluteURL)
         request.httpMethod = method
         request.httpBody = body
         request.setValue(contentType,forHTTPHeaderField:"Content-Type")
-        if let token = await SessionVault.read() { request.setValue("billsos_session=\(token)",forHTTPHeaderField:"Cookie") }
+        if useSession, let token = await SessionVault.read() { request.setValue("billsos_session=\(token)",forHTTPHeaderField:"Cookie") }
         try Task.checkCancellation()
         let (data,response) = try await session.data(for:request)
         try Task.checkCancellation()
@@ -165,13 +260,16 @@ enum APIError: LocalizedError {
         do {
             func encode(_ value: String) -> String { value.addingPercentEncoding(withAllowedCharacters:.alphanumerics) ?? "" }
             let body = Data("username=\(encode(username))&password=\(encode(password))".utf8)
-            let (_,response) = try await request("login",method:"POST",body:body,contentType:"application/x-www-form-urlencoded")
+            let (_,response) = try await request("login",method:"POST",body:body,contentType:"application/x-www-form-urlencoded",useSession:false)
             let fields = response.allHeaderFields.reduce(into:[String:String]()) { result,pair in result[String(describing:pair.key)] = String(describing:pair.value) }
             guard let cookie = HTTPCookie.cookies(withResponseHeaderFields:fields,for:Self.base).first(where:{$0.name == "billsos_session"}) else { throw APIError.message("Sign-in failed. Check your username and password.") }
-            try await SessionVault.write(cookie.value)
+            let persisted = try await SessionVault.write(cookie.value)
             let (data,_) = try await request("api/session")
             let info = try JSONDecoder().decode(SessionInfo.self,from:data)
             signedIn = info.authenticated
+            if signedIn && !persisted {
+                notice = "This Mac build keeps you signed in until you quit BillsOS."
+            }
             refreshSpendingAfterSignIn(info)
             await refresh()
         } catch { self.error = error.localizedDescription }

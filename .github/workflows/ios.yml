@@ -45,16 +45,6 @@ jobs:
         run: xcodebuild -project ios/BillsOS.xcodeproj -scheme BillsOSMac -configuration Debug -sdk macosx -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/billsos-mac" CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build
       - name: Launch Mac app with sample data
         run: |
-          preview_keychain_path="$HOME/Library/Keychains/login.keychain-db"
-          preview_keychain_created=false
-          if [ ! -f "$preview_keychain_path" ]; then
-            preview_keychain_password="$(openssl rand -hex 24)"
-            security create-keychain -p "$preview_keychain_password" "$preview_keychain_path"
-            security unlock-keychain -p "$preview_keychain_password" "$preview_keychain_path"
-            preview_keychain_created=true
-          fi
-          security list-keychains -d user -s "$preview_keychain_path"
-          security default-keychain -d user -s "$preview_keychain_path"
           mac_app_path="$RUNNER_TEMP/billsos-mac/Build/Products/Debug/BillsOS Mac.app"
           while IFS= read -r -d '' mac_dylib; do
             codesign --force --sign - "$mac_dylib"
@@ -64,10 +54,9 @@ jobs:
           preview_pid=$!
           sleep 6
           if ! kill -0 "$preview_pid" 2>/dev/null; then cat "$RUNNER_TEMP/billsos-mac-launch.log"; exit 1; fi
-          grep -q "BillsOS Mac Keychain round-trip passed" "$RUNNER_TEMP/billsos-mac-launch.log"
+          grep -q "BillsOS Mac session storage check passed" "$RUNNER_TEMP/billsos-mac-launch.log"
           screencapture -x "$RUNNER_TEMP/billsos-mac-preview.png" || true
           kill "$preview_pid"
-          if [ "$preview_keychain_created" = true ]; then security delete-keychain "$preview_keychain_path"; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
