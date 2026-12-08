@@ -34,7 +34,7 @@ jobs:
           swiftc ios/BillsOS/BankModels.swift ios/Tests/BankLinkValidationTests.swift -o "$RUNNER_TEMP/billsos-bank-link-tests"
           "$RUNNER_TEMP/billsos-bank-link-tests"
       - name: Build native app without signing
-        run: xcodebuild -project ios/BillsOS.xcodeproj -scheme BillsOS -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build
+        run: xcodebuild -project ios/Spareday.xcodeproj -scheme Spareday -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build
 
   mac:
     runs-on: macos-15
@@ -42,10 +42,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build native Mac app without signing
-        run: xcodebuild -project ios/BillsOS.xcodeproj -scheme BillsOSMac -configuration Debug -sdk macosx -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/billsos-mac" CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build
+        run: xcodebuild -project ios/Spareday.xcodeproj -scheme SparedayMac -configuration Debug -sdk macosx -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/billsos-mac" CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build
       - name: Launch Mac app with sample data
         run: |
-          mac_app_path="$RUNNER_TEMP/billsos-mac/Build/Products/Debug/BillsOS Mac.app"
+          mac_app_path="$RUNNER_TEMP/billsos-mac/Build/Products/Debug/Spareday Mac.app"
           while IFS= read -r -d '' mac_dylib; do
             codesign --force --sign - "$mac_dylib"
           done < <(find "$mac_app_path/Contents" -name '*.dylib' -type f -print0)

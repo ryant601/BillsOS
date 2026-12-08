@@ -1,16 +1,16 @@
 # BillsOS for Mac
 
-Native SwiftUI macOS 14+ app in the existing `ios/BillsOS.xcodeproj`; it is not a browser wrapper or a Mac Catalyst target.
+Native SwiftUI macOS 14+ app in the existing `ios/Spareday.xcodeproj`; it is not a browser wrapper or a Mac Catalyst target.
 
 ## Run on your Mac
 
 1. Pull the latest `main` in Xcode.
-2. Open `ios/BillsOS.xcodeproj` if it is not already open.
-3. Select the **BillsOSMac** scheme, then **My Mac** as the run destination.
-4. Use your existing signing team. The Mac target inherits `Configuration/Local.xcconfig` and uses your base bundle identifier with `.mac` appended. If Xcode asks for signing, select your team under BillsOSMac → Signing & Capabilities, or choose Sign to Run Locally for local Mac testing.
+2. Open `ios/Spareday.xcodeproj` if it is not already open.
+3. Select the **SparedayMac** scheme, then **My Mac** as the run destination.
+4. Use your existing signing team. The Mac target inherits `Configuration/Local.xcconfig` and uses your base bundle identifier with `.mac` appended. If Xcode asks for signing, select your team under SparedayMac → Signing & Capabilities, or choose Sign to Run Locally for local Mac testing.
 5. Press **⌘R**. Sign in using the same household username/password as the iPhone/web app. BillsOS keeps the session in the Mac data protection keychain when the build has access. Local builds without access keep the session until the app quits. The first run after upgrading from the old login-keychain storage requires a fresh BillsOS sign-in.
 
-The sidebar and calendar adapt to smaller windows, with the detail pane moving below the table when needed. The app appears in the Dock as BillsOS. Xcode builds the product named `BillsOS Mac.app`. This development build is for local testing; App Store/TestFlight distribution, notarization and automatic Mac updates are not configured.
+The sidebar and calendar adapt to smaller windows, with the detail pane moving below the table when needed. The app appears in the Dock as Spareday. Xcode builds the product named `Spareday Mac.app`. This development build is for local testing; App Store/TestFlight distribution, notarization and automatic Mac updates are not configured.
 
 ## Desktop workspace
 

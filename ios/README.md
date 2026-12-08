@@ -1,16 +1,16 @@
 # Apple apps: iPhone and Mac
 
-The Xcode project has **BillsOS** (iPhone) and **BillsOSMac** (native macOS 14+) schemes. To run the desktop app, choose BillsOSMac → My Mac → Run. Sign in with the same BillsOS household account; existing bank connections and saved categories are shared. See [Mac setup](BillsOSMac/README.md) for signing, capabilities and desktop shortcuts.
+The Xcode project has **Spareday** (iPhone) and **SparedayMac** (native macOS 14+) schemes. To run the desktop app, choose SparedayMac → My Mac → Run. Sign in with the same Spareday household account; existing bank connections and saved categories are shared. See [Mac setup](BillsOSMac/README.md) for signing, capabilities and desktop shortcuts.
 
 ## Run both apps from Xcode
 
-Choose **BillsOS Run Both**, select your iPhone or an iPhone simulator, and press **⌘R**. The Mac app builds and launches during the Run action. Xcode attaches its debugger to the iPhone app. Running again relaunches the Mac build so it picks up changes.
+Choose **Spareday Run Both**, select your iPhone or an iPhone simulator, and press **⌘R**. The Mac app builds and launches during the Run action. Xcode attaches its debugger to the iPhone app. Running again relaunches the Mac build so it picks up changes.
 
-Both targets use their usual signing settings. If the Mac build fails, check the Run log in Xcode’s Report navigator. Use **BillsOSMac** when you want to attach the debugger to the Mac app.
+Both targets use their usual signing settings. If the Mac build fails, check the Run log in Xcode’s Report navigator. Use **SparedayMac** when you want to attach the debugger to the Mac app.
 
 # BillsOS for iPhone — first native slice
 
-Open `BillsOS.xcodeproj` on a Mac with Xcode. Target: iOS 17+, SwiftUI, no third-party dependencies. The app talks to the existing HTTPS Railway service. There are no passwords, signing keys or household balances in this source tree.
+Open `Spareday.xcodeproj` on a Mac with Xcode. Target: iOS 17+, SwiftUI, no third-party dependencies. The app talks to the existing HTTPS Railway service. There are no passwords, signing keys or household balances in this source tree.
 
 ## Included
 
@@ -30,8 +30,8 @@ The server’s existing `credit-card-manager.projection` supplies all daily bala
 ## Run on your Mac
 
 1. Check Applications for **Xcode**. If it is missing, install Apple’s Xcode from the Mac App Store, launch it and finish its component installation.
-2. Clone `ryant601/BillsOS`, then open `ios/BillsOS.xcodeproj`.
-3. Select scheme **BillsOS**, choose an iPhone simulator and press Run. Use **Explore with sample data** first.
+2. Clone `ryant601/BillsOS`, then open `ios/Spareday.xcodeproj`.
+3. Select scheme **Spareday**, choose an iPhone simulator and press Run. Use **Explore with sample data** first.
 4. For a physical iPhone, open the BillsOS target’s Signing & Capabilities settings, choose your Apple team and change `com.billsos.personal` to an available bundle identifier. Select your connected iPhone and follow Xcode’s device/signing instructions.
 5. Sign in with the existing BillsOS account. Compare the same month/date with the website before using payment checkoffs.
 
@@ -82,7 +82,7 @@ Check foreground banner, background/lock-screen alert, tap-to-calendar navigatio
 
 The embedded WidgetKit extension uses its own read-only, revocable connection; no App Group or shared owner login is required. Add the widget, then create a connection code in More → Home Screen widget and paste it into the widget's Edit Widget configuration. Codes expire in 10 minutes and redeem once. The extension stores its summary-only token in its own device Keychain. Connections expire in 90 days, can be revoked from the app and are invalidated by owner credential changes. App logout does not revoke separately paired widgets. Widget refresh timing is controlled by iOS; each timeline includes an expiry entry that hides the old summary after one hour. Displayed values are projected cash, not bank balances. No financial snapshots are written to the extension's disk cache.
 
-Xcode signing: both **BillsOS** and **BillsOSWidget** targets need your same development team. If changing the bundle identifier, set the project build setting **BILLSOS_BUNDLE_ID** (for example `com.yourname.billsos`); the widget identifier derives from it with `.widget`. The extension adds another App ID to free Personal Team usage. No push notification entitlement is added.
+Xcode signing: both **Spareday** and **SparedayWidget** targets need your same development team. If changing the bundle identifier, set the project build setting **BILLSOS_BUNDLE_ID** (for example `com.yourname.billsos`); the widget identifier derives from it with `.widget`. The extension adds another App ID to free Personal Team usage. No push notification entitlement is added.
 
 Backend additions: `mobile-workspace.js`, `mobile-history.js`, `mobile-widget.js`; auth-protected mobile workspace routes plus narrowly scoped widget pairing/summary routes. Widget pairing credentials are hashed on disk, never stored in the repository, and cannot authorize calendar APIs. New tests cover cross-year edits, split cents/links, source repricing, independent change preservation, undo conflicts, source/calendar version checks, payday windows, read-only widget scope, pairing replay/expiry/revocation and credential changes.
 
@@ -94,7 +94,7 @@ More → Appearance offers Light, Dark and System, saved on this iPhone. Dark re
 
 ## Remember your signing team across updates
 
-After pulling this update, choose your team for the **BillsOS** app target in Xcode one last time, then close Xcode. In Finder open the repository's `ios` folder and double-click **Save-Signing.command**. It reads the team already selected in the project and saves it for both the app and widget. Reopen Xcode and build normally.
+After pulling this update, choose your team for the **Spareday** app target in Xcode one last time, then close Xcode. In Finder open the repository's `ios` folder and double-click **Save-Signing.command**. It reads the team already selected in the project and saves it for both the app and widget. Reopen Xcode and build normally.
 
 The helper creates `ios/Configuration/Local.xcconfig`, which Git ignores. Debug and Release inherit it through `Shared.xcconfig`, so future project-file updates do not replace your team. A custom literal bundle identifier selected in Xcode is also preserved; the widget derives the matching `.widget` identifier. Keep using the same checkout on the same Mac. Cloning/downloading a new folder requires copying the local config or running the helper again. No credentials or signing keys are stored in these files.
 

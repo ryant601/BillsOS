@@ -10,14 +10,14 @@ if local.exists():
 
 
 def check(bundle, team=None):
-    result=subprocess.check_output(["xcodebuild","-project",str(root/"BillsOS.xcodeproj"),"-alltargets","-configuration","Debug","-sdk","iphonesimulator","-showBuildSettings","-json","CODE_SIGNING_ALLOWED=NO"],stderr=subprocess.DEVNULL)
+    result=subprocess.check_output(["xcodebuild","-project",str(root/"Spareday.xcodeproj"),"-alltargets","-configuration","Debug","-sdk","iphonesimulator","-showBuildSettings","-json","CODE_SIGNING_ALLOWED=NO"],stderr=subprocess.DEVNULL)
     settings={row["target"]:row["buildSettings"] for row in json.loads(result)}
-    assert settings["BillsOS"]["PRODUCT_BUNDLE_IDENTIFIER"]==bundle
-    assert settings["BillsOSWidget"]["PRODUCT_BUNDLE_IDENTIFIER"]==bundle+".widget"
-    for name in ["BillsOS","BillsOSWidget"]:
+    assert settings["Spareday"]["PRODUCT_BUNDLE_IDENTIFIER"]==bundle
+    assert settings["SparedayWidget"]["PRODUCT_BUNDLE_IDENTIFIER"]==bundle+".widget"
+    for name in ["Spareday","SparedayWidget"]:
         assert settings[name]["TARGETED_DEVICE_FAMILY"] == "1", name
     if team:
-        for name in ["BillsOS","BillsOSWidget"]:
+        for name in ["Spareday","SparedayWidget"]:
             assert settings[name]["DEVELOPMENT_TEAM"]==team,name
 
 

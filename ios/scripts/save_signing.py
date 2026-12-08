@@ -33,9 +33,9 @@ def selected_settings(project):
     root = objects[project["rootObject"]]
     targets = [(key, objects[key]) for key in root.get("targets", [])]
     app_id, app = next(((key, target) for key, target in targets
-                        if target.get("name") == "BillsOS"), (None, None))
+                        if target.get("name") == "Spareday"), (None, None))
     if app is None:
-        raise ValueError("Could not find the BillsOS app target.")
+        raise ValueError("Could not find the Spareday app target.")
     app_settings = settings_for(objects, app)
     project_settings = settings_for(objects, root)
     teams = {str(row.get("DEVELOPMENT_TEAM", "")) for row in app_settings}
@@ -104,7 +104,7 @@ def main():
     existing = read_config(path)
     try:
         raw = subprocess.check_output(["/usr/bin/plutil", "-convert", "json", "-o", "-",
-                                       str(root / "BillsOS.xcodeproj" / "project.pbxproj")])
+                                       str(root / "Spareday.xcodeproj" / "project.pbxproj")])
         team, bundle = selected_settings(json.loads(raw))
         team = (sys.argv[1] if len(sys.argv) > 1 else team) or existing.get("DEVELOPMENT_TEAM")
         bundle = (sys.argv[2] if len(sys.argv) > 2 else bundle) or existing.get("BILLSOS_BUNDLE_ID", "com.billsos.personal")

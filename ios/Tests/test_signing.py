@@ -13,8 +13,8 @@ def fixture():
         "project":{"targets":["app","widget"],"buildConfigurationList":"project-configs","attributes":{"TargetAttributes":{}}},
         "project-configs":{"buildConfigurations":["project-debug"]},
         "project-debug":{"buildSettings":{}},
-        "app":{"name":"BillsOS","buildConfigurationList":"app-configs"},
-        "widget":{"name":"BillsOSWidget"},
+        "app":{"name":"Spareday","buildConfigurationList":"app-configs"},
+        "widget":{"name":"SparedayWidget"},
         "app-configs":{"buildConfigurations":["debug","release"]},
         "debug":{"buildSettings":{"DEVELOPMENT_TEAM":"ABCDE12345","PRODUCT_BUNDLE_IDENTIFIER":"com.example.personal"}},
         "release":{"buildSettings":{"DEVELOPMENT_TEAM":"ABCDE12345","PRODUCT_BUNDLE_IDENTIFIER":"com.example.personal"}}

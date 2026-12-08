@@ -12,20 +12,20 @@ fi
 
 # Give the nested build its own database and leave the iPhone SDK settings behind.
 checkout_id="$(printf '%s' "$project_dir" | /usr/bin/cksum | /usr/bin/cut -d ' ' -f 1)"
-derived_data="$HOME/Library/Developer/Xcode/DerivedData/BillsOSMac-RunBoth-$checkout_id"
+derived_data="$HOME/Library/Developer/Xcode/DerivedData/SparedayMac-RunBoth-$checkout_id"
 products="$derived_data/Build/Products/Debug"
 
 echo "Building BillsOS Mac…"
 if ! /usr/bin/env -i HOME="$HOME" USER="${USER:-$(/usr/bin/id -un)}" TMPDIR="${TMPDIR:-/tmp}" \
     PATH=/usr/bin:/bin:/usr/sbin:/sbin DEVELOPER_DIR="$developer_dir" \
-    "$developer_dir/usr/bin/xcodebuild" -project "$project_dir/BillsOS.xcodeproj" \
-    -scheme BillsOSMac -configuration Debug -destination 'platform=macOS,arch='"$(/usr/bin/uname -m)" \
+    "$developer_dir/usr/bin/xcodebuild" -project "$project_dir/Spareday.xcodeproj" \
+    -scheme SparedayMac -configuration Debug -destination 'platform=macOS,arch='"$(/usr/bin/uname -m)" \
     -derivedDataPath "$derived_data" CONFIGURATION_BUILD_DIR="$products" -quiet build; then
     echo "error: BillsOS Mac could not build. Check the Run log for the Mac build or signing error." >&2
     exit 1
 fi
 
-app="$products/BillsOS Mac.app"
+app="$products/Spareday Mac.app"
 if [[ ! -d "$app" ]]; then
     echo "error: BillsOS Mac was not found at $app." >&2
     exit 1
