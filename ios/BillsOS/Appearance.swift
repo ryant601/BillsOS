@@ -133,6 +133,25 @@ struct AppAppearanceStyle: ViewModifier {
     }
 }
 
+#if os(macOS)
+struct MacLedgerRowStyle: ButtonStyle {
+    @Environment(\.theme) private var theme
+    let selected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10)
+        configuration.label
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(selected || configuration.isPressed ? theme.accent.opacity(0.15) : theme.panel, in: shape)
+            .overlay { shape.strokeBorder(selected ? theme.accent.opacity(0.6) : theme.border).allowsHitTesting(false) }
+            .contentShape(shape)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+#endif
+
 struct AppearancePicker: View {
     @AppStorage(AppAppearance.storageKey) private var appearance = AppAppearance.dark
     @AppStorage(AppPalette.storageKey) private var palette = AppPalette.midnight

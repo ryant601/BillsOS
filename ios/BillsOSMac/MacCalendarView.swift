@@ -23,7 +23,10 @@ struct MacCalendarView: View {
     @State private var selected: String?
     @State private var editing: Payment?
     private var months: [String] { Array(Set((store.snapshot?.days ?? []).map { String($0.date.prefix(7)) })).sorted() }
-    private var days: [CashDay] { (store.snapshot?.days ?? []).filter { $0.date.hasPrefix(month) } }
+    private var days: [CashDay] {
+        guard !month.isEmpty else { return [] }
+        return (store.snapshot?.days ?? []).filter { $0.date.hasPrefix(month) }
+    }
     private var rows: [MacCalendarRow] {
         let scope = search.isEmpty ? days : store.snapshot?.days ?? []
         return scope.flatMap { day -> [MacCalendarRow] in
@@ -62,10 +65,10 @@ struct MacCalendarView: View {
                 if !search.isEmpty { Text("Search results across all forecast months").font(.caption).foregroundStyle(.secondary).padding(8) }
                 GeometryReader { area in
                     if area.size.width >= 1000 {
-                        HSplitView { calendarTable.frame(minWidth:610); inspector.frame(minWidth:270,idealWidth:300,maxWidth:370) }
+                        HSplitView { calendarLedger.frame(minWidth:560); inspector.frame(minWidth:270,idealWidth:300,maxWidth:370) }
                     } else {
                         VSplitView {
-                            calendarTable.frame(minHeight:140)
+                            calendarLedger.frame(minHeight:140)
                             if selection != nil || canViewBank { inspector.frame(minHeight:120,idealHeight:220,maxHeight:360) }
                         }
                     }
@@ -82,17 +85,70 @@ struct MacCalendarView: View {
             .sheet(item:$editing) { OccurrenceEditor(payment:$0).billsSheetSize() }
         }
     }
-    private var calendarTable: some View {
-        Table(rows,selection:$selected) {
-            TableColumn("Date") { Text(Dates.label($0.date)).font(.callout) }.width(min:115,ideal:135)
-            TableColumn("Paid") { row in
-                if let item = row.payment, item.canComplete {
-                    Button { Task { await store.toggle(item) } } label: { Image(systemName:item.completed ? "checkmark.circle.fill" : "circle").foregroundStyle(item.completed ? Theme.positive : .secondary) }.buttonStyle(.plain).disabled(store.demo || store.snapshot?.viewOnly != false || store.saving != nil).accessibilityLabel((item.completed ? "Mark unpaid: " : "Mark paid: ")+item.name)
-                } else { Text("—").foregroundStyle(.secondary) }
-            }.width(42)
-            TableColumn("Item") { Text($0.payment?.name ?? "No scheduled items").foregroundStyle($0.payment == nil ? .secondary : .primary) }.width(min:180,ideal:260)
-            TableColumn("Amount") { row in if let item = row.payment { Text(item.amount.dollars).monospacedDigit().frame(maxWidth:.infinity,alignment:.trailing).foregroundStyle(item.amount > 0 ? Theme.positive : .primary) } }.width(min:95,ideal:115)
-            TableColumn("Day ending") { Text($0.ending.dollars).monospacedDigit().frame(maxWidth:.infinity,alignment:.trailing).foregroundStyle($0.ending < 0 ? Theme.coral : .primary) }.width(min:105,ideal:125)
+    private var calendarLedger: some View {
+        let rowsByDate = Dictionary(grouping: rows, by: \.date)
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 18) {
+                ForEach(rowsByDate.keys.sorted(), id: \.self) { date in
+                    if let dayRows = rowsByDate[date], let first = dayRows.first {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack {
+                                Text(Dates.label(date)).font(.headline)
+                                    .accessibilityAddTraits(.isHeader)
+                                Spacer()
+                                Text("Projected ending").foregroundStyle(.secondary)
+                                Text(first.ending.dollars).monospacedDigit()
+                                    .foregroundStyle(first.ending < 0 ? Theme.coral : .primary)
+                            }
+                            .font(.caption)
+                            .padding(.horizontal, 4)
+                            ForEach(dayRows) { row in calendarEntry(row) }
+                        }
+                    }
+                }
+            }.padding([.horizontal, .bottom], 16)
+        }
+        .overlay {
+            if rowsByDate.isEmpty, store.snapshot != nil {
+                ContentUnavailableView("No matching calendar items", systemImage: "calendar")
+            }
+        }
+    }
+
+    private func calendarEntry(_ row: MacCalendarRow) -> some View {
+        HStack(spacing: 8) {
+            if let item = row.payment, item.canComplete {
+                Button {
+                    Task { await store.toggle(item) }
+                } label: {
+                    Image(systemName: item.completed ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(item.completed ? Theme.positive : theme.accent)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .disabled(store.demo || store.snapshot?.viewOnly != false || store.saving != nil)
+                .accessibilityLabel((item.completed ? "Mark unpaid: " : "Mark paid: ") + item.name)
+            }
+            Button {
+                selected = row.id
+            } label: {
+                HStack(spacing: 10) {
+                    if let item = row.payment {
+                        Text(item.name).font(.subheadline.weight(.medium))
+                        Spacer()
+                        Text(item.amount.dollars).font(.subheadline.weight(.semibold)).monospacedDigit()
+                            .foregroundStyle(item.amount > 0 ? Theme.positive : .primary)
+                    } else {
+                        Text("No scheduled items").font(.subheadline).foregroundStyle(.secondary)
+                        Spacer()
+                    }
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+            }
+            .buttonStyle(MacLedgerRowStyle(selected: selected == row.id))
+            .accessibilityHint("Shows details for this calendar entry")
         }
     }
     @ViewBuilder private var inspector: some View {

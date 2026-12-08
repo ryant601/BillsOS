@@ -489,15 +489,20 @@ struct SpendingView: View {
 }
 private struct SpendingTransactionRow: View {
     let value: JSONValue
+    var showsActivityStatus = false
+
     var body: some View {
+        let amount = value["amountCents"].number
+        let sign = amount < 0 ? "+" : showsActivityStatus ? "−" : ""
+        let status = value["pending"].flag ? " · Pending" : showsActivityStatus ? " · Posted" : ""
         HStack(spacing:12) {
             Image(systemName:value["kind"].text == "transfer" ? "arrow.left.arrow.right" : SpendingStyle.icon(value["category"].text)).font(.subheadline).foregroundStyle(Theme.positive).frame(width:34,height:34).background(Theme.positive.opacity(0.1),in:Circle())
             VStack(alignment:.leading,spacing:4) {
                 Text(value["merchant"].text).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
-                Text(Dates.label(value["date"].text)+" · "+(value["category"].text.capitalized+(value["pending"].flag ? " · Pending" : ""))).font(.caption).foregroundStyle(.secondary)
+                Text(Dates.label(value["date"].text)+" · "+value["category"].text.capitalized+status).font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength:8)
-            Text((value["amountCents"].number < 0 ? "+" : "")+(abs(value["amountCents"].number)/100).dollars).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(value["amountCents"].number < 0 ? Theme.positive : .primary)
+            Text(sign+(abs(amount)/100).dollars).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(amount < 0 ? Theme.positive : .primary)
         }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
     }
 }
@@ -584,27 +589,14 @@ private struct SpendingActivityView: View {
                     if let error {
                         Text(error).foregroundStyle(Theme.coral).padding([.horizontal,.bottom],12)
                     }
-                    Divider()
-                    Table(rows.map { SpendingTableRow(value:$0) },selection:$selectedRow) {
-                        TableColumn("Date") { Text(Dates.label($0.value["date"].text)) }.width(min:95,ideal:116)
-                        TableColumn("Merchant") { Text($0.value["merchant"].text) }.width(min:125,ideal:190)
-                        TableColumn("Category") { Text($0.value["category"].text.capitalized) }.width(min:105,ideal:140)
-                        TableColumn("Amount") { Text(($0.value["amountCents"].number < 0 ? "+" : "−")+(abs($0.value["amountCents"].number)/100).dollars).monospacedDigit().foregroundStyle($0.value["amountCents"].number < 0 ? Theme.positive : .primary).frame(maxWidth:.infinity,alignment:.trailing) }.width(90)
-                        TableColumn("Status") { Text($0.value["pending"].flag ? "Pending" : "Posted").foregroundStyle(.secondary) }.width(64)
-                    }
-                    .frame(maxWidth:.infinity,maxHeight:.infinity)
-                    .overlay {
-                        if !loading, error == nil, data != .null, rows.isEmpty {
-                            ContentUnavailableView("No matching activity",systemImage:"magnifyingglass",description:Text("Try a different search or filter."))
-                        }
-                    }
+                    activityLedger
                     if data["matchingTransactionCount"].number > 500 {
                         Text("Showing the latest 500 matches. Narrow the search or dates for more.")
                             .font(.caption)
                             .padding(12)
                     }
                 }
-                .frame(minWidth:570,maxHeight:.infinity)
+                .frame(minWidth:440,maxHeight:.infinity)
                 if let row = rows.first(where: { $0["id"].text == selectedRow }) {
                     SpendingTransactionEditor(value:row,data:data,start:start,end:end,inline:true) { _ in
                         onSave()
@@ -615,6 +607,7 @@ private struct SpendingActivityView: View {
                 }
             }
             .frame(maxWidth:.infinity,maxHeight:.infinity)
+            .background(AppBackground())
             .navigationTitle(request.title)
             .searchable(text:$search,prompt:"Search this activity")
             .task(id:taskKey) { await load() }
@@ -648,6 +641,40 @@ private struct SpendingActivityView: View {
             #endif
         }
     }
+    #if os(macOS)
+    private var activityLedger: some View {
+        ScrollView {
+            LazyVStack(spacing: 6) {
+                ForEach(rows.map { ActivityTransaction(value: $0) }) { transaction in
+                    Button {
+                        selectedRow = transaction.id
+                    } label: {
+                        HStack(spacing: 10) {
+                            SpendingTransactionRow(value: transaction.value, showsActivityStatus: true)
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .buttonStyle(MacLedgerRowStyle(selected: selectedRow == transaction.id))
+                    .accessibilityHint("Opens transaction details and category editing")
+                }
+            }.padding(.horizontal, 12).padding(.bottom, 12)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay {
+            if !loading, error == nil, data != .null, rows.isEmpty {
+                ContentUnavailableView("No matching activity", systemImage: "magnifyingglass",
+                                       description: Text("Try a different search or filter."))
+            }
+        }
+    }
+
+    private struct ActivityTransaction: Identifiable {
+        let value: JSONValue
+        var id: String { value["id"].text }
+    }
+    #endif
+
     private var activityFilter: some View {
         Picker("Activity",selection:$filter) {
             Text("All").tag("all")
@@ -669,9 +696,6 @@ private struct SpendingActivityView: View {
         catch { if version == generation { self.error = error.localizedDescription } }
     }
 }
-#if os(macOS)
-private struct SpendingTableRow: Identifiable { let value: JSONValue; var id: String { value["id"].text } }
-#endif
 struct SpendingTransactionEditor: View {
     private enum CategoryChoice: Hashable {
         case automatic
@@ -743,6 +767,7 @@ struct SpendingTransactionEditor: View {
     var body: some View {
         if inline {
             editorForm.formStyle(.grouped)
+                .scrollContentBackground(.hidden)
                 .saveCancelEditor(disabled:!draft.valid || draft == savedDraft,inline:true,cancel:{ draft = savedDraft },save:save)
         } else {
             NavigationStack {

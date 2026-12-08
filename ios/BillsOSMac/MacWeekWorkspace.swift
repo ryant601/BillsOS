@@ -73,11 +73,30 @@ private struct MovePreview {
 }
 
 struct MacWeekWorkspace: View {
+    private enum SortField: String, CaseIterable, Identifiable {
+        case date = "Date"
+        case item = "Item"
+        case amount = "Amount"
+        case status = "Status"
+
+        var id: Self { self }
+
+        func comparator(order: SortOrder) -> KeyPathComparator<WeekPayment> {
+            switch self {
+            case .date: KeyPathComparator(\.date, order: order)
+            case .item: KeyPathComparator(\.name, order: order)
+            case .amount: KeyPathComparator(\.amount, order: order)
+            case .status: KeyPathComparator(\.status, order: order)
+            }
+        }
+    }
+
     @Environment(\.theme) private var theme
     @EnvironmentObject private var store: BillsStore
     @State private var selectedID: WeekPayment.ID?
     @State private var focusedDay: String?
-    @State private var sortOrder = [KeyPathComparator(\WeekPayment.date), KeyPathComparator(\WeekPayment.name)]
+    @State private var sortField = SortField.date
+    @State private var sortOrder = SortOrder.forward
     @State private var proposedDate: Date?
     @State private var preview: MovePreview?
     @State private var error: String?
@@ -96,13 +115,13 @@ struct MacWeekWorkspace: View {
         let window = week
         return calendarDays.filter { window.contains($0.date) }
     }
-    private var tableDays: [CashDay] {
+    private var activityDays: [CashDay] {
         if let focusedDay { return calendarDays.filter { $0.date == focusedDay } }
         return weekDays
     }
     private var rows: [WeekPayment] {
-        tableDays.flatMap { day in day.items.map { WeekPayment(date: day.date, payment: $0) } }
-            .sorted(using: sortOrder)
+        activityDays.flatMap { day in day.items.map { WeekPayment(date: day.date, payment: $0) } }
+            .sorted(using: [sortField.comparator(order: sortOrder), KeyPathComparator(\.date), KeyPathComparator(\.name)])
     }
     private var selection: WeekPayment? {
         guard let selectedID else { return nil }
@@ -288,7 +307,8 @@ struct MacWeekWorkspace: View {
     }
 
     private var activity: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let rows = self.rows
+        return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(focusedDay.map { Dates.label($0) } ?? "This week’s items").font(.headline)
                 Spacer()
@@ -297,22 +317,57 @@ struct MacWeekWorkspace: View {
                 } else {
                     Text(week.label).font(.caption).foregroundStyle(.secondary)
                 }
+                if !rows.isEmpty { activitySort }
             }
             if rows.isEmpty {
                 ContentUnavailableView("No scheduled items", systemImage: "calendar")
                     .frame(maxHeight: .infinity)
             } else {
-                Table(rows, selection: $selectedID, sortOrder: $sortOrder) {
-                    TableColumn("Date", value: \.date) { Text(Dates.label($0.date)) }.width(min: 84, ideal: 92)
-                    TableColumn("Item", value: \.name).width(min: 100, ideal: 156)
-                    TableColumn("Amount", value: \.amount) { Text($0.amount.dollars).monospacedDigit() }
-                        .width(min: 72, ideal: 88)
-                    TableColumn("Status", value: \.status).width(min: 64, ideal: 76)
+                ScrollView {
+                    LazyVStack(spacing: 6) {
+                        ForEach(rows) { row in
+                            Button {
+                                selectedID = row.id
+                            } label: {
+                                HStack(spacing: 10) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(row.name).font(.subheadline.weight(.medium))
+                                        Text("\(Dates.label(row.date)) · \(row.status)")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Text(row.amount.dollars).font(.subheadline.weight(.semibold)).monospacedDigit()
+                                        .foregroundStyle(row.amount > 0 ? Theme.positive : .primary)
+                                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                            .buttonStyle(MacLedgerRowStyle(selected: selectedID == row.id))
+                            .accessibilityHint("Opens payment details")
+                        }
+                    }.padding(.vertical, 2)
                 }
                 .accessibilityLabel("Scheduled calendar items")
                 .disabled(applying)
             }
         }
+    }
+
+    private var activitySort: some View {
+        Menu {
+            Picker("Sort by", selection: $sortField) {
+                ForEach(SortField.allCases) { field in Text(field.rawValue).tag(field) }
+            }
+            Divider()
+            Picker("Order", selection: $sortOrder) {
+                Text("Ascending").tag(SortOrder.forward)
+                Text("Descending").tag(SortOrder.reverse)
+            }
+        } label: {
+            Label("Sort", systemImage: "arrow.up.arrow.down")
+        }
+        .fixedSize()
+        .disabled(applying)
     }
 
     private var inspector: some View {
