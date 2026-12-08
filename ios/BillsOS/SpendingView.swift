@@ -70,17 +70,6 @@ struct SpendingView: View {
     private var connection: JSONValue { data["connections"].list.first { $0["id"] == account["connectionId"] } ?? .null }
     private var start: Date { Dates.date(customStart) }
     private var end: Date { Dates.date(customEnd) }
-    private var postedDate: some View {
-        Text(SpendingFunding.postedDate(value["date"].text))
-            .foregroundStyle(.secondary)
-    }
-
-    private var transactionAmount: some View {
-        Text((amount < 0 ? "+" : "−")+(abs(amount)/100).dollars)
-            .fontWeight(.semibold).monospacedDigit()
-            .foregroundStyle(amount < 0 ? Theme.positive : .primary)
-    }
-
     private var query: String { spendingQuery(period:period,start:customStart,end:customEnd) }
     private var nextFunding: SpendingFunding? { SpendingFunding.next(in:store.snapshot?.days ?? [],after:Dates.today) }
     private var fresh: Bool {
@@ -927,6 +916,17 @@ struct SpendingTransactionEditor: View {
             // Refresh the form after saving, without replacing an unrelated draft mid-edit.
             if draft == previous || (draft.category == current.category && draft.kind == current.kind) { draft = current }
         }
+    }
+
+    private var postedDate: some View {
+        Text(SpendingFunding.postedDate(value["date"].text))
+            .foregroundStyle(.secondary)
+    }
+
+    private var transactionAmount: some View {
+        Text((amount < 0 ? "+" : "−")+(abs(amount)/100).dollars)
+            .fontWeight(.semibold).monospacedDigit()
+            .foregroundStyle(amount < 0 ? Theme.positive : .primary)
     }
 
     private var query: String { categoryQuery.trimmingCharacters(in:.whitespacesAndNewlines) }
