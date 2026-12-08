@@ -44,6 +44,26 @@ struct Panel<Content: View>: View {
             .overlay(RoundedRectangle(cornerRadius:24).stroke(theme.border))
     }
 }
+struct BuildVersionLabel: View {
+    private static let label: String = {
+        let bundle = Bundle.main
+        let version = bundle.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "—"
+        let build = bundle.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—"
+        let base = "Version \(version) (\(build))"
+        guard let url = bundle.url(forResource:"BuildRevision",withExtension:"txt"),
+              let contents = try? String(contentsOf:url,encoding:.utf8) else { return base }
+        let revision = contents.trimmingCharacters(in:.whitespacesAndNewlines)
+        return revision.isEmpty ? base : "\(base) · \(revision)"
+    }()
+
+    var body: some View {
+        Text(verbatim:Self.label)
+            .font(.footnote.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .textSelection(.enabled)
+    }
+}
+
 struct LoginView: View {
     @Environment(\.theme) private var theme
     @EnvironmentObject private var store: BillsStore
@@ -68,6 +88,7 @@ struct LoginView: View {
                     }.textFieldStyle(.roundedBorder)
                     Button("Explore with sample data",systemImage:"sparkles") { store.showDemo() }
                     Text("Use the same login as your BillsOS website.").font(.footnote).foregroundStyle(.secondary)
+                    BuildVersionLabel()
                 }.padding(28).padding(.top,40)
             }
         }
@@ -332,6 +353,7 @@ struct SettingsView: View {
                     Section {
                         Button(store.demo ? "Leave demo" : "Sign out",role:.destructive) { Task { await store.logout() } }
                     }
+                    Section { BuildVersionLabel() }
                 }.scrollContentBackground(.hidden)
             }.navigationTitle("Settings").toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { dismiss() } } }
         }

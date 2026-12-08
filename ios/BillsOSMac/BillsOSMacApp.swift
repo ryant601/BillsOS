@@ -132,6 +132,7 @@ struct MacSettingsView: View {
                     Text("Your Mac, iPhone and web app use the same saved plan. Bank connections and categories are shared; appearance and notification preferences are local to this device.").font(.caption).foregroundStyle(.secondary)
                 }
                 Section { Button(store.demo ? "Leave demo" : "Sign out",role:.destructive) { Task { await store.logout() } } }
+                Section { BuildVersionLabel() }
             }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
