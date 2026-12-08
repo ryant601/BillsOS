@@ -50,7 +50,8 @@ jobs:
             codesign --force --sign - "$mac_dylib"
           done < <(find "$mac_app_path/Contents" -name '*.dylib' -type f -print0)
           codesign --force --sign - --entitlements ios/BillsOSMac/BillsOSMac.entitlements "$mac_app_path"
-          "$mac_app_path/Contents/MacOS/BillsOS Mac" --billsos-preview > "$RUNNER_TEMP/billsos-mac-launch.log" 2>&1 &
+          mac_executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$mac_app_path/Contents/Info.plist")
+          "$mac_app_path/Contents/MacOS/$mac_executable" --billsos-preview > "$RUNNER_TEMP/billsos-mac-launch.log" 2>&1 &
           preview_pid=$!
           sleep 6
           if ! kill -0 "$preview_pid" 2>/dev/null; then cat "$RUNNER_TEMP/billsos-mac-launch.log"; exit 1; fi
