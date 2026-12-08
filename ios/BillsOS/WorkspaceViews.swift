@@ -149,27 +149,8 @@ struct CashChart: View {
         }
     }
 }
-struct ImpactView: View {
-    let value: JSONValue
-    var body: some View {
-        VStack(alignment:.leading,spacing:12) {
-            Text("Before → After").font(.headline)
-            Text("Lowest projected cash: \(value["lowestBefore"].number.dollars) → \(value["lowestAfter"].number.dollars)")
-            Text("Negative days: \(Int(value["negativeBefore"].number)) → \(Int(value["negativeAfter"].number))")
-            ForEach(value["months"].list.indices,id:\.self) { i in
-                let month = value["months"].list[i]
-                VStack(alignment:.leading) {
-                    Text(Dates.monthLabel(month["month"].text)).bold()
-                    Text("Ending: \(month["before"].number.dollars) → \(month["after"].number.dollars)")
-                    Text("Low: \(month["lowestBefore"].number.dollars) → \(month["lowestAfter"].number.dollars)").font(.caption)
-                }
-            }
-            Text("Forecast through December 2027. Saving changes your plan; no money is sent.").font(.caption).foregroundStyle(.secondary)
-        }
-    }
-}
 struct OccurrenceEditor: View {
-    private struct Draft: Equatable {
+    private struct Draft {
         let id: String
         let date: String
         let amount: String
@@ -191,12 +172,6 @@ struct OccurrenceEditor: View {
         }
     }
 
-    private struct Preview {
-        let draft: Draft
-        let impact: JSONValue
-        let fingerprint: String
-    }
-
     @EnvironmentObject private var store: BillsStore
     @Environment(\.dismiss) private var dismiss
     let payment: Payment
@@ -206,8 +181,6 @@ struct OccurrenceEditor: View {
     @State private var split = false
     @State private var secondAmount = ""
     @State private var secondDate = Date()
-    @State private var preview: Preview?
-    @State private var previewError: String?
 
     init(payment: Payment) {
         self.payment = payment
@@ -217,7 +190,7 @@ struct OccurrenceEditor: View {
     }
 
     private var draft: Draft? {
-        guard let snapshot = store.snapshot, !snapshot.viewOnly, !store.demo else { return nil }
+        guard let snapshot = store.snapshot, !snapshot.viewOnly, !store.demo, changed, valid else { return nil }
         return Draft(id:payment.id,date:Dates.iso(date),amount:amount,notes:notes,
                      secondAmount:split ? secondAmount : nil,secondDate:split ? Dates.iso(secondDate) : nil,
                      revision:snapshot.revision,sourceVersion:snapshot.sourceVersion)
@@ -238,8 +211,13 @@ struct OccurrenceEditor: View {
         guard let second = Double(secondAmount), second.isFinite, first > 0, second > 0 else { return false }
         return abs(first + second - abs(payment.amount)) < 0.00001
     }
-    private var previewDraft: Draft? { changed && valid ? draft : nil }
-    private var activePreview: Preview? { preview?.draft == previewDraft ? preview : nil }
+    private var actionsInContent: Bool {
+        #if os(macOS)
+        true
+        #else
+        false
+        #endif
+    }
 
     var body: some View {
         NavigationStack {
@@ -258,62 +236,38 @@ struct OccurrenceEditor: View {
                 }
                 if originalItemChanged {
                     Section { Text("This occurrence changed elsewhere. Reopen it to review the latest details.").foregroundStyle(Theme.coral) }
-                } else if let activePreview {
-                    Section { ImpactView(value:activePreview.impact) }
-                } else if let previewError {
-                    Section { Text(previewError).foregroundStyle(Theme.coral) }
-                } else if previewDraft != nil {
-                    Section { ProgressView("Updating forecast…") }
                 }
             }
             .navigationTitle("Edit item").billsTitleStyle()
             .environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
-            .task(id:previewDraft) { await loadPreview(previewDraft,debounce:true) }
-            .saveCancelEditor(disabled:previewDraft == nil || store.saving != nil || (activePreview == nil && previewError == nil),save:save)
-        }
-    }
-
-    @MainActor private func loadPreview(_ candidate: Draft?, debounce: Bool) async {
-        preview = nil
-        previewError = nil
-        guard let candidate else { return }
-        do {
-            if debounce { try await Task.sleep(for:.milliseconds(280)) }
-            let result = try await store.json("api/mobile/occurrence-preview",body:candidate.payload)
-            guard candidate == previewDraft, !Task.isCancelled else { return }
-            let fingerprint = result["fingerprint"].text
-            guard !fingerprint.isEmpty else { throw APIError.message("Could not load the cash-flow preview.") }
-            preview = Preview(draft:candidate,impact:result["impact"],fingerprint:fingerprint)
-        } catch {
-            guard candidate == previewDraft, !Task.isCancelled else { return }
-            if case APIError.conflict = error {
-                await store.refresh()
-                guard candidate == previewDraft, !Task.isCancelled else { return }
-            }
-            previewError = error.localizedDescription
+            .saveCancelEditor(disabled:draft == nil || store.saving != nil,inline:actionsInContent,save:save)
         }
     }
 
     @MainActor private func save() async throws {
-        guard let candidate = previewDraft else { return }
-        guard let activePreview else {
-            await loadPreview(candidate,debounce:false)
-            return
-        }
-        var values = candidate.payload
-        values["fingerprint"] = activePreview.fingerprint
+        guard let draft else { return }
         do {
-            try await store.mutate("occurrence",values:values)
-            dismiss()
-        } catch {
-            preview = nil
+            try await commit(draft)
+        } catch APIError.conflict(let message) {
             await store.refresh()
-            if candidate == previewDraft { await loadPreview(candidate,debounce:false) }
-            if activePreview.draft != previewDraft || preview != nil {
-                throw APIError.message("Review the updated forecast and select Save again.")
+            // Retry against the new revision only if this occurrence still matches the opened item.
+            guard let latest = self.draft,
+                  latest.revision != draft.revision || latest.sourceVersion != draft.sourceVersion else {
+                if originalItemChanged { return }
+                throw APIError.conflict(message)
             }
-            throw error
+            try await commit(latest)
         }
+        dismiss()
+    }
+
+    @MainActor private func commit(_ draft: Draft) async throws {
+        var values = draft.payload
+        let result = try await store.json("api/mobile/occurrence-preview",body:values)
+        let fingerprint = result["fingerprint"].text
+        guard !fingerprint.isEmpty else { throw APIError.message("Could not verify the calendar revision. Select Save to try again.") }
+        values["fingerprint"] = fingerprint
+        try await store.mutate("occurrence",values:values)
     }
 }
 struct SourceSelection: Identifiable { let value: JSONValue; var id: String { value["collection"].text+value["id"].text } }
