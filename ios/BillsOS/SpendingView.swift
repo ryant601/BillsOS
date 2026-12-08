@@ -70,6 +70,17 @@ struct SpendingView: View {
     private var connection: JSONValue { data["connections"].list.first { $0["id"] == account["connectionId"] } ?? .null }
     private var start: Date { Dates.date(customStart) }
     private var end: Date { Dates.date(customEnd) }
+    private var postedDate: some View {
+        Text(SpendingFunding.postedDate(value["date"].text))
+            .foregroundStyle(.secondary)
+    }
+
+    private var transactionAmount: some View {
+        Text((amount < 0 ? "+" : "−")+(abs(amount)/100).dollars)
+            .fontWeight(.semibold).monospacedDigit()
+            .foregroundStyle(amount < 0 ? Theme.positive : .primary)
+    }
+
     private var query: String { spendingQuery(period:period,start:customStart,end:customEnd) }
     private var nextFunding: SpendingFunding? { SpendingFunding.next(in:store.snapshot?.days ?? [],after:Dates.today) }
     private var fresh: Bool {
@@ -84,30 +95,32 @@ struct SpendingView: View {
     var body: some View {
         ZStack {
             AppBackground()
-            ScrollView {
-                LazyVStack(alignment:.leading,spacing:dashboardSpacing) {
-                    if !owner { welcome }
-                    if let error { notice(error,icon:"exclamationmark.circle",color:Theme.coral) }
-                    if let message { notice(message,icon:"info.circle",color:theme.accent) }
-                    if loading || store.spendingSyncInProgress { ProgressView("Updating spending…").frame(maxWidth:.infinity) }
-                    if owner && data != .null {
-                        if account != .null {
-                            #if os(macOS)
-                            macDashboard
-                            #else
-                            balanceCard
-                            periodPicker
-                            summaryCard
-                            if data["transactionCount"].number > 0 {
-                                if !data["categories"].list.isEmpty { categoriesCard }
-                                if !data["insights"]["daily"].list.isEmpty { dailyCard }
-                                if !data["merchants"].list.isEmpty { merchantsCard }
-                                recentCard
-                            } else { emptyActivity }
-                            #endif
-                        } else { welcome }
-                    }
-                }.padding(20).padding(.bottom,scrollBottomPadding)
+            GeometryReader { viewport in
+                ScrollView {
+                    LazyVStack(alignment:.leading,spacing:dashboardSpacing) {
+                        if !owner { welcome }
+                        if let error { notice(error,icon:"exclamationmark.circle",color:Theme.coral) }
+                        if let message { notice(message,icon:"info.circle",color:theme.accent) }
+                        if loading || store.spendingSyncInProgress { ProgressView("Updating spending…").frame(maxWidth:.infinity) }
+                        if owner && data != .null {
+                            if account != .null {
+                                #if os(macOS)
+                                macDashboard(width: viewport.size.width - 40)
+                                #else
+                                balanceCard
+                                periodPicker
+                                summaryCard
+                                if data["transactionCount"].number > 0 {
+                                    if !data["categories"].list.isEmpty { categoriesCard }
+                                    if !data["insights"]["daily"].list.isEmpty { dailyCard }
+                                    if !data["merchants"].list.isEmpty { merchantsCard }
+                                    recentCard
+                                } else { emptyActivity }
+                                #endif
+                            } else { welcome }
+                        }
+                    }.padding(20).padding(.bottom,scrollBottomPadding)
+                }
             }
         }
         .navigationTitle("Spending")
@@ -134,7 +147,7 @@ struct SpendingView: View {
         #endif
     }
     #if os(macOS)
-    private var macDashboard: some View {
+    private func macDashboard(width: CGFloat) -> some View {
         let column = GridItem(.flexible(minimum: 0), spacing: dashboardSpacing, alignment: .topLeading)
         let hasActivity = data["transactionCount"].number > 0
         let hasCategories = !data["categories"].list.isEmpty
@@ -144,7 +157,7 @@ struct SpendingView: View {
             periodPicker
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            LazyVGrid(columns: [column, column], alignment: .leading, spacing: dashboardSpacing) {
+            LazyVGrid(columns: width >= 820 ? [column, column] : [column], alignment: .leading, spacing: dashboardSpacing) {
                 balanceCard
                 summaryCard
                 if hasActivity && (hasCategories || hasMerchants) {
@@ -576,7 +589,7 @@ struct MacSpendingActivityWindow: View {
                 Color.clear
             }
         }
-        .frame(minWidth:880,minHeight:420)
+        .frame(minWidth:420,minHeight:360)
         .onChange(of:visibleRequest?.drill.id,initial:true) { _, id in
             if id == nil { dismissWindow(id:MacSpendingActivity.windowID) }
         }
@@ -606,44 +619,35 @@ private struct SpendingActivityView: View {
     var body: some View {
         NavigationStack {
             #if os(macOS)
-            HSplitView {
-                VStack(alignment:.leading,spacing:0) {
-                    HStack(spacing:12) {
-                        Text(Dates.label(start)+" – "+Dates.label(end))
-                        if loading { ProgressView().controlSize(.small).accessibilityLabel("Loading transactions") }
-                        Spacer()
-                        Text("\(Int(data["matchingTransactionCount"].number)) items")
-                        if request.filter == "all" && request.category.isEmpty && request.merchant.isEmpty {
-                            activityFilter.fixedSize()
+            GeometryReader { area in
+                let compact = area.size.width < 860
+                let row = rows.first { $0["id"].text == selectedRow }
+                HSplitView {
+                    if !compact || row == nil {
+                        macActivityList
+                            .frame(minWidth: compact ? 0 : 450, maxWidth: .infinity)
+                    }
+                    if let row {
+                        VStack(alignment: .leading, spacing: 0) {
+                            if compact {
+                                Button("Back to activity", systemImage: "chevron.left") { selectedRow = nil }
+                                    .buttonStyle(.borderless)
+                                    .padding(12)
+                            }
+                            SpendingTransactionEditor(value:row,data:data,start:start,end:end,inline:true) { _ in
+                                onSave()
+                                await load()
+                            }
+                            .id(row["id"].text)
                         }
-                    }
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .padding(12)
-                    if let error {
-                        Text(error).foregroundStyle(Theme.coral).padding([.horizontal,.bottom],12)
-                    }
-                    activityLedger
-                    if data["matchingTransactionCount"].number > 500 {
-                        Text("Showing the latest 500 matches. Narrow the search or dates for more.")
-                            .font(.caption)
-                            .padding(12)
+                        .frame(minWidth: compact ? 0 : 360, idealWidth: 390,
+                               maxWidth: compact ? .infinity : 510, maxHeight: .infinity, alignment: .topLeading)
                     }
                 }
-                .frame(minWidth:440,maxHeight:.infinity)
-                if let row = rows.first(where: { $0["id"].text == selectedRow }) {
-                    SpendingTransactionEditor(value:row,data:data,start:start,end:end,inline:true) { _ in
-                        onSave()
-                        await load()
-                    }
-                    .id(row["id"].text)
-                    .frame(minWidth:300,idealWidth:340,maxWidth:460,maxHeight:.infinity)
-                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth:.infinity,maxHeight:.infinity)
             .background(AppBackground())
             .navigationTitle(request.title)
-            .searchable(text:$search,prompt:"Search this activity")
             .task(id:taskKey) { await load() }
             #else
             List {
@@ -676,6 +680,53 @@ private struct SpendingActivityView: View {
         }
     }
     #if os(macOS)
+    private var macActivityList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Search this activity", text: $search)
+                        .textFieldStyle(.plain)
+                    if !search.isEmpty {
+                        Button("Clear search", systemImage: "xmark.circle.fill") { search = "" }
+                            .labelStyle(.iconOnly).buttonStyle(.borderless)
+                    }
+                }
+                .padding(8)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                ViewThatFits(in: .horizontal) {
+                    HStack { activityRange; Spacer(); activityControls }
+                    VStack(alignment: .leading, spacing: 6) { activityRange; activityControls }
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            }
+            .padding(12)
+            if let error {
+                Text(error).foregroundStyle(Theme.coral).padding([.horizontal,.bottom],12)
+            }
+            activityLedger
+            if data["matchingTransactionCount"].number > 500 {
+                Text("Showing the latest 500 matches. Narrow the search or dates for more.")
+                    .font(.caption).padding(12)
+            }
+        }
+    }
+
+    private var activityRange: some View {
+        Text(Dates.label(start)+" – "+Dates.label(end))
+    }
+
+    private var activityControls: some View {
+        HStack {
+            if loading { ProgressView().controlSize(.small).accessibilityLabel("Loading transactions") }
+            Text("\(Int(data["matchingTransactionCount"].number)) items")
+            if request.filter == "all" && request.category.isEmpty && request.merchant.isEmpty {
+                activityFilter
+            }
+        }
+    }
+
     private var activityLedger: some View {
         ScrollView {
             LazyVStack(spacing: 6) {
@@ -819,13 +870,16 @@ struct SpendingTransactionEditor: View {
             Section {
                 VStack(alignment:.leading,spacing:6) {
                     Text(value["merchant"].text).font(.headline)
-                    HStack {
-                        Text(SpendingFunding.postedDate(value["date"].text))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text((amount < 0 ? "+" : "−")+(abs(amount)/100).dollars)
-                            .fontWeight(.semibold).monospacedDigit()
-                            .foregroundStyle(amount < 0 ? Theme.positive : .primary)
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            postedDate
+                            Spacer(minLength: 8)
+                            transactionAmount
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            postedDate
+                            transactionAmount
+                        }
                     }.font(.subheadline)
                     if value["pending"].flag { Label("Pending",systemImage:"clock").font(.caption) }
                     let description = value["description"].text

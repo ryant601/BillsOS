@@ -60,7 +60,7 @@ import UserNotifications
         Settings {
             MacSettingsView()
                 .environmentObject(store)
-                .frame(width: 620, height: 650)
+                .frame(minWidth: 420, idealWidth: 620, minHeight: 360, idealHeight: 650)
                 .modifier(AppAppearanceStyle())
         }
     }
