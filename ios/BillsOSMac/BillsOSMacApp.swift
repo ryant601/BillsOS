@@ -11,7 +11,12 @@ import UserNotifications
     var body: some Scene {
         WindowGroup("Spareday") {
             Group {
-                if store.signedIn {
+                if let width = MacPreview.bonusWidth {
+                    Group {
+                        if store.demo { NavigationStack { DebtPlannerView(bonus: true) } }
+                        else { ProgressView() }
+                    }.frame(width: width, height: 680)
+                } else if store.signedIn {
                     AppLockView {
                         MacWorkspaceView()
                             .environment(spendingActivity)
@@ -21,7 +26,7 @@ import UserNotifications
                 else { LoginView().frame(maxWidth:620,maxHeight:.infinity).frame(maxWidth:.infinity,maxHeight:.infinity).background(AppBackground()) }
             }
             .environmentObject(store)
-            .frame(minWidth:1000,minHeight:620)
+            .frame(minWidth: MacPreview.bonusWidth ?? 1000, minHeight: 620)
             .task { if MacPreview.enabled {
                     #if DEBUG
                     do { try await BillsStore.verifySessionStorage(); FileHandle.standardOutput.write(Data("BillsOS Mac session storage check passed\n".utf8)) }
@@ -40,7 +45,8 @@ import UserNotifications
             .overlay { if locked && phase != .active { AppBackground().overlay(Text("Spareday").font(.largeTitle.bold())) } }
             .modifier(AppAppearanceStyle())
         }
-        .defaultSize(width:1400,height:920)
+        .windowResizability(MacPreview.bonusWidth == nil ? .automatic : .contentSize)
+        .defaultSize(width: MacPreview.bonusWidth ?? 1400, height: MacPreview.bonusWidth == nil ? 920 : 680)
         .commands {
             CommandGroup(replacing:.newItem) {
                 Button("New one-time expense…") { NotificationCenter.default.post(name:.init("BillsOS.newExpense"),object:nil) }.keyboardShortcut("n").disabled(!store.signedIn || store.demo || store.snapshot?.viewOnly != false)
@@ -143,6 +149,16 @@ struct MacSettingsView: View {
 }
 
 private enum MacPreview {
+    static var bonusWidth: CGFloat? {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if enabled, let index = arguments.firstIndex(of: "--bonus-preview-width"),
+           arguments.indices.contains(index + 1), let width = Int(arguments[index + 1]),
+           (420...1200).contains(width) { return CGFloat(width) }
+        #endif
+        return nil
+    }
+
     static var enabled: Bool {
         #if DEBUG
         ProcessInfo.processInfo.arguments.contains("--billsos-preview")

@@ -70,43 +70,37 @@ struct DebtPlannerView: View {
         return value
     }
     var body: some View {
-        Form {
-            if bonus { bonusFields } else { regularFields }
-            Section {
-                MoneyField(title:"Protected cash floor ($)",value:$floor)
-                AsyncAction(title:"Compare scenarios",disabled:store.demo || store.snapshot?.viewOnly != false) {
-                    let version = signature
-                    planId = UUID().uuidString
-                    let payload = input
-                    if bonus { try await saveDraft(payload) }
-                    let answer = try await store.json("api/credit-cards/debt-scenarios",body:payload)
-                    if signature == version { reviewed = payload; result = answer; message = nil }
+        GeometryReader { viewport in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if bonus {
+                        bonusSummary
+                        let columns = viewport.size.width >= 800 ? 2 : 1
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .top), count: columns),
+                                  alignment: .leading, spacing: 16) {
+                            payoutPanel
+                            earmarksPanel
+                        }
+                    } else { regularFields }
+                    planControls
+                    if result != .null {
+                        comparison
+                    }
+                    recordedBalances
                 }
-                if bonus { AsyncAction(title:"Save bonus inputs",disabled:store.demo || store.snapshot?.viewOnly != false) { try await saveDraft(input); message = "Bonus inputs saved across devices." } }
-                if let message { Text(message).font(.footnote).foregroundStyle(theme.accent) }
+                .frame(maxWidth: 1020)
+                .padding(viewport.size.width < 500 ? 12 : 20)
+                .frame(maxWidth: .infinity)
             }
-            if result != .null {
-                Section("Keep a named comparison") {
-                    TextField("Name, e.g. March cash-flow relief",text:$comparisonName)
-                    Text("Use Keep comparison under a scenario to revisit it later without changing the calendar.").font(.footnote)
-                }
-                comparison
-            }
-            Section("Recorded card balances") {
-                Text("Tap a card to update its confirmed balance, balance date, or APR before comparing.").font(.footnote)
-                ForEach(cards["cards"].list.indices,id:\.self) { i in
-                    let card = cards["cards"].list[i]
-                    Button { selected = SourceSelection(value:card) } label: {
-                        HStack { Text(card["name"].text); Spacer(); Text(card["balance"] == .null ? "Add balance" : card["balance"].number.dollars) }
-                    }.disabled(store.demo || store.snapshot?.viewOnly != false)
-                }
-            }
-        }.navigationTitle(bonus ? "Bonus Sandbox" : "Debt planning")
+        }
+        .background(AppBackground())
+        .navigationTitle(bonus ? "Bonus Sandbox" : "Debt planning")
         .environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
         .onChange(of:signature) { result = .null; message = nil; if bonus { localEdited = Date().timeIntervalSince1970; savedFloor = floor; if let data = try? JSONEncoder().encode(allocations) { savedAllocations = String(data:data,encoding:.utf8) ?? "{}" } } }
         .task {
             let previousLocalEdit = localEdited
             if bonus { floor = savedFloor; if let data = savedAllocations.data(using:.utf8), let values = try? JSONDecoder().decode([String:String].self,from:data) { allocations = values } }
+            guard !store.demo else { return }
             do { cards = try await store.json("api/credit-cards")
             let draft = cards["bonusDraft"]
             if bonus, let edited = Dates.timestamp(draft["updatedAt"].text), edited.timeIntervalSince1970 > previousLocalEdit {
@@ -120,42 +114,123 @@ struct DebtPlannerView: View {
         } catch { message = error.localizedDescription } }
         .sheet(item:$selected) { selection in CardBalanceEditor(card:selection.value,revision:Int(cards["revision"].number)) { updated in cards = updated; result = .null } }
     }
-    private var bonusFields: some View {
-        Group {
-            Section("Bonus & earmarks") {
-                DatePicker("Payout date",selection:date,displayedComponents:.date)
-                MoneyField(title:"Gross bonus ($)",value:$gross)
-                Picker("Take-home amount",selection:$netMode) { Text("Actual net").tag("actual"); Text("Estimate deductions").tag("estimate") }
-                if netMode == "estimate" { MoneyField(title:"All-in deduction estimate (%)",value:$withholding) }
-                else { MoneyField(title:"Net bonus ($)",value:$net) }
-                MoneyField(title:"Home renovations ($)",value:$reno)
-                MoneyField(title:"Savings reserve ($)",value:$reserve)
-                MoneyField(title:"Keep in bill-pay cushion ($)",value:$cushion)
-                MetricLine(label:"Take-home",value:takeHome)
-                MetricLine(label:"Available for debt",value:debtBudget).foregroundStyle(debtBudget < 0 ? Theme.coral : Theme.positive)
-                Toggle("Consider 2027 LMCC dues",isOn:$lmcc)
-                Toggle("Funding already on calendar",isOn:$scheduled)
-                Text("Home renovations and savings stay outside the bill-pay forecast. Only the debt budget and any bill-pay cushion enter it. Balances are estimated on your payout date.").font(.footnote).foregroundStyle(.secondary)
+    private var bonusSummary: some View {
+        Panel {
+            Label("Available for debt", systemImage: "gift").font(.headline)
+            Text(debtBudget.dollars)
+                .font(.largeTitle.bold()).monospacedDigit()
+                .foregroundStyle(debtBudget < 0 ? Theme.coral : Theme.positive)
+            Text(debtBudget < 0 ? "Set-asides exceed your take-home bonus." :
+                    "From a take-home bonus of "+takeHome.dollars)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var payoutPanel: some View {
+        Panel {
+            Label("Your payout", systemImage: "calendar").font(.headline)
+            DatePicker("Payout date", selection: date, displayedComponents: .date)
+            Picker("Take-home amount", selection: $netMode) {
+                Text("Actual net").tag("actual")
+                Text("Estimate deductions").tag("estimate")
+            }.pickerStyle(.menu)
+            if netMode == "estimate" {
+                amountField("Gross bonus ($)", $gross)
+                amountField("Estimated deductions (%)", $withholding)
+            } else {
+                amountField("Net bonus ($)", $net)
             }
-            DisclosureGroup("Custom allocation (optional)") {
-                ForEach(cards["cards"].list.indices,id:\.self) { i in
-                    let card = cards["cards"].list[i], id = card["id"].text
-                    MoneyField(title:card["name"].text+" ($)",value:Binding(get:{allocations[id] ?? ""},set:{allocations[id] = $0}))
+            Toggle("Funding already on calendar", isOn: $scheduled)
+        }
+    }
+
+    private var earmarksPanel: some View {
+        Panel {
+            Label("Set aside first", systemImage: "tray").font(.headline)
+            amountField("Home renovations ($)", $reno)
+            amountField("Savings reserve ($)", $reserve)
+            amountField("Keep in bill-pay cushion ($)", $cushion)
+            Text("Renovations and savings stay outside your bill-pay forecast.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private func amountField(_ title: String, _ value: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.subheadline)
+            TextField(title, text: value)
+                .labelsHidden().textFieldStyle(.roundedBorder).billsKeyboard(.decimalPad)
+        }
+    }
+
+    private var planControls: some View {
+        Panel {
+            Text("Payoff options").font(.headline)
+            amountField("Protected cash floor ($)", $floor).frame(maxWidth: 350)
+            if bonus {
+                Toggle("Consider 2027 LMCC dues", isOn: $lmcc)
+                DisclosureGroup("Custom allocation") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(cards["cards"].list.indices, id: \.self) { i in
+                            let card = cards["cards"].list[i], id = card["id"].text
+                            amountField(card["name"].text+" ($)", Binding(get: { allocations[id] ?? "" },
+                                                                         set: { allocations[id] = $0 }))
+                        }
+                    }
                 }
+            }
+            AsyncAction(title: "Compare scenarios", disabled: store.demo || store.snapshot?.viewOnly != false) {
+                let version = signature
+                planId = UUID().uuidString
+                let payload = input
+                if bonus { try await saveDraft(payload) }
+                let answer = try await store.json("api/credit-cards/debt-scenarios", body: payload)
+                if signature == version { reviewed = payload; result = answer; message = nil }
+            }.buttonStyle(.borderedProminent)
+            if bonus {
+                AsyncAction(title: "Save bonus inputs", disabled: store.demo || store.snapshot?.viewOnly != false) {
+                    try await saveDraft(input)
+                    message = "Bonus inputs saved across devices."
+                }
+            }
+            if let message { Text(message).font(.footnote).foregroundStyle(theme.accent) }
+        }
+    }
+
+    private var recordedBalances: some View {
+        Panel {
+            DisclosureGroup("Recorded card balances") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Choose a card to update its balance, date, or APR.").font(.footnote)
+                    ForEach(cards["cards"].list.indices, id: \.self) { i in
+                        let card = cards["cards"].list[i]
+                        Button { selected = SourceSelection(value: card) } label: {
+                            HStack {
+                                Text(card["name"].text)
+                                Spacer()
+                                Text(card["balance"] == .null ? "Add balance" : card["balance"].number.dollars)
+                                Image(systemName: "chevron.right").font(.caption)
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain).disabled(store.demo || store.snapshot?.viewOnly != false)
+                    }
+                }.padding(.top, 8)
             }
         }
     }
+
     private var regularFields: some View {
-        Section("Additional debt payments") {
-            MoneyField(title:"Extra each month ($)",value:$extra)
-            MoneyField(title:"One-time extra ($)",value:$lump)
+        Panel {
+            Text("Additional debt payments").font(.headline)
+            amountField("Extra each month ($)", $extra)
+            amountField("One-time extra ($)", $lump)
             DatePicker("First payment",selection:$start,displayedComponents:.date)
             Stepper("Months: \(months)",value:$months,in:1...24)
         }
     }
     private var comparison: some View {
         Group {
-            Section("Coverage") {
+            Panel {
+                Text("Forecast coverage").font(.headline)
                 MetricLine(label:"Bill-pay earmarks protected",value:result["earmarked"].number)
                 MetricLine(label:"Effective cash floor",value:result["buffer"].number)
                 Text("\(Int(result["modeled"].number)) accounts · through \(result["through"].text)")
@@ -165,17 +240,22 @@ struct DebtPlannerView: View {
                 Text("Estimates assume fixed APRs and no new charges. Potential monthly relief requires confirmed payoff and removal of future payments; saving a scenario does not stop recurring bills. LMCC relief ends in December 2027.").font(.footnote).foregroundStyle(.secondary)
                 if result["lmccAssumed"].flag { Text("LMCC uses an assumed $3,000 January balance and $250 monthly payments. Assumed installments are preview-only.").font(.footnote) }
             }
+            Panel {
+                Text("Keep a named comparison").font(.headline)
+                TextField("Comparison name", text: $comparisonName).textFieldStyle(.roundedBorder)
+                Text("Enter a name to keep one of the scenarios below.").font(.footnote).foregroundStyle(.secondary)
+            }
             ForEach(result["scenarios"].list.indices,id:\.self) { i in
                 let plan = result["scenarios"].list[i]
-                Section {
+                Panel {
+                    DebtScenarioCard(plan:plan,baseline:result["scenarios"].list.first ?? .null,through:result["through"].text) {
+                        _ = try await store.json("api/credit-cards/debt-scenarios/save",body:["input":reviewed,"planId":planId,"strategy":plan["strategy"].text,"fingerprint":result["fingerprint"].text])
+                        await store.refresh(); result = .null; message = "Debt plan added to your shared calendar. No money has been sent."
+                    }
                     AsyncAction(title:"Keep comparison · "+plan["strategy"].text.capitalized,disabled:comparisonName.trimmingCharacters(in:.whitespaces).isEmpty) {
                         try await store.plan("scenario",values:["name":comparisonName,"input":reviewed,"strategy":plan["strategy"].text,"fingerprint":result["fingerprint"].text])
                         message = "Comparison kept in Your plan → Scenarios. Calendar unchanged."
                     }
-                }
-                DebtScenarioCard(plan:plan,baseline:result["scenarios"].list.first ?? .null,through:result["through"].text) {
-                    _ = try await store.json("api/credit-cards/debt-scenarios/save",body:["input":reviewed,"planId":planId,"strategy":plan["strategy"].text,"fingerprint":result["fingerprint"].text])
-                    await store.refresh(); result = .null; message = "Debt plan added to your shared calendar. No money has been sent."
                 }
             }
         }
@@ -193,7 +273,8 @@ struct DebtScenarioCard: View {
     let save: () async throws -> Void
     private var title: String { ["baseline":"Current plan","avalanche":"Reduce interest","snowball":"Clear smaller balances","relief":"Free up monthly cash","lmcc":"Clear LMCC dues first","custom":"Your allocation"][plan["strategy"].text] ?? "Scenario" }
     var body: some View {
-        Section(title) {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.headline)
             MetricLine(label:"Debt payments added",value:plan["deployed"].number)
             MetricLine(label:"Potential monthly outflow freed",value:plan["monthlyRelief"].number).foregroundStyle(Theme.positive)
             MetricLine(label:"Estimated interest saved",value:baseline["interest"].number-plan["interest"].number)

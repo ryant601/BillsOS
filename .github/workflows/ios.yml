@@ -58,6 +58,16 @@ jobs:
           grep -q "BillsOS Mac session storage check passed" "$RUNNER_TEMP/billsos-mac-launch.log"
           screencapture -x "$RUNNER_TEMP/billsos-mac-preview.png" || true
           kill "$preview_pid"
+          wait "$preview_pid" || true
+          for width in 480 800 1100; do
+            "$mac_app_path/Contents/MacOS/$mac_executable" --billsos-preview --bonus-preview-width "$width" -bonus-net 14000 -bonus-reno 2500 -bonus-reserve 1500 -bonus-cushion 500 > "$RUNNER_TEMP/bonus-$width.log" 2>&1 &
+            preview_pid=$!
+            sleep 4
+            kill -0 "$preview_pid"
+            screencapture -x "$RUNNER_TEMP/bonus-$width.png"
+            kill "$preview_pid"
+            wait "$preview_pid" || true
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -65,3 +75,4 @@ jobs:
           path: |
             ${{ runner.temp }}/billsos-mac-preview.png
             ${{ runner.temp }}/billsos-mac-launch.log
+            ${{ runner.temp }}/bonus-*.png
