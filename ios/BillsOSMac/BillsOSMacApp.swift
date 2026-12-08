@@ -76,7 +76,7 @@ final class MacNotificationDelegate: NSObject, NSApplicationDelegate, UNUserNoti
 private enum MacSection: String, CaseIterable, Identifiable {
     case week, calendar, spending, debt, plan, manage, reports, settings
     var id: String { rawValue }
-    var title: String { switch self { case .week: return "This Week"; case .calendar: return "Calendar"; case .spending: return "Spending"; case .debt: return "Debt"; case .plan: return "Your plan"; case .manage: return "Manage"; case .reports: return "Reports"; case .settings: return "Settings" } }
+    var title: String { switch self { case .week: return "This Week"; case .calendar: return "Bills Calendar"; case .spending: return "Spending"; case .debt: return "Debt"; case .plan: return "Your plan"; case .manage: return "Manage"; case .reports: return "Reports"; case .settings: return "Settings" } }
     var icon: String { switch self { case .week: return "calendar.badge.clock"; case .calendar: return "calendar"; case .spending: return "cart.fill"; case .debt: return "creditcard"; case .plan: return "leaf"; case .manage: return "slider.horizontal.3"; case .reports: return "chart.bar.xaxis"; case .settings: return "gearshape" } }
 }
 struct MacWorkspaceView: View {
