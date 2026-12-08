@@ -58,10 +58,12 @@ struct SpendingView: View {
     @Environment(\.openWindow) private var openWindow
     private let dashboardSpacing: CGFloat = 20
     private let scrollBottomPadding: CGFloat = 0
+    private let dailyChartTitleFont: Font = .title3.bold()
     #else
     @State private var drill: SpendingDrill?
     private let dashboardSpacing: CGFloat = 18
     private let scrollBottomPadding: CGFloat = 20
+    private let dailyChartTitleFont: Font = .headline
     #endif
     private var owner: Bool { store.snapshot?.viewOnly == false && !store.demo }
     private var account: JSONValue { data["accounts"].list.first { $0["id"] == data["selectedAccountId"] } ?? .null }
@@ -135,6 +137,8 @@ struct SpendingView: View {
     private var macDashboard: some View {
         let column = GridItem(.flexible(minimum: 0), spacing: dashboardSpacing, alignment: .topLeading)
         let hasActivity = data["transactionCount"].number > 0
+        let hasCategories = !data["categories"].list.isEmpty
+        let hasMerchants = !data["merchants"].list.isEmpty
 
         return VStack(alignment: .leading, spacing: dashboardSpacing) {
             periodPicker
@@ -143,15 +147,27 @@ struct SpendingView: View {
             LazyVGrid(columns: [column, column], alignment: .leading, spacing: dashboardSpacing) {
                 balanceCard
                 summaryCard
-                if hasActivity {
-                    if !data["categories"].list.isEmpty { categoriesCard }
-                    if !data["insights"]["daily"].list.isEmpty { dailyCard }
-                    if !data["merchants"].list.isEmpty { merchantsCard }
-                    recentCard
+                if hasActivity && (hasCategories || hasMerchants) {
+                    VStack(alignment: .leading, spacing: dashboardSpacing) {
+                        if hasCategories { categoriesCard }
+                        if hasMerchants { merchantsCard }
+                    }
+                    macActivityColumn
                 }
             }
 
-            if !hasActivity { emptyActivity }
+            if !hasActivity {
+                emptyActivity
+            } else if !hasCategories && !hasMerchants {
+                macActivityColumn
+            }
+        }
+    }
+
+    private var macActivityColumn: some View {
+        VStack(alignment: .leading, spacing: dashboardSpacing) {
+            if !data["insights"]["daily"].list.isEmpty { dailyCard }
+            recentCard
         }
     }
     #endif
@@ -336,7 +352,7 @@ struct SpendingView: View {
     }
     private var dailyCard: some View {
         Panel {
-            HStack { Text("The rhythm of your spending").font(.headline); Spacer(); Image(systemName:"chart.bar.xaxis").foregroundStyle(theme.accent) }
+            HStack { Text("The rhythm of your spending").font(dailyChartTitleFont); Spacer(); Image(systemName:"chart.bar.xaxis").foregroundStyle(theme.accent) }
             Text("Posted purchases by day").font(.caption).foregroundStyle(.secondary)
             Chart(data["insights"]["daily"].list.indices,id:\.self) { i in
                 let point = data["insights"]["daily"].list[i]
