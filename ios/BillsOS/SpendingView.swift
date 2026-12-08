@@ -6,7 +6,7 @@ private enum SpendingPeriod: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String { switch self { case .cycle: return "Since transfer"; case .week: return "Week"; case .month: return "Month"; case .custom: return "Dates" } }
 }
-private struct SpendingDrill: Identifiable {
+struct SpendingDrill: Identifiable {
     let id = UUID()
     let title: String
     var filter = "all"
@@ -53,7 +53,12 @@ struct SpendingView: View {
     @State private var showCategories = false
     @State private var selected: SourceSelection?
     @State private var disconnect: SourceSelection?
+    #if os(macOS)
+    @Environment(MacSpendingActivity.self) private var activity
+    @Environment(\.openWindow) private var openWindow
+    #else
     @State private var drill: SpendingDrill?
+    #endif
     private var owner: Bool { store.snapshot?.viewOnly == false && !store.demo }
     private var account: JSONValue { data["accounts"].list.first { $0["id"] == data["selectedAccountId"] } ?? .null }
     private var connection: JSONValue { data["connections"].list.first { $0["id"] == account["connectionId"] } ?? .null }
@@ -125,10 +130,21 @@ struct SpendingView: View {
         .sheet(isPresented:$bankSettings) { settingsSheet.billsSheetSize() }
         .sheet(isPresented:$showGuide) { guideSheet.billsSheetSize() }
         .sheet(item:$selected) { SpendingTransactionEditor(value:$0.value,data:data,start:data["start"].text,end:data["end"].text) { _ in Task { await reload() } }.billsSheetSize() }
+        #if os(macOS)
+        .onChange(of:activity.editRevision) { _, _ in Task { await reload() } }
+        #else
         .sheet(item:$drill,onDismiss:{ Task { await reload() } }) { request in
             SpendingActivityView(request:request,accountId:account["id"].text,start:data["start"].text,end:data["end"].text)
         }
-
+        #endif
+    }
+    private func showActivity(_ drill: SpendingDrill) {
+        #if os(macOS)
+        activity.request = .init(drill:drill,accountId:account["id"].text,start:data["start"].text,end:data["end"].text)
+        openWindow(id:MacSpendingActivity.windowID)
+        #else
+        self.drill = drill
+        #endif
     }
     private func notice(_ text: String,icon: String,color: Color) -> some View {
         Label(text,systemImage:icon).font(.footnote).foregroundStyle(color).padding(16).frame(maxWidth:.infinity,alignment:.leading).background(theme.panel,in:RoundedRectangle(cornerRadius:18))
@@ -233,10 +249,10 @@ struct SpendingView: View {
             HStack(alignment:.firstTextBaseline) {
                 Text(data["periodLabel"].text).font(.title3.bold())
                 Spacer()
-                Button { drill = SpendingDrill(title:"All activity") } label: { Label("Activity",systemImage:"arrow.up.right") }.font(.caption.bold())
+                Button { showActivity(SpendingDrill(title:"All activity")) } label: { Label("Activity",systemImage:"arrow.up.right") }.font(.caption.bold())
             }
             Text(Dates.label(data["start"].text)+" – "+Dates.label(data["end"].text)).font(.caption).foregroundStyle(.secondary)
-            Button { drill = SpendingDrill(title:"Purchases",filter:"purchases") } label: {
+            Button { showActivity(SpendingDrill(title:"Purchases",filter:"purchases")) } label: {
                 VStack(alignment:.leading,spacing:4) {
                     Text("Posted purchases").font(.subheadline).foregroundStyle(.secondary)
                     HStack { Text(dollars(data["totals"]["postedSpendingCents"]).dollars).font(.system(size:34,weight:.bold,design:.rounded)).minimumScaleFactor(0.6).lineLimit(1); Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary) }
@@ -255,7 +271,7 @@ struct SpendingView: View {
             ForEach(data["incomeCategories"].list.indices,id:\.self) { index in
                 let entry = data["incomeCategories"].list[index]
                 Button {
-                    drill = SpendingDrill(title:entry["name"].text,filter:"income",category:entry["name"].text)
+                    showActivity(SpendingDrill(title:entry["name"].text,filter:"income",category:entry["name"].text))
                 } label: {
                     HStack {
                         Text(entry["name"].text)
@@ -272,12 +288,12 @@ struct SpendingView: View {
                 } else { Text("No posted transfer in was found. Showing this month instead.").font(.caption).foregroundStyle(.secondary) }
             }
             if data["insights"]["reviewCount"].number > 0 {
-                Button { drill = SpendingDrill(title:"Needs a category",filter:"review") } label: { Label("\(Int(data["insights"]["reviewCount"].number)) items need a category",systemImage:"tag.circle").font(.footnote) }
+                Button { showActivity(SpendingDrill(title:"Needs a category",filter:"review")) } label: { Label("\(Int(data["insights"]["reviewCount"].number)) items need a category",systemImage:"tag.circle").font(.footnote) }
             }
         }
     }
     private func smallMetric(_ title: String,value: Double,icon: String,filter: String) -> some View {
-        Button { drill = SpendingDrill(title:title,filter:filter) } label: {
+        Button { showActivity(SpendingDrill(title:title,filter:filter)) } label: {
             VStack(alignment:.leading,spacing:8) { Label(title,systemImage:icon).font(.caption).foregroundStyle(.secondary); Text(value.dollars).font(.headline).monospacedDigit() }.frame(maxWidth:.infinity,alignment:.leading).padding(12).background(theme.panel,in:RoundedRectangle(cornerRadius:14))
         }.buttonStyle(.plain)
     }
@@ -289,7 +305,7 @@ struct SpendingView: View {
                 SectorMark(angle:.value("Spent",dollars(c["amountCents"])),innerRadius:.ratio(0.68),angularInset:2).cornerRadius(4).foregroundStyle(SpendingStyle.color(i))
             }.frame(height:170).chartLegend(.hidden).accessibilityLabel("Spending by category. Category amounts are listed below.")
             ForEach(Array(data["categories"].list.prefix(showCategories ? data["categories"].list.count : 4).enumerated()),id:\.offset) { i,c in
-                Button { drill = SpendingDrill(title:c["name"].text,filter:"purchases",category:c["name"].text) } label: {
+                Button { showActivity(SpendingDrill(title:c["name"].text,filter:"purchases",category:c["name"].text)) } label: {
                     HStack(spacing:12) {
                         Image(systemName:SpendingStyle.icon(c["name"].text)).frame(width:30,height:30).foregroundStyle(SpendingStyle.color(i)).background(SpendingStyle.color(i).opacity(0.12),in:RoundedRectangle(cornerRadius:9))
                         VStack(alignment:.leading,spacing:2) { Text(c["name"].text.capitalized).font(.subheadline.weight(.medium)); Text("\(Int((c["amountCents"].number/max(1,data["totals"]["postedSpendingCents"].number))*100))% of purchases").font(.caption2).foregroundStyle(.secondary) }
@@ -314,7 +330,7 @@ struct SpendingView: View {
         Panel {
             Text("Your top places").font(.title3.bold())
             ForEach(Array(data["merchants"].list.prefix(3).enumerated()),id:\.offset) { i,m in
-                Button { drill = SpendingDrill(title:m["name"].text,filter:"purchases",merchant:m["name"].text) } label: {
+                Button { showActivity(SpendingDrill(title:m["name"].text,filter:"purchases",merchant:m["name"].text)) } label: {
                     HStack(spacing:12) {
                         Text(String(m["name"].text.prefix(1)).uppercased()).font(.headline).frame(width:38,height:38).background(SpendingStyle.color(i).opacity(0.14),in:Circle()).foregroundStyle(SpendingStyle.color(i))
                         VStack(alignment:.leading,spacing:3) { Text(m["name"].text).font(.subheadline.weight(.medium)); Text("\(Int(m["count"].number)) purchases").font(.caption).foregroundStyle(.secondary) }
@@ -326,7 +342,7 @@ struct SpendingView: View {
     }
     private var recentCard: some View {
         Panel {
-            HStack { Text("Latest activity").font(.title3.bold()); Spacer(); Button("See all") { drill = SpendingDrill(title:"All activity") }.font(.footnote.bold()) }
+            HStack { Text("Latest activity").font(.title3.bold()); Spacer(); Button("See all") { showActivity(SpendingDrill(title:"All activity")) }.font(.footnote.bold()) }
             Text("Tap a transaction to change its category.").font(.caption).foregroundStyle(.secondary)
             ForEach(Array(data["transactions"].list.prefix(5).enumerated()),id:\.offset) { _,t in
                 Button { selected = SourceSelection(value:t) } label: { SpendingTransactionRow(value:t) }.buttonStyle(.plain)
@@ -485,6 +501,51 @@ private struct SpendingTransactionRow: View {
         }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
     }
 }
+#if os(macOS)
+@Observable final class MacSpendingActivity {
+    static let windowID = "spending-activity"
+
+    struct Request {
+        let drill: SpendingDrill
+        let accountId: String
+        let start: String
+        let end: String
+    }
+
+    var request: Request?
+    var editRevision = 0
+}
+
+struct MacSpendingActivityWindow: View {
+    @EnvironmentObject private var store: BillsStore
+    @Environment(\.dismissWindow) private var dismissWindow
+    let activity: MacSpendingActivity
+
+    private var visibleRequest: MacSpendingActivity.Request? {
+        guard store.signedIn, !store.demo, store.snapshot?.viewOnly == false else { return nil }
+        return activity.request
+    }
+
+    var body: some View {
+        Group {
+            if let request = visibleRequest {
+                SpendingActivityView(request:request.drill,accountId:request.accountId,start:request.start,end:request.end) {
+                    activity.editRevision += 1
+                }
+                .id(request.drill.id)
+            } else {
+                Color.clear
+            }
+        }
+        .frame(minWidth:880,minHeight:420)
+        .onChange(of:visibleRequest?.drill.id,initial:true) { _, id in
+            if id == nil { dismissWindow(id:MacSpendingActivity.windowID) }
+        }
+        .onDisappear { activity.request = nil }
+    }
+}
+#endif
+
 private struct SpendingActivityView: View {
     @EnvironmentObject private var store: BillsStore
     @Environment(\.dismiss) private var dismiss
@@ -492,6 +553,7 @@ private struct SpendingActivityView: View {
     let accountId: String
     let start: String
     let end: String
+    var onSave: () -> Void = {}
     @State private var data: JSONValue = .null
     @State private var search = ""
     @State private var filter = "all"
@@ -506,30 +568,59 @@ private struct SpendingActivityView: View {
         NavigationStack {
             #if os(macOS)
             HSplitView {
-                VStack(alignment:.leading,spacing:12) {
-                    HStack { Text(Dates.label(start)+" – "+Dates.label(end)); Spacer(); Text("\(Int(data["matchingTransactionCount"].number)) items") }.font(.caption).foregroundStyle(.secondary).padding(.horizontal)
-                    if request.filter == "all" && request.category.isEmpty && request.merchant.isEmpty {
-                        activityFilter.padding(.horizontal)
+                VStack(alignment:.leading,spacing:0) {
+                    HStack(spacing:12) {
+                        Text(Dates.label(start)+" – "+Dates.label(end))
+                        if loading { ProgressView().controlSize(.small).accessibilityLabel("Loading transactions") }
+                        Spacer()
+                        Text("\(Int(data["matchingTransactionCount"].number)) items")
+                        if request.filter == "all" && request.category.isEmpty && request.merchant.isEmpty {
+                            activityFilter.fixedSize()
+                        }
                     }
-                    if loading { ProgressView() }
-                    if let error { Text(error).foregroundStyle(Theme.coral) }
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(12)
+                    if let error {
+                        Text(error).foregroundStyle(Theme.coral).padding([.horizontal,.bottom],12)
+                    }
+                    Divider()
                     Table(rows.map { SpendingTableRow(value:$0) },selection:$selectedRow) {
-                        TableColumn("Date") { Text(Dates.label($0.value["date"].text)) }.width(min:100,ideal:120)
-                        TableColumn("Merchant") { Text($0.value["merchant"].text) }.width(min:150,ideal:220)
-                        TableColumn("Category") { Text($0.value["category"].text.capitalized) }.width(min:110,ideal:150)
-                        TableColumn("Amount") { Text(($0.value["amountCents"].number < 0 ? "+" : "−")+(abs($0.value["amountCents"].number)/100).dollars).monospacedDigit().foregroundStyle($0.value["amountCents"].number < 0 ? Theme.positive : .primary) }.width(100)
-                        TableColumn("Status") { Text($0.value["pending"].flag ? "Pending" : "Posted").foregroundStyle(.secondary) }.width(70)
+                        TableColumn("Date") { Text(Dates.label($0.value["date"].text)) }.width(min:95,ideal:116)
+                        TableColumn("Merchant") { Text($0.value["merchant"].text) }.width(min:125,ideal:190)
+                        TableColumn("Category") { Text($0.value["category"].text.capitalized) }.width(min:105,ideal:140)
+                        TableColumn("Amount") { Text(($0.value["amountCents"].number < 0 ? "+" : "−")+(abs($0.value["amountCents"].number)/100).dollars).monospacedDigit().foregroundStyle($0.value["amountCents"].number < 0 ? Theme.positive : .primary) }.width(90)
+                        TableColumn("Status") { Text($0.value["pending"].flag ? "Pending" : "Posted").foregroundStyle(.secondary) }.width(64)
                     }
-                    if data["matchingTransactionCount"].number > 500 { Text("Showing the latest 500 matches. Narrow the search or dates for more.").font(.caption).padding(.horizontal) }
-                }.frame(minWidth:610)
+                    .frame(maxWidth:.infinity,maxHeight:.infinity)
+                    .overlay {
+                        if !loading, error == nil, data != .null, rows.isEmpty {
+                            ContentUnavailableView("No matching activity",systemImage:"magnifyingglass",description:Text("Try a different search or filter."))
+                        }
+                    }
+                    if data["matchingTransactionCount"].number > 500 {
+                        Text("Showing the latest 500 matches. Narrow the search or dates for more.")
+                            .font(.caption)
+                            .padding(12)
+                    }
+                }
+                .frame(minWidth:570,maxHeight:.infinity)
                 Group {
-                    if let row = rows.first(where:{$0["id"].text == selectedRow}) {
-                        SpendingTransactionEditor(value:row,data:data,start:start,end:end,inline:true) { _ in Task { await load() } }.id(row["id"].text)
-                    } else { ContentUnavailableView("Choose a transaction",systemImage:"tag",description:Text("Select a row to review it and change its category.")) }
-                }.frame(minWidth:340,idealWidth:380,maxWidth:460)
-            }.frame(minWidth:1000,minHeight:620)
-            .navigationTitle(request.title).searchable(text:$search,prompt:"Search this activity")
-            .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { dismiss() } } }
+                    if let row = rows.first(where: { $0["id"].text == selectedRow }) {
+                        SpendingTransactionEditor(value:row,data:data,start:start,end:end,inline:true) { _ in
+                            onSave()
+                            Task { await load() }
+                        }
+                        .id(row["id"].text)
+                    } else {
+                        ContentUnavailableView("Choose a transaction",systemImage:"tag",description:Text("Select a row to review it and change its category."))
+                    }
+                }
+                .frame(minWidth:300,idealWidth:340,maxWidth:460,maxHeight:.infinity)
+            }
+            .frame(maxWidth:.infinity,maxHeight:.infinity)
+            .navigationTitle(request.title)
+            .searchable(text:$search,prompt:"Search this activity")
             .task(id:taskKey) { await load() }
             #else
             List {
@@ -604,51 +695,61 @@ struct SpendingTransactionEditor: View {
     }
     init(value: JSONValue,data: JSONValue,start: String,end: String,inline: Bool = false,onSave: @escaping (JSONValue)->Void) { self.inline = inline; self.value = value; self.data = data; self.start = start; self.end = end; self.onSave = onSave; _category = State(initialValue:value["category"].text); _kind = State(initialValue:value["kind"].text) }
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Text(value["merchant"].text).font(.headline)
-                    MetricLine(label:value["amountCents"].number < 0 ? "Money in" : "Money out",value:abs(value["amountCents"].number)/100)
-                    Text(SpendingFunding.postedDate(value["date"].text)).font(.subheadline)
-                    if value["pending"].flag { Label("Pending",systemImage:"clock").font(.caption) }
-                    if !value["description"].text.isEmpty { Text(value["description"].text).font(.caption).foregroundStyle(.secondary) }
+        if inline {
+            editorForm.formStyle(.grouped)
+        } else {
+            NavigationStack {
+                editorForm
+                    .navigationTitle("Edit transaction")
+                    .billsTitleStyle()
+                    .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
+            }
+            .billsSheetSize()
+        }
+    }
+    private var editorForm: some View {
+        Form {
+            Section {
+                Text(value["merchant"].text).font(.headline)
+                MetricLine(label:value["amountCents"].number < 0 ? "Money in" : "Money out",value:abs(value["amountCents"].number)/100)
+                Text(SpendingFunding.postedDate(value["date"].text)).font(.subheadline)
+                if value["pending"].flag { Label("Pending",systemImage:"clock").font(.caption) }
+                if !value["description"].text.isEmpty { Text(value["description"].text).font(.caption).foregroundStyle(.secondary) }
+            }
+            Section("Transaction type") {
+                Picker("Count as",selection:$kind) {
+                    if value["amountCents"].number >= 0 { Text("Spending").tag("expense") }
+                    Text("Transfer").tag("transfer")
+                    if value["amountCents"].number < 0 { Text("Income").tag("income") }
+                    if value["amountCents"].number <= 0 { Text("Credit / refund").tag("credit") }
                 }
-                Section("Transaction type") {
-                    Picker("Count as",selection:$kind) {
-                        if value["amountCents"].number >= 0 { Text("Spending").tag("expense") }
-                        Text("Transfer").tag("transfer")
-                        if value["amountCents"].number < 0 { Text("Income").tag("income") }
-                        if value["amountCents"].number <= 0 { Text("Credit / refund").tag("credit") }
-                    }
-                    if kind == "income" {
-                        Text("Counts toward income for this period. Choose Delivery income or enter a category name below.").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Section("Category") {
-                    Menu {
-                        ForEach(categories,id:\.self) { option in
-                            Button { category = option } label: { if option == cleanCategory { Label(option,systemImage:"checkmark") } else { Text(option) } }
-                        }
-                    } label: { Label("Choose a category",systemImage:"tag") }
-                    TextField("Category name",text:$category).billsCapitalization(.words)
-                    if cleanCategory.count > 80 { Text("Use 80 characters or fewer.").font(.caption).foregroundStyle(Theme.coral) }
-                    Text("Choose a category or type your own. Your choice applies to this transaction and is kept when the bank syncs again.").font(.caption).foregroundStyle(.secondary)
-                    Button("Use automatic category") { category = "" }
-                    if cleanCategory.isEmpty { Text("The automatic category will be used when you save.").font(.caption).foregroundStyle(.secondary) }
-                }
-                Section {
-                    AsyncAction(title:"Save changes") {
-                        let next = try await store.json("api/bank/transaction",body:["id":value["id"].text,"revision":data["revision"].number,"category":cleanCategory,"kind":kind,"accountId":data["selectedAccountId"].text,"start":start,"end":end])
-                        onSave(next); if !inline { dismiss() }
-                    }.disabled(cleanCategory.count > 80)
-                }
-            }.navigationTitle("Edit transaction").billsTitleStyle()
-            .onChange(of:category) { _, next in
-                if value["amountCents"].number < 0 && ["income","delivery income"].contains(next.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()) {
-                    kind = "income"
+                if kind == "income" {
+                    Text("Counts toward income for this period. Choose Delivery income or enter a category name below.").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .toolbar { if !inline { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } } }
-        }.billsSheetSize(!inline)
+            Section("Category") {
+                Menu {
+                    ForEach(categories,id:\.self) { option in
+                        Button { category = option } label: { if option == cleanCategory { Label(option,systemImage:"checkmark") } else { Text(option) } }
+                    }
+                } label: { Label("Choose a category",systemImage:"tag") }
+                TextField("Category name",text:$category).billsCapitalization(.words)
+                if cleanCategory.count > 80 { Text("Use 80 characters or fewer.").font(.caption).foregroundStyle(Theme.coral) }
+                Text("Choose a category or type your own. Your choice applies to this transaction and is kept when the bank syncs again.").font(.caption).foregroundStyle(.secondary)
+                Button("Use automatic category") { category = "" }
+                if cleanCategory.isEmpty { Text("The automatic category will be used when you save.").font(.caption).foregroundStyle(.secondary) }
+            }
+            Section {
+                AsyncAction(title:"Save changes") {
+                    let next = try await store.json("api/bank/transaction",body:["id":value["id"].text,"revision":data["revision"].number,"category":cleanCategory,"kind":kind,"accountId":data["selectedAccountId"].text,"start":start,"end":end])
+                    onSave(next); if !inline { dismiss() }
+                }.disabled(cleanCategory.count > 80)
+            }
+        }
+        .onChange(of:category) { _, next in
+            if value["amountCents"].number < 0 && ["income","delivery income"].contains(next.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()) {
+                kind = "income"
+            }
+        }
     }
 }

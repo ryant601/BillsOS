@@ -5,12 +5,19 @@ import UserNotifications
 @main struct BillsOSMacApp: App {
     @NSApplicationDelegateAdaptor(MacNotificationDelegate.self) private var delegate
     @StateObject private var store = BillsStore()
+    @State private var spendingActivity = MacSpendingActivity()
     @Environment(\.scenePhase) private var phase
     @AppStorage("billsos-app-lock") private var locked = false
     var body: some Scene {
         WindowGroup("BillsOS") {
             Group {
-                if store.signedIn { AppLockView { MacWorkspaceView() } }
+                if store.signedIn {
+                    AppLockView {
+                        MacWorkspaceView()
+                            .environment(spendingActivity)
+                            .onDisappear { spendingActivity.request = nil }
+                    }
+                }
                 else { LoginView().frame(maxWidth:620,maxHeight:.infinity).frame(maxWidth:.infinity,maxHeight:.infinity).background(AppBackground()) }
             }
             .environmentObject(store)
@@ -42,6 +49,14 @@ import UserNotifications
                 Button("Refresh shared data") { Task { await store.refresh() } }.keyboardShortcut("r").disabled(!store.signedIn || store.demo)
             }
         }
+        Window("Spending Activity",id:MacSpendingActivity.windowID) {
+            MacSpendingActivityWindow(activity:spendingActivity)
+                .environmentObject(store)
+                .modifier(AppAppearanceStyle())
+        }
+        .defaultSize(width:1160,height:720)
+        .windowResizability(.contentMinSize)
+        .commandsRemoved()
         Settings {
             MacSettingsView()
                 .environmentObject(store)
