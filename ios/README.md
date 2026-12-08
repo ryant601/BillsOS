@@ -2,6 +2,12 @@
 
 The Xcode project has **BillsOS** (iPhone) and **BillsOSMac** (native macOS 14+) schemes. To run the desktop app, choose BillsOSMac → My Mac → Run. Sign in with the same BillsOS household account; existing bank connections and saved categories are shared. See [Mac setup](BillsOSMac/README.md) for signing, capabilities and desktop shortcuts.
 
+## Run both apps from Xcode
+
+Choose **BillsOS Run Both**, select your iPhone or an iPhone simulator, and press **⌘R**. The Mac app builds and launches during the Run action. Xcode attaches its debugger to the iPhone app. Running again relaunches the Mac build so it picks up changes.
+
+Both targets use their usual signing settings. If the Mac build fails, check the Run log in Xcode’s Report navigator. Use **BillsOSMac** when you want to attach the debugger to the Mac app.
+
 # BillsOS for iPhone — first native slice
 
 Open `BillsOS.xcodeproj` on a Mac with Xcode. Target: iOS 17+, SwiftUI, no third-party dependencies. The app talks to the existing HTTPS Railway service. There are no passwords, signing keys or household balances in this source tree.
