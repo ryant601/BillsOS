@@ -163,7 +163,7 @@ test('dashboard installs one current calendar sync script and date resets use to
   assert.match(loader, /upsertScript\(html, '<script id="billsosCrossDeviceSyncV2" defer src="\/billsos-cross-device-sync-v2\.js/);
   assert.doesNotMatch(loader, /src="\/billsos-cross-device-sync\.js/);
   assert.match(editor, /deleted:true,originalDate:orig,updatedAt:stamp/);
-  assert.match(editor, /map\[key\]=\{deleted:true,originalDate:originalDate\(key\),updatedAt:new Date\(\)\.toISOString\(\)\}/);
+  assert.match(editor, /nextDate\[key\]=\{deleted:true,originalDate:orig,updatedAt:stamp\}/);
 });
 
 test('phones force list and restore the saved desktop view when resized', () => {

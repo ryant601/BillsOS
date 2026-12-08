@@ -255,15 +255,14 @@ struct LiabilityEditor: View {
                     }
                     Text("Creating or editing an account does not add payments. Link an existing bill or preview a separate payment plan before saving it to Calendar.").font(.footnote).foregroundStyle(.secondary)
                 }
-                AsyncAction(title:"Save liability",disabled:name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty) {
-                    var value = item.any as? [String:Any] ?? [:]
-                    value["name"] = name; value["category"] = category; value["balance"] = balance; value["apr"] = apr; value["payment"] = payment; value["monthlyCharge"] = charges
-                    value["balanceAsOf"] = Dates.iso(date); value["firstDate"] = Dates.iso(firstDate); value["linkedBillId"] = linkedBill; value["archived"] = archived
-                    portfolio = try await store.json("api/liabilities",body:["revision":portfolio["revision"].number,"item":value]); dismiss()
-                }
             }.navigationTitle(item == .null ? "Add liability" : "Edit liability").billsTitleStyle()
             .environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
-            .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
+            .saveCancelEditor(disabled:name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty) {
+                var value = item.any as? [String:Any] ?? [:]
+                value["name"] = name; value["category"] = category; value["balance"] = balance; value["apr"] = apr; value["payment"] = payment; value["monthlyCharge"] = charges
+                value["balanceAsOf"] = Dates.iso(date); value["firstDate"] = Dates.iso(firstDate); value["linkedBillId"] = linkedBill; value["archived"] = archived
+                portfolio = try await store.json("api/liabilities",body:["revision":portfolio["revision"].number,"item":value]); dismiss()
+            }
         }
     }
 }

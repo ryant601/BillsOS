@@ -187,12 +187,14 @@ struct PocketEditor: View {
                     Picker("Held in",selection:$location) { Text("External savings").tag("external"); Text("Bill-pay account").tag("bill-pay") }
                     Text("Enter only money already earmarked. Suggestions for future contributions are not automatically added to the calendar.").font(.footnote)
                 }
-                AsyncAction(title:"Save pocket") { try await store.plan("pocket",values:["id":id,"name":name,"balance":Double(balance) ?? -1,"target":Double(target) ?? -1,"targetDate":Dates.iso(date),"location":location]); dismiss() }
                 if value != .null { Button("Remove pocket",role:.destructive) { removing = true } }
                 if let error { Text(error).foregroundStyle(Theme.coral) }
             }.navigationTitle(value == .null ? "New pocket" : "Edit pocket")
             .environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
-            .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
+            .saveCancelEditor(disabled:store.saving != nil || name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty) {
+                try await store.plan("pocket",values:["id":id,"name":name,"balance":Double(balance) ?? -1,"target":Double(target) ?? -1,"targetDate":Dates.iso(date),"location":location])
+                dismiss()
+            }
             .confirmationDialog("Remove this earmark? Money stays in its account.",isPresented:$removing) {
                 Button("Remove pocket",role:.destructive) { Task { do { try await store.plan("remove-pocket",values:["id":id]); dismiss() } catch { self.error = error.localizedDescription } } }
             }

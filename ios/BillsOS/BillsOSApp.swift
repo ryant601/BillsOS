@@ -319,9 +319,6 @@ struct AddItemForm: View {
     @State private var category = "Other"
     @State private var payMethod = "manual"
     @State private var notes = ""
-    @State private var submitting = false
-    @State private var formError: String?
-    @State private var message: String?
     private var value: Double? { Double(amount.replacingOccurrences(of:",",with:".")) }
     private var valid: Bool {
         let clean = name.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -361,40 +358,14 @@ struct AddItemForm: View {
                 Section {
                     Text("Adds this item to the shared BillsOS forecast. No money is sent. Dates are in New York time; the current forecast runs through December 2027.").font(.footnote).foregroundStyle(.secondary)
                 }
-                if let formError {
-                    Section {
-                        Text(formError).foregroundStyle(Theme.coral)
-                        Button("Refresh calendar, keep these details") {
-                            Task {
-                                await store.refresh()
-                                if let error = store.error { self.formError = error }
-                                else { self.formError = nil; message = "Calendar refreshed. Review your details, then tap Add again." }
-                            }
-                        }
-                    }
-                }
-                if let message { Section { Text(message).font(.footnote) } }
             }
-            .disabled(submitting)
             .navigationTitle(kind.title)
             .billsTitleStyle()
-            .toolbar {
-                ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() }.disabled(submitting) }
-                ToolbarItem(placement:.confirmationAction) {
-                    Button {
-                        submitting = true; formError = nil; message = nil
-                        let input = NewItemInput(requestId:requestId,kind:kind.rawValue,name:name,amount:value ?? 0,date:dateString,category:category,payMethod:payMethod,notes:notes)
-                        Task {
-                            do { try await store.addItem(input); dismiss() }
-                            catch { formError = error.localizedDescription }
-                            submitting = false
-                        }
-                    } label: {
-                        if submitting { ProgressView() } else { Text("Add").bold() }
-                    }.disabled(!valid || submitting || store.saving != nil)
-                }
+            .saveCancelEditor(disabled:!valid || store.saving != nil) {
+                let input = NewItemInput(requestId:requestId,kind:kind.rawValue,name:name,amount:value ?? 0,date:dateString,category:category,payMethod:payMethod,notes:notes)
+                try await store.addItem(input)
+                dismiss()
             }
-            .interactiveDismissDisabled(submitting)
         }.tint(theme.accent)
     }
 }

@@ -121,3 +121,65 @@ test('calendar cards and their editor retain the projected amount despite stale 
   assert.equal(renderAmount('transfer',{dataset:{projectedAmount:'0'}}), 0);
   assert.equal(renderAmount('transfer',{dataset:{}}), -2250);
 });
+
+test('calendar resets remain a draft until Save and can be discarded with Cancel', async () => {
+  const source = read('billsos-card-editor.js');
+  const start = source.indexOf('  function closeEditor(');
+  const end = source.indexOf('  function updateSplitTotal(', start);
+  const amount = {value:'125.00', addEventListener() {}};
+  const date = {value:'2026-09-09', addEventListener() {}};
+  const saveButton = {};
+  const status = {style:{}};
+  let open;
+  const writes = [];
+  const context = {
+    document: {
+      querySelector: () => open,
+      createElement: () => ({
+        dataset:{}, style:{}, setAttribute() {},
+        remove() { open = null; },
+        querySelector(selector) {
+          return {'.amountInput':amount,'.dateInput':date,'[data-action="save"]':saveButton,'.billsosCardEditError':status}[selector];
+        },
+        querySelectorAll: () => [amount,date,saveButton]
+      }),
+      body:{appendChild(popover) {
+        open = popover;
+        amount.value = '125.00';
+        date.value = '2026-09-09';
+      }}
+    },
+    amountFromKey: () => -200,
+    amountFor: () => 125,
+    dateFor: () => '2026-09-09',
+    originalDate: () => '2026-09-01',
+    validDate: (value) => !!value,
+    formatDate: (value) => value,
+    innerHeight: 800, innerWidth: 1000,
+    setTimeout() {},
+    async confirmCloudSave() { return {ok:true,confirmed:true}; },
+    async wait() {},
+    location:{reload() {}},
+    saveEditAtomically(key,nextAmount,nextDate) {
+      writes.push([key,nextAmount,nextDate]);
+      return {ok:true};
+    }
+  };
+  vm.runInNewContext(source.slice(start,end),context);
+  const key = '2026-09-01|Discover|-200';
+  const anchor = {getBoundingClientRect:() => ({left:20,bottom:30})};
+  const click = (action) => open.onclick({target:{dataset:{action}},preventDefault() {}});
+  context.openEditor({},key,anchor);
+  await click('reset-amount');
+  await click('reset-date');
+  assert.equal(amount.value,'200.00');
+  assert.equal(date.value,'2026-09-01');
+  assert.deepEqual(writes,[]);
+  await click('cancel');
+  assert.equal(open,null);
+  assert.deepEqual(writes,[]);
+  context.openEditor({},key,anchor);
+  await click('reset-date');
+  await click('save');
+  assert.deepEqual(writes,[[key,'125.00','2026-09-01']]);
+});

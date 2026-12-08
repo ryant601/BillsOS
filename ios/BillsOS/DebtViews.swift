@@ -260,15 +260,14 @@ struct CardBalanceEditor: View {
                 MoneyField(title:"Credit limit ($, optional)",value:$limit)
                 Text("Payment and limit values update the tracker. Change scheduled bill amounts in Manage.").font(.footnote).foregroundStyle(.secondary)
                 DatePicker("Balance as of",selection:$date,in:...Date(),displayedComponents:.date)
-                AsyncAction(title:"Save confirmed balance") {
-                    var value = card.any as? [String:Any] ?? [:]
-                    value["balance"] = Double(balance) ?? -1; value["apr"] = Double(apr) ?? -1; value["balanceAsOf"] = Dates.iso(date)
-                    if payment.isEmpty { value["payment"] = NSNull() } else { value["payment"] = Double(payment) ?? -1.0 }
-                    if limit.isEmpty { value["limit"] = NSNull() } else { value["limit"] = Double(limit) ?? -1.0 }
-                    let answer = try await store.json("api/credit-cards",body:["revision":revision,"card":value]); saved(answer); dismiss()
-                }
             }.navigationTitle("Card details").environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
-            .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
+            .saveCancelEditor {
+                var value = card.any as? [String:Any] ?? [:]
+                value["balance"] = Double(balance) ?? -1; value["apr"] = Double(apr) ?? -1; value["balanceAsOf"] = Dates.iso(date)
+                if payment.isEmpty { value["payment"] = NSNull() } else { value["payment"] = Double(payment) ?? -1.0 }
+                if limit.isEmpty { value["limit"] = NSNull() } else { value["limit"] = Double(limit) ?? -1.0 }
+                let answer = try await store.json("api/credit-cards",body:["revision":revision,"card":value]); saved(answer); dismiss()
+            }
         }
     }
 }

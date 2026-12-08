@@ -21,6 +21,79 @@ struct AsyncAction: View {
         }
     }
 }
+private struct SaveCancelEditor: ViewModifier {
+    @Environment(\.dismiss) private var dismiss
+    let disabled: Bool
+    let inline: Bool
+    let cancel: (() -> Void)?
+    let save: () async throws -> Void
+    @State private var saving = false
+    @State private var error: String?
+
+    func body(content: Content) -> some View {
+        content
+            .disabled(saving)
+            .safeAreaInset(edge:.bottom,spacing:0) {
+                if let error {
+                    Text(error).font(.footnote).foregroundStyle(Theme.coral)
+                        .frame(maxWidth:.infinity,alignment:.leading)
+                        .padding(12)
+                        .background(.regularMaterial)
+                }
+            }
+            .safeAreaInset(edge:.top,spacing:0) {
+                if inline {
+                    HStack {
+                        Spacer()
+                        cancelButton
+                        saveButton.buttonStyle(.borderedProminent)
+                    }
+                    .padding(12)
+                    .background(.regularMaterial)
+                }
+            }
+            .toolbar {
+                if !inline {
+                    ToolbarItem(placement:.cancellationAction) { cancelButton }
+                    ToolbarItem(placement:.confirmationAction) { saveButton }
+                }
+            }
+            .interactiveDismissDisabled(saving)
+    }
+
+    private var cancelButton: some View {
+        Button("Cancel") {
+            error = nil
+            if let cancel { cancel() } else { dismiss() }
+        }.disabled(saving)
+    }
+
+    private var saveButton: some View {
+        Button {
+            guard !saving else { return }
+            saving = true
+            error = nil
+            Task {
+                defer { saving = false }
+                do { try await save() }
+                catch { self.error = error.localizedDescription }
+            }
+        } label: {
+            if saving { ProgressView().controlSize(.small).accessibilityLabel("Saving") }
+            else { Text("Save") }
+        }
+        .disabled(disabled || saving)
+        .keyboardShortcut(.defaultAction)
+    }
+}
+
+extension View {
+    func saveCancelEditor(disabled: Bool = false, inline: Bool = false, cancel: (() -> Void)? = nil,
+                          save: @escaping () async throws -> Void) -> some View {
+        modifier(SaveCancelEditor(disabled:disabled,inline:inline,cancel:cancel,save:save))
+    }
+}
+
 struct MetricLine: View {
     let label: String
     let value: Double
@@ -96,6 +169,34 @@ struct ImpactView: View {
     }
 }
 struct OccurrenceEditor: View {
+    private struct Draft: Equatable {
+        let id: String
+        let date: String
+        let amount: String
+        let notes: String
+        let secondAmount: String?
+        let secondDate: String?
+        let revision: Int
+        let sourceVersion: String?
+
+        var payload: [String:Any] {
+            var values: [String:Any] = [
+                "id":id, "date":date, "amount":Double(amount) ?? -1, "notes":notes,
+                "revision":revision, "sourceVersion":sourceVersion.map { $0 as Any } ?? NSNull()
+            ]
+            if let secondAmount, let secondDate {
+                values["split"] = ["amount":Double(secondAmount) ?? -1,"date":secondDate]
+            }
+            return values
+        }
+    }
+
+    private struct Preview {
+        let draft: Draft
+        let impact: JSONValue
+        let fingerprint: String
+    }
+
     @EnvironmentObject private var store: BillsStore
     @Environment(\.dismiss) private var dismiss
     let payment: Payment
@@ -105,20 +206,41 @@ struct OccurrenceEditor: View {
     @State private var split = false
     @State private var secondAmount = ""
     @State private var secondDate = Date()
-    @State private var preview: JSONValue = .null
-    @State private var fingerprint = ""
+    @State private var preview: Preview?
+    @State private var previewError: String?
+
     init(payment: Payment) {
         self.payment = payment
         _amount = State(initialValue:String(abs(payment.amount)))
         _date = State(initialValue:Dates.date(payment.date ?? String(payment.id.prefix(10))))
         _notes = State(initialValue:payment.notes ?? "")
     }
-    private var signature: String { amount+Dates.iso(date)+notes+String(split)+secondAmount+Dates.iso(secondDate) }
-    private var payload: [String:Any] {
-        var p: [String:Any] = ["id":payment.id,"amount":Double(amount) ?? -1,"date":Dates.iso(date),"notes":notes]
-        if split { p["split"] = ["amount":Double(secondAmount) ?? -1,"date":Dates.iso(secondDate)] }
-        return p
+
+    private var draft: Draft? {
+        guard let snapshot = store.snapshot, !snapshot.viewOnly, !store.demo else { return nil }
+        return Draft(id:payment.id,date:Dates.iso(date),amount:amount,notes:notes,
+                     secondAmount:split ? secondAmount : nil,secondDate:split ? Dates.iso(secondDate) : nil,
+                     revision:snapshot.revision,sourceVersion:snapshot.sourceVersion)
     }
+
+    private var originalDate: String { payment.date ?? String(payment.id.prefix(10)) }
+    private var originalItemChanged: Bool {
+        guard let snapshot = store.snapshot else { return true }
+        guard let day = snapshot.days.first(where:{ $0.items.contains { $0.id == payment.id } }),
+              let current = day.items.first(where:{ $0.id == payment.id }) else { return true }
+        return day.date != originalDate || current.amount != payment.amount ||
+            (current.notes ?? "") != (payment.notes ?? "") || current.completed != payment.completed
+    }
+    private var changed: Bool { Dates.iso(date) != originalDate || Double(amount) != abs(payment.amount) || notes != (payment.notes ?? "") || split }
+    private var valid: Bool {
+        guard let first = Double(amount), first.isFinite, first >= 0, !originalItemChanged else { return false }
+        if !split { return true }
+        guard let second = Double(secondAmount), second.isFinite, first > 0, second > 0 else { return false }
+        return abs(first + second - abs(payment.amount)) < 0.00001
+    }
+    private var previewDraft: Draft? { changed && valid ? draft : nil }
+    private var activePreview: Preview? { preview?.draft == previewDraft ? preview : nil }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -132,28 +254,65 @@ struct OccurrenceEditor: View {
                         DatePicker("Second date",selection:$secondDate,displayedComponents:.date)
                         Text("The two payments must total \(abs(payment.amount).dollars).").font(.footnote)
                     }
-                    Text("Changes apply to this occurrence only. The recurring schedule stays in Control Center.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Changes apply to this occurrence only.").font(.footnote).foregroundStyle(.secondary)
                 }
-                Section {
-                    AsyncAction(title:"Preview cash-flow impact",disabled:store.snapshot?.viewOnly != false || store.demo) {
-                        let version = signature
-                        var body = payload; body["revision"] = store.snapshot?.revision ?? -1
-                        body["sourceVersion"] = store.snapshot?.sourceVersion.map { $0 as Any } ?? NSNull()
-                        let result = try await store.json("api/mobile/occurrence-preview",body:body)
-                        if signature == version { preview = result["impact"]; fingerprint = result["fingerprint"].text }
-                    }
+                if originalItemChanged {
+                    Section { Text("This occurrence changed elsewhere. Reopen it to review the latest details.").foregroundStyle(Theme.coral) }
+                } else if let activePreview {
+                    Section { ImpactView(value:activePreview.impact) }
+                } else if let previewError {
+                    Section { Text(previewError).foregroundStyle(Theme.coral) }
+                } else if previewDraft != nil {
+                    Section { ProgressView("Updating forecast…") }
                 }
-                Section {
-                    AsyncAction(title:"Refresh calendar, keep these details") { await store.refresh(); preview = .null }
-                }
-                if preview != .null {
-                    Section { ImpactView(value:preview) }
-                    Section { AsyncAction(title:"Save to calendar",disabled:store.saving != nil) { var body = payload; body["fingerprint"] = fingerprint; try await store.mutate("occurrence",values:body); dismiss() } }
-                }
-            }.navigationTitle("Edit item").billsTitleStyle()
+            }
+            .navigationTitle("Edit item").billsTitleStyle()
             .environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
-            .onChange(of:signature) { preview = .null }
-            .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
+            .task(id:previewDraft) { await loadPreview(previewDraft,debounce:true) }
+            .saveCancelEditor(disabled:previewDraft == nil || store.saving != nil || (activePreview == nil && previewError == nil),save:save)
+        }
+    }
+
+    @MainActor private func loadPreview(_ candidate: Draft?, debounce: Bool) async {
+        preview = nil
+        previewError = nil
+        guard let candidate else { return }
+        do {
+            if debounce { try await Task.sleep(for:.milliseconds(280)) }
+            let result = try await store.json("api/mobile/occurrence-preview",body:candidate.payload)
+            guard candidate == previewDraft, !Task.isCancelled else { return }
+            let fingerprint = result["fingerprint"].text
+            guard !fingerprint.isEmpty else { throw APIError.message("Could not load the cash-flow preview.") }
+            preview = Preview(draft:candidate,impact:result["impact"],fingerprint:fingerprint)
+        } catch {
+            guard candidate == previewDraft, !Task.isCancelled else { return }
+            if case APIError.conflict = error {
+                await store.refresh()
+                guard candidate == previewDraft, !Task.isCancelled else { return }
+            }
+            previewError = error.localizedDescription
+        }
+    }
+
+    @MainActor private func save() async throws {
+        guard let candidate = previewDraft else { return }
+        guard let activePreview else {
+            await loadPreview(candidate,debounce:false)
+            return
+        }
+        var values = candidate.payload
+        values["fingerprint"] = activePreview.fingerprint
+        do {
+            try await store.mutate("occurrence",values:values)
+            dismiss()
+        } catch {
+            preview = nil
+            await store.refresh()
+            if candidate == previewDraft { await loadPreview(candidate,debounce:false) }
+            if activePreview.draft != previewDraft || preview != nil {
+                throw APIError.message("Review the updated forecast and select Save again.")
+            }
+            throw error
         }
     }
 }
@@ -208,14 +367,14 @@ struct ControlCenterView: View {
                     }
                 }.disabled(store.demo || store.snapshot?.viewOnly != false)
                 .swipeActions(edge:.trailing,allowsFullSwipe:false) {
-                    Button {
-                        let hidden = !isHidden(row)
-                        Task { do {
-                            try await store.plan("source-visibility",values:["id":row["id"].text,"collection":row["collection"].text,"hidden":hidden]); visibilityError = nil
-                        } catch { visibilityError = error.localizedDescription } }
-                    } label: { Label(isHidden(row) ? "Restore" : "Hide",systemImage:isHidden(row) ? "eye" : "eye.slash") }
-                    .tint(isHidden(row) ? .teal : .gray)
-                    .disabled(store.demo || store.snapshot?.viewOnly != false || store.saving != nil || store.planning == .null)
+                    visibilityButton(row).tint(isHidden(row) ? .teal : .gray)
+                }
+                .contextMenu {
+                    let favorite = store.planning["favorites"].list.contains { $0["id"].text == row["id"].text }
+                    Button(favorite ? "Remove favorite" : "Favorite this item",systemImage:favorite ? "star.slash" : "star") {
+                        updateOrganization("favorite",values:["id":row["id"].text,"favorite":!favorite])
+                    }.disabled(!canOrganize)
+                    visibilityButton(row)
                 }
             }
         }.navigationTitle("Manage").searchable(text:$search,prompt:"Search saved items")
@@ -226,6 +385,24 @@ struct ControlCenterView: View {
         .sheet(isPresented:$income) { IncomeForm().billsSheetSize() }
         .task { await store.refresh() }
     }
+    private var canOrganize: Bool {
+        !store.demo && store.snapshot?.viewOnly == false && store.saving == nil && store.planning != .null
+    }
+
+    private func visibilityButton(_ row: JSONValue) -> some View {
+        let hidden = isHidden(row)
+        return Button(hidden ? "Restore in Manage" : "Hide from Manage",systemImage:hidden ? "eye" : "eye.slash") {
+            updateOrganization("source-visibility",values:["id":row["id"].text,"collection":row["collection"].text,"hidden":!hidden])
+        }.disabled(!canOrganize)
+    }
+
+    private func updateOrganization(_ action: String, values: [String:Any]) {
+        Task {
+            do { try await store.plan(action,values:values); visibilityError = nil }
+            catch { visibilityError = error.localizedDescription }
+        }
+    }
+
 }
 struct SourceEditor: View {
     @EnvironmentObject private var store: BillsStore
@@ -279,27 +456,27 @@ struct SourceEditor: View {
                     TextField("Biller website (https://…)",text:$billerURL).billsCapitalization(.never).billsKeyboard(.URL)
                     if let url = URL(string:billerURL), url.scheme == "https" { Link("Open biller",destination:url) }
                     TextField("Promo APR ends (YYYY-MM-DD, optional)",text:$promoEnd)
-                    AsyncAction(title:store.planning["favorites"].list.contains(where: { $0["id"].text == row["id"].text }) ? "Remove favorite" : "Favorite this item") {
-                        let favorite = !store.planning["favorites"].list.contains { $0["id"].text == row["id"].text }
-                        try await store.plan("favorite",values:["id":row["id"].text,"favorite":favorite])
-                    }
                     TextField("Notes",text:$notes,axis:.vertical)
                     Text("Schedule changes affect all eligible occurrences. Separate date and amount adjustments remain attached to their original occurrences.").font(.footnote).foregroundStyle(.secondary)
                 }
-                Section("Manage visibility") {
-                    let hidden = store.planning["hiddenSources"].list.contains { $0["sourceId"] == row["id"] && $0["collection"] == row["collection"] }
-                    AsyncAction(title:hidden ? "Restore in Manage" : "Hide from Manage",disabled:store.planning == .null || store.snapshot?.viewOnly != false) {
-                        try await store.plan("source-visibility",values:["id":row["id"].text,"collection":row["collection"].text,"hidden":!hidden]); dismiss()
-                    }
-                    Text("This changes visibility in Manage only. The saved schedule, payments, and cash-flow forecast stay the same.").font(.footnote).foregroundStyle(.secondary)
-                }
-                Section { AsyncAction(title:"Refresh calendar, keep these details") { await store.refresh() } }
-                Section { AsyncAction(title:"Save schedule",disabled:store.saving != nil) {
-                    try await store.mutate("source",values:["collection":row["collection"].text,"id":row["id"].text,"amount":Double(amount) ?? -1,"notes":notes,"active":active,"dueDay":dueDay,"date":Dates.iso(date),"startDate":Dates.iso(date),"schedule":schedule,"payMethod":payMethod,"startMonth":start,"endMonth":end,"paymentAccount":paymentAccount,"billerURL":billerURL,"promoEnd":promoEnd]); dismiss()
-                } }
             }.navigationTitle("Edit schedule").billsTitleStyle()
             .environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
-            .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
+            .saveCancelEditor(disabled:store.saving != nil) {
+                guard let calendar = store.snapshot, !calendar.viewOnly else { return }
+                let workspace = try await store.json("api/mobile/workspace")
+                let current = workspace["sources"].list.first { $0["id"] == row["id"] && $0["collection"] == row["collection"] }
+                guard current == row else {
+                    throw APIError.message("This schedule changed elsewhere. Reopen it to review the latest details.")
+                }
+                do {
+                    try await store.mutate("source",values:["revision":calendar.revision,"sourceVersion":calendar.sourceVersion.map { $0 as Any } ?? NSNull(),"collection":row["collection"].text,"id":row["id"].text,"amount":Double(amount) ?? -1,"notes":notes,"active":active,"dueDay":dueDay,"date":Dates.iso(date),"startDate":Dates.iso(date),"schedule":schedule,"payMethod":payMethod,"startMonth":start,"endMonth":end,"paymentAccount":paymentAccount,"billerURL":billerURL,"promoEnd":promoEnd])
+                    dismiss()
+                } catch APIError.conflict {
+                    await store.refresh()
+                    let latest = store.workspace["sources"].list.first { $0["id"] == row["id"] && $0["collection"] == row["collection"] }
+                    throw APIError.message(latest == row ? "The calendar was updated. Review your details and select Save again." : "This schedule changed elsewhere. Reopen it to review the latest details.")
+                }
+            }
         }
     }
 }
@@ -318,9 +495,11 @@ struct IncomeForm: View {
                 MoneyField(title:"Amount ($)",value:$amount)
                 DatePicker("Date",selection:$date,displayedComponents:.date)
                 TextField("Notes",text:$notes,axis:.vertical)
-                AsyncAction(title:"Add income",disabled:name.isEmpty || store.saving != nil) { try await store.mutate("income",values:["requestId":requestId,"name":name,"amount":Double(amount) ?? -1,"date":Dates.iso(date),"notes":notes]); dismiss() }
             }.navigationTitle("One-time income").environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
-            .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
+            .saveCancelEditor(disabled:name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || store.saving != nil) {
+                try await store.mutate("income",values:["requestId":requestId,"name":name,"amount":Double(amount) ?? -1,"date":Dates.iso(date),"notes":notes],retryingCalendarConflict:true)
+                dismiss()
+            }
         }
     }
 }

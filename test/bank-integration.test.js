@@ -110,7 +110,7 @@ test('whole-dollar QuickChek, Wawa and 7-Eleven purchases count as Fuel with man
  const data=ledger.applySync(fixture(),connection,update(rows),[account],'2026-12-04T15:00:00Z');data.transactions.find(t=>t.providerId==='manual').userCategory='Christmas gifts';
  const result=ledger.present(data,{configured:true,environment:'sandbox'},{},new Date('2026-12-04T15:00:00Z'));for(let i=0;i<names.length;i++){const row=result.transactions.find(t=>t.id.endsWith(':gas-'+i));assert.equal(row.category,'Fuel',names[i]);assert.equal(row.needsReview,false);}
  for(const id of ['cents','other','refund','bank-transfer'])assert.notEqual(result.transactions.find(t=>t.id.endsWith(':'+id)).category,'Fuel',id);
- assert.equal(result.transactions.find(t=>t.id.endsWith(':pending')).category,'Fuel');assert.equal(result.transactions.find(t=>t.id.endsWith(':manual')).category,'Christmas gifts');assert.equal(result.categories.find(c=>c.name==='Fuel').amountCents,9*3500);
+ assert.equal(result.transactions.find(t=>t.id.endsWith(':pending')).category,'Fuel');assert.equal(result.transactions.find(t=>t.id.endsWith(':manual')).category,'Christmas gifts');assert.equal(result.transactions.find(t=>t.id.endsWith(':manual')).categoryIsManual,true);assert.equal(result.transactions.find(t=>t.id.endsWith(':pending')).categoryIsManual,false);assert.equal(result.categories.find(c=>c.name==='Fuel').amountCents,9*3500);
  assert.equal(data.transactions.find(t=>t.providerId==='gas-0').providerCategory,'UNCATEGORIZED','Provider data must remain intact');
 });
 

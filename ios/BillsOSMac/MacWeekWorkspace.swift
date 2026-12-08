@@ -310,6 +310,7 @@ struct MacWeekWorkspace: View {
                     TableColumn("Status", value: \.status).width(min: 64, ideal: 76)
                 }
                 .accessibilityLabel("Scheduled calendar items")
+                .disabled(applying)
             }
         }
     }
@@ -368,30 +369,31 @@ struct MacWeekWorkspace: View {
                 Text("\(Int(impact["negativeBefore"].number)) → \(Int(impact["negativeAfter"].number))")
             }
             Text("Across the remaining forecast").font(.caption).foregroundStyle(.secondary)
-            HStack {
-                Button("Apply date") { Task { await apply(preview) } }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!canEdit)
-                Button("Reset") { proposedDate = nil; error = nil }.disabled(applying)
-            }
         } else if draft != nil && error == nil {
             ProgressView("Updating forecast…").controlSize(.small)
         }
         if let error {
             Text(error).font(.callout).foregroundStyle(Theme.coral)
-            Button("Refresh and preview again") {
-                Task {
-                    await store.refresh()
-                    if let draft { await loadPreview(draft) }
+        }
+        if let draft {
+            HStack {
+                Button("Cancel") { proposedDate = nil; preview = nil; error = nil }.disabled(applying)
+                Button("Save") {
+                    Task {
+                        if let activePreview { await save(activePreview) }
+                        else { await loadPreview(draft) }
+                    }
                 }
+                .buttonStyle(.borderedProminent)
+                .disabled(!canEdit || (activePreview == nil && error == nil))
             }
-            .disabled(applying)
         }
     }
 
     private func focus(_ date: String) {
+        guard !applying else { return }
         focusedDay = date
-        if draft == nil && !applying {
+        if draft == nil {
             selectedID = calendarDays.first { $0.date == date }?.items.first?.id
         }
     }
@@ -414,11 +416,15 @@ struct MacWeekWorkspace: View {
             preview = result
         } catch {
             guard !Task.isCancelled, candidate == draft else { return }
+            if case APIError.conflict = error {
+                await store.refresh()
+                guard candidate == draft, !Task.isCancelled else { return }
+            }
             self.error = error.localizedDescription
         }
     }
 
-    @MainActor private func apply(_ preview: MovePreview) async {
+    @MainActor private func save(_ preview: MovePreview) async {
         guard canEdit, preview.draft == draft else { return }
         applying = true
         defer { applying = false }
@@ -433,7 +439,11 @@ struct MacWeekWorkspace: View {
             store.notice = "Payment moved to \(Dates.label(preview.draft.date))"
         } catch {
             self.preview = nil
-            self.error = error.localizedDescription
+            await store.refresh()
+            if preview.draft == draft {
+                await loadPreview(preview.draft)
+                if activePreview == nil && self.error == nil { self.error = error.localizedDescription }
+            }
         }
     }
 }

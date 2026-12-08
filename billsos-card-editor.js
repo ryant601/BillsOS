@@ -43,8 +43,6 @@
   function dateFor(key,row){if(row?.dataset.projectedAmount!=null)return renderedDate(row,key);var edit=read(DATE_KEY)[key];return edit&&validDate(edit.date)?edit.date:renderedDate(row,key)}
   function formatDate(v){return validDate(v)?new Date(v+'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}):''}
   function addDays(v,n){var d=new Date(v+'T12:00:00');d.setDate(d.getDate()+Number(n||0));return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
-  function saveAmount(key,value){var n=Math.round(Math.abs(Number(value||0))*100)/100,map=read(AMOUNT_KEY),base=Math.abs(amountFromKey(key));if(!isFinite(n))return false;map[key]={amount:n,updatedAt:new Date().toISOString()};return write(AMOUNT_KEY,map)}
-  function saveDate(key,date){var orig=originalDate(key),map=read(DATE_KEY);if(!validDate(date)||!validDate(orig))return false;if(date===orig)map[key]={deleted:true,originalDate:orig,updatedAt:new Date().toISOString()};else map[key]={date:date,originalDate:orig,status:'moved',updatedAt:new Date().toISOString()};return write(DATE_KEY,map)}
   function saveEditAtomically(key,amountValue,dateValue){
     var n=Math.round(Math.abs(Number(amountValue||0))*100)/100,orig=originalDate(key),base=Math.abs(amountFromKey(key));
     if(!isFinite(n))return {ok:false,message:'Enter a valid amount.'};
@@ -81,6 +79,7 @@
   function closeEditor(force){
     var p=document.querySelector('.billsosCardEditPopover');
     if(!p)return true;
+    if(p.dataset.saving==='1')return false;
     if(!force&&p.dataset.dirty==='1'&&!confirm('Discard unsaved transaction changes?'))return false;
     p.remove();
     return true;
@@ -90,8 +89,13 @@
     el.textContent=text||'';
     el.style.color=state==='error'?'#9c3d33':(state==='success'?'#3d7a5a':'#5f6b7a');
   }
+  function setEditorSaving(pop,saveButton,saving){
+    pop.dataset.saving=saving?'1':'0';
+    pop.querySelectorAll('input,button').forEach(function(control){control.disabled=saving});
+    saveButton.textContent=saving?'Saving…':'Save';
+  }
   function openEditor(row,key,anchor){
-    closeEditor(true);
+    if(!closeEditor(false))return;
     var base=Math.abs(amountFromKey(key)),amount=amountFor(key,row),date=dateFor(key,row),orig=originalDate(key),isIncome=amountFromKey(key)>0,pop=document.createElement('div'),dateMeta='';
     if(validDate(orig)&&validDate(date))dateMeta='<div class="billsosCardDateMeta">Original date: <b>'+formatDate(orig)+'</b><br>Currently scheduled: <b>'+formatDate(date)+'</b></div>';
     pop.className='billsosCardEditPopover';
@@ -106,22 +110,21 @@
     var r=anchor.getBoundingClientRect();pop.style.left=Math.max(12,Math.min(r.left,innerWidth-pop.offsetWidth-12))+'px';pop.style.top=Math.max(12,Math.min(r.bottom+8,innerHeight-pop.offsetHeight-12))+'px';
     pop.onclick=async function(e){
       var action=e.target.dataset.action;if(!action)return;e.preventDefault();
+      if(pop.dataset.saving==='1')return;
       if(action==='cancel'){closeEditor(true);return}
       if(action==='split'){renderSplitEditor(pop,row,key,anchor);return}
-      if(action==='back-from-split'){openEditor(row,key,anchor);return}
       if(action==='save-split'){await splitOccurrence(pop,row,key);return}
       if(action==='save'){
-        if(saveBtn.disabled)return;
-        saveBtn.disabled=true;saveBtn.textContent='Saving…';setEditorStatus(pop,'Saving locally…','info');
         var saved=saveEditAtomically(key,amountInput.value,dateInput.value);
-        if(!saved.ok){setEditorStatus(pop,saved.message,'error');saveBtn.disabled=false;saveBtn.textContent='Save';return}
+        if(!saved.ok){setEditorStatus(pop,saved.message,'error');return}
+        setEditorSaving(pop,saveBtn,true);
         pop.dataset.dirty='0';
         setEditorStatus(pop,'Saved locally. Confirming sync…','info');
         var sync=await confirmCloudSave();
         if(!sync.ok){
           pop.dataset.dirty='0';
           setEditorStatus(pop,'Saved on this device, but cloud sync was not confirmed. Press Save to retry sync.','error');
-          saveBtn.disabled=false;saveBtn.textContent='Retry sync';
+          setEditorSaving(pop,saveBtn,false);
           return;
         }
         setEditorStatus(pop,sync.confirmed?'Saved and synced ✓':'Saved ✓','success');
@@ -131,19 +134,12 @@
         return;
       }
       if(action==='reset-amount'){
-        if(!saveAmount(key,base)){setEditorStatus(pop,'Could not reset the amount.','error');return}
-        pop.dataset.dirty='0';setEditorStatus(pop,'Amount reset. Confirming sync…','info');
-        var amountSync=await confirmCloudSave();
-        if(!amountSync.ok){setEditorStatus(pop,'Amount reset locally, but cloud sync was not confirmed.','error');return}
-        setEditorStatus(pop,'Amount reset and saved ✓','success');await wait(350);location.reload();return;
+        amountInput.value=base.toFixed(2);
+        markDirty();
       }
       if(action==='reset-date'){
-        var map=read(DATE_KEY);map[key]={deleted:true,originalDate:originalDate(key),updatedAt:new Date().toISOString()};
-        if(!write(DATE_KEY,map)){setEditorStatus(pop,'Could not reset the date.','error');return}
-        pop.dataset.dirty='0';setEditorStatus(pop,'Date reset. Confirming sync…','info');
-        var dateSync=await confirmCloudSave();
-        if(!dateSync.ok){setEditorStatus(pop,'Date reset locally, but cloud sync was not confirmed.','error');return}
-        setEditorStatus(pop,'Date reset and saved ✓','success');await wait(350);location.reload();
+        dateInput.value=orig;
+        markDirty();
       }
     };
     amountInput.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();saveBtn.click()}});
@@ -159,7 +155,7 @@
   function renderSplitEditor(pop,row,key,anchor){
     var total=amountFor(key,row),first=Math.floor(total*100/2)/100,second=Math.round((total-first)*100)/100,date=dateFor(key,row),mortgage=/mortgage/i.test(nameFromKey(key));
     pop.dataset.dirty='1';pop.dataset.splitTotal=String(total);pop.setAttribute('aria-label',mortgage?'Split mortgage payment':'Split payment');
-    pop.innerHTML='<div style="font-size:14px;font-weight:900;color:#14202c">'+(mortgage?'Split mortgage payment':'Split payment')+'</div><div style="font-size:11px;line-height:1.4;color:#5f6b7a">Choose two dates and amounts. Both payments stay visible on the Calendar, and the total must remain '+money(total)+'. Use dates you actually expect to pay; this changes planning only.</div><div class="billsosSplitRows"><div class="billsosSplitRow"><b>Payment 1</b><label>Date<input data-split-date type="date" min="2026-06-01" max="2027-12-31" value="'+date+'"></label><label>Amount<input data-split-amount inputmode="decimal" value="'+first.toFixed(2)+'"></label></div><div class="billsosSplitRow"><b>Payment 2</b><label>Date<input data-split-date type="date" min="2026-06-01" max="2027-12-31" value="'+addDays(date,14)+'"></label><label>Amount<input data-split-amount inputmode="decimal" value="'+second.toFixed(2)+'"></label></div></div><div class="billsosSplitTotal"></div><div class="billsosCardEditActions"><button class="primary" data-action="save-split">Save split</button><button data-action="back-from-split">Back</button></div><div class="billsosCardEditError" role="status" aria-live="polite" style="min-height:14px;font-size:11px;color:#5f6b7a"></div>';
+    pop.innerHTML='<div style="font-size:14px;font-weight:900;color:#14202c">'+(mortgage?'Split mortgage payment':'Split payment')+'</div><div style="font-size:11px;line-height:1.4;color:#5f6b7a">Choose two dates and amounts. Both payments stay visible on the Calendar, and the total must remain '+money(total)+'. Use dates you actually expect to pay; this changes planning only.</div><div class="billsosSplitRows"><div class="billsosSplitRow"><b>Payment 1</b><label>Date<input data-split-date type="date" min="2026-06-01" max="2027-12-31" value="'+date+'"></label><label>Amount<input data-split-amount inputmode="decimal" value="'+first.toFixed(2)+'"></label></div><div class="billsosSplitRow"><b>Payment 2</b><label>Date<input data-split-date type="date" min="2026-06-01" max="2027-12-31" value="'+addDays(date,14)+'"></label><label>Amount<input data-split-amount inputmode="decimal" value="'+second.toFixed(2)+'"></label></div></div><div class="billsosSplitTotal"></div><div class="billsosCardEditActions"><button class="primary" data-action="save-split">Save</button><button data-action="cancel">Cancel</button></div><div class="billsosCardEditError" role="status" aria-live="polite" style="min-height:14px;font-size:11px;color:#5f6b7a"></div>';
     pop.querySelectorAll('[data-split-amount]').forEach(function(input){input.addEventListener('input',function(){updateSplitTotal(pop,total)})});
     updateSplitTotal(pop,total);
     var r=anchor.getBoundingClientRect();pop.style.left=Math.max(12,Math.min(r.left,innerWidth-pop.offsetWidth-12))+'px';pop.style.top=Math.max(12,Math.min(r.bottom+8,innerHeight-pop.offsetHeight-12))+'px';
@@ -169,7 +165,7 @@
     if(!window.BillsOSCalendarSplit||typeof window.BillsOSCalendarSplit.applySplit!=='function'){setEditorStatus(pop,'The split tool is still loading. Try again in a moment.','error');return}
     var total=Number(pop.dataset.splitTotal||0),parts=Array.from(pop.querySelectorAll('.billsosSplitRow')).map(function(part){return{date:(part.querySelector('[data-split-date]')||{}).value||'',amount:Number((part.querySelector('[data-split-amount]')||{}).value||0)}});
     if(!updateSplitTotal(pop,total)){setEditorStatus(pop,'Adjust the amounts so the total stays '+money(total)+'.','error');return}
-    var saveBtn=pop.querySelector('[data-action="save-split"]');if(saveBtn.disabled)return;saveBtn.disabled=true;saveBtn.textContent='Saving…';setEditorStatus(pop,'Saving two visible payments…','info');
+    var saveBtn=pop.querySelector('[data-action="save-split"]');if(saveBtn.disabled)return;setEditorSaving(pop,saveBtn,true);setEditorStatus(pop,'Saving two visible payments…','info');
     try{
       var response=await fetch('/api/bills?split='+Date.now(),{cache:'no-store',credentials:'same-origin'});if(!response.ok)throw new Error('Could not load the latest Calendar data.');
       var data=await response.json(),plan=window.BillsOSCalendarSplit.applySplit(data,{name:nameFromKey(key),originalDate:originalDate(key),originalAmount:Math.abs(amountFromKey(key)),totalAmount:total,parts:parts});
@@ -178,7 +174,7 @@
       if(!saved.ok){if(saved.status===409)throw new Error('The Calendar changed on another device. Refresh and try the split again.');throw new Error('The split could not be saved.');}
       var amountMap=read(AMOUNT_KEY),dateMap=read(DATE_KEY),done=currentDone();delete amountMap[key];delete dateMap[key];delete done[key];write(AMOUNT_KEY,amountMap);write(DATE_KEY,dateMap);write(DONE_KEY,done);
       pop.dataset.dirty='0';setEditorStatus(pop,'Split saved · '+money(total)+' total preserved ✓','success');saveBtn.textContent='Saved ✓';await wait(500);location.reload();
-    }catch(err){setEditorStatus(pop,(err&&err.message)||'The split could not be saved.','error');saveBtn.disabled=false;saveBtn.textContent='Save split'}
+    }catch(err){setEditorStatus(pop,(err&&err.message)||'The split could not be saved.','error');setEditorSaving(pop,saveBtn,false)}
   }
 
   function eventDates(item){return [item&&item.date,item&&item.iso,item&&item.startDate,item&&item.effectiveDate].filter(validDate)}
@@ -220,7 +216,47 @@
   }
 
   function sync(){installCss();var done=currentDone();document.querySelectorAll('.events .ev').forEach(function(row){normalizeCard(row,done)})}
-  function editNote(button){var row=button.closest('.ev'),key=button.dataset.key,body=button.closest('.billsosCardBody');if(!row||!key||!body)return;var original=noteBodyFor(row,key),move=moveNoteFor(key),form=document.createElement('form');form.className='billsosInlineNotes';form.innerHTML='<textarea aria-label="Note for '+nameFromKey(key).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})+'" rows="1" maxlength="1000"></textarea>'+(move?'<small class="billsosNoteMove">'+move+' (shown automatically)</small>':'')+'<button type="submit">Save</button><button type="button" data-note-action="clear">Clear note</button><button type="button" data-note-action="default">Default</button><button type="button" data-note-action="cancel">Cancel</button><span role="status" aria-live="polite"></span>';var input=form.querySelector('textarea'),status=form.querySelector('[role="status"]');input.value=original;button.hidden=true;body.appendChild(form);input.focus();input.select();form.addEventListener('click',function(e){var action=e.target.dataset.noteAction;if(action==='cancel'){form.remove();button.hidden=false;button.focus()}if(action==='clear')commit(false,'');if(action==='default')commit(true)});form.addEventListener('submit',function(e){e.preventDefault();commit(false)});async function commit(restoreDefault,clearValue){var value=clearValue===undefined?input.value:clearValue;if(!restoreDefault&&value===original){form.remove();button.hidden=false;return}form.querySelectorAll('button').forEach(function(b){b.disabled=true});status.textContent='Saving…';if(!saveNote(key,value,restoreDefault)){status.textContent='Could not save this note on this device.';form.querySelectorAll('button').forEach(function(b){b.disabled=false});return}var sync=await confirmCloudSave();if(!sync.ok){status.textContent='Saved here; cloud sync could not be confirmed. Retry the action.';form.querySelectorAll('button').forEach(function(b){b.disabled=false});return}location.reload()}}
+  function editNote(button){
+    var row=button.closest('.ev'),key=button.dataset.key,body=button.closest('.billsosCardBody');
+    if(!row||!key||!body)return;
+    var original=noteBodyFor(row,key),move=moveNoteFor(key),form=document.createElement('form');
+    var restoreDefault=false,needsSync=false;
+    form.className='billsosInlineNotes';
+    form.innerHTML='<textarea aria-label="Note for '+nameFromKey(key).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})+'" rows="1" maxlength="1000"></textarea>'+(move?'<small class="billsosNoteMove">'+move+' (shown automatically)</small>':'')+'<button type="button" data-note-action="clear">Clear note</button><button type="button" data-note-action="default">Default</button><button type="button" data-note-action="cancel">Cancel</button><button type="submit">Save</button><span role="status" aria-live="polite"></span>';
+    var input=form.querySelector('textarea'),status=form.querySelector('[role="status"]');
+    input.value=original;button.hidden=true;body.appendChild(form);input.focus();input.select();
+    function close(){form.remove();button.hidden=false;button.focus()}
+    input.addEventListener('input',function(){restoreDefault=false;status.textContent=''});
+    form.addEventListener('click',function(e){
+      var action=e.target.dataset.noteAction;
+      if(action==='cancel'){close();return}
+      if(action==='clear'||action==='default'){
+        restoreDefault=action==='default';
+        input.value=restoreDefault?String(row.dataset.noteDefault||''):'';
+        status.textContent='Unsaved changes';
+      }
+    });
+    form.addEventListener('submit',async function(e){
+      e.preventDefault();
+      var save=form.querySelector('[type="submit"]');
+      if(save.disabled)return;
+      var value=input.value;
+      if(!restoreDefault&&value===original&&!needsSync){close();return}
+      var controls=form.querySelectorAll('button,textarea');
+      controls.forEach(function(control){control.disabled=true});
+      status.textContent='Saving…';
+      if(saveNote(key,value,restoreDefault)){
+        needsSync=true;
+        var sync=await confirmCloudSave();
+        if(sync.ok){location.reload();return}
+        status.textContent='Saved here. Select Save to retry cloud sync.';
+      }else{
+        status.textContent='Could not save this note on this device.';
+      }
+      controls.forEach(function(control){control.disabled=false});
+    });
+  }
+
   function schedule(){clearTimeout(syncTimer);syncTimer=setTimeout(sync,80)}
   async function pullDone(){try{var r=await fetch('/api/checkmarks?x='+Date.now(),{cache:'no-store'}),data=await r.json();if(data&&data.completed&&data.updatedAt!==lastRemoteUpdate){lastRemoteUpdate=data.updatedAt;applyDone(data.completed)}}catch(e){}}
   async function pushDone(map,key,checked){if(pushing)return;pushing=true;write(DONE_KEY,map);try{var r=await fetch('/api/checkmarks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({changes:{[key]:!!checked}})}),data=await r.json();lastRemoteUpdate=data.updatedAt||lastRemoteUpdate}catch(e){}finally{pushing=false}}

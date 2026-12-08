@@ -129,7 +129,7 @@ struct SpendingView: View {
         .onChange(of:period) { _, _ in Task { await reload() } }
         .sheet(isPresented:$bankSettings) { settingsSheet.billsSheetSize() }
         .sheet(isPresented:$showGuide) { guideSheet.billsSheetSize() }
-        .sheet(item:$selected) { SpendingTransactionEditor(value:$0.value,data:data,start:data["start"].text,end:data["end"].text) { _ in Task { await reload() } }.billsSheetSize() }
+        .sheet(item:$selected) { SpendingTransactionEditor(value:$0.value,data:data,start:data["start"].text,end:data["end"].text) { _ in await reload() }.billsSheetSize() }
         #if os(macOS)
         .onChange(of:activity.editRevision) { _, _ in Task { await reload() } }
         #else
@@ -609,7 +609,7 @@ private struct SpendingActivityView: View {
                     if let row = rows.first(where: { $0["id"].text == selectedRow }) {
                         SpendingTransactionEditor(value:row,data:data,start:start,end:end,inline:true) { _ in
                             onSave()
-                            Task { await load() }
+                            await load()
                         }
                         .id(row["id"].text)
                     } else {
@@ -648,7 +648,7 @@ private struct SpendingActivityView: View {
             .searchable(text:$search,prompt:"Search this activity")
             .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { dismiss() } } }
             .task(id:taskKey) { await load() }
-            .sheet(item:$selected) { SpendingTransactionEditor(value:$0.value,data:data,start:start,end:end) { _ in Task { await load() } } }
+            .sheet(item:$selected) { SpendingTransactionEditor(value:$0.value,data:data,start:start,end:end) { _ in await load() } }
             #endif
         }
     }
@@ -677,79 +677,139 @@ private struct SpendingActivityView: View {
 private struct SpendingTableRow: Identifiable { let value: JSONValue; var id: String { value["id"].text } }
 #endif
 struct SpendingTransactionEditor: View {
+    private enum CategoryChoice: Hashable {
+        case automatic
+        case named(String)
+        case custom
+    }
+
+    private struct Draft: Equatable {
+        var choice: CategoryChoice
+        var customName = ""
+        var kind: String
+
+        init(value: JSONValue) {
+            let category = value["category"].text
+            choice = value["categoryIsManual"] == .bool(false) || category.isEmpty ? .automatic : .named(category)
+            kind = value["kind"].text
+        }
+
+        var category: String {
+            switch choice {
+            case .automatic: return ""
+            case .named(let name): return name
+            case .custom: return customName.trimmingCharacters(in:.whitespacesAndNewlines)
+            }
+        }
+
+        var valid: Bool { choice != .custom || (!category.isEmpty && category.count <= 80) }
+    }
+
     @EnvironmentObject private var store: BillsStore
     @Environment(\.dismiss) private var dismiss
     let value: JSONValue
     let data: JSONValue
     let start: String
     let end: String
-    let onSave: (JSONValue) -> Void
+    let onSave: (JSONValue) async -> Void
     let inline: Bool
-    @State private var category: String
-    @State private var kind: String
-    private var cleanCategory: String { category.trimmingCharacters(in:.whitespacesAndNewlines) }
+    @State private var draft: Draft
+
+    private var savedDraft: Draft { Draft(value:value) }
+    private var amount: Double { value["amountCents"].number }
     private var categories: [String] {
-        let income = value["amountCents"].number < 0 ? ["Income","Delivery income"] : []
+        let income = amount < 0 ? ["Income","Delivery income"] : []
         let common = income+["Fuel","Groceries","Dining","Coffee","Shopping","Household","Home","Personal care","Transportation","Entertainment","Travel","Health","Gifts","Kids & activities","Bills & utilities","Uncategorized"]
-        return Array(Set(common+data["categories"].list.map { $0["name"].text }+data["categoryChoices"].list.map(\.text)+[value["category"].text])).filter { !$0.isEmpty }.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        return Array(Set(common+data["categories"].list.map { $0["name"].text }+data["categoryChoices"].list.map(\.text)+[value["category"].text]))
+            .filter { !$0.isEmpty }.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
-    init(value: JSONValue,data: JSONValue,start: String,end: String,inline: Bool = false,onSave: @escaping (JSONValue)->Void) { self.inline = inline; self.value = value; self.data = data; self.start = start; self.end = end; self.onSave = onSave; _category = State(initialValue:value["category"].text); _kind = State(initialValue:value["kind"].text) }
+    private var automaticLabel: String {
+        let current = value["category"].text
+        return savedDraft.choice == .automatic && !current.isEmpty ? "Automatic (\(current))" : "Automatic"
+    }
+
+    init(value: JSONValue,data: JSONValue,start: String,end: String,inline: Bool = false,onSave: @escaping (JSONValue) async -> Void) {
+        self.inline = inline
+        self.value = value
+        self.data = data
+        self.start = start
+        self.end = end
+        self.onSave = onSave
+        _draft = State(initialValue:Draft(value:value))
+    }
+
     var body: some View {
         if inline {
             editorForm.formStyle(.grouped)
+                .saveCancelEditor(disabled:!draft.valid || draft == savedDraft,inline:true,cancel:{ draft = savedDraft },save:save)
         } else {
             NavigationStack {
                 editorForm
                     .navigationTitle("Edit transaction")
                     .billsTitleStyle()
-                    .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
+                    .saveCancelEditor(disabled:!draft.valid || draft == savedDraft,save:save)
             }
             .billsSheetSize()
         }
     }
+
     private var editorForm: some View {
         Form {
             Section {
-                Text(value["merchant"].text).font(.headline)
-                MetricLine(label:value["amountCents"].number < 0 ? "Money in" : "Money out",value:abs(value["amountCents"].number)/100)
-                Text(SpendingFunding.postedDate(value["date"].text)).font(.subheadline)
-                if value["pending"].flag { Label("Pending",systemImage:"clock").font(.caption) }
-                if !value["description"].text.isEmpty { Text(value["description"].text).font(.caption).foregroundStyle(.secondary) }
-            }
-            Section("Transaction type") {
-                Picker("Count as",selection:$kind) {
-                    if value["amountCents"].number >= 0 { Text("Spending").tag("expense") }
-                    Text("Transfer").tag("transfer")
-                    if value["amountCents"].number < 0 { Text("Income").tag("income") }
-                    if value["amountCents"].number <= 0 { Text("Credit / refund").tag("credit") }
-                }
-                if kind == "income" {
-                    Text("Counts toward income for this period. Choose Delivery income or enter a category name below.").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Section("Category") {
-                Menu {
-                    ForEach(categories,id:\.self) { option in
-                        Button { category = option } label: { if option == cleanCategory { Label(option,systemImage:"checkmark") } else { Text(option) } }
+                VStack(alignment:.leading,spacing:6) {
+                    Text(value["merchant"].text).font(.headline)
+                    HStack {
+                        Text(SpendingFunding.postedDate(value["date"].text))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text((amount < 0 ? "+" : "−")+(abs(amount)/100).dollars)
+                            .fontWeight(.semibold).monospacedDigit()
+                            .foregroundStyle(amount < 0 ? Theme.positive : .primary)
+                    }.font(.subheadline)
+                    if value["pending"].flag { Label("Pending",systemImage:"clock").font(.caption) }
+                    let description = value["description"].text
+                    if !description.isEmpty && description.caseInsensitiveCompare(value["merchant"].text) != .orderedSame {
+                        Text(description).font(.caption).foregroundStyle(.secondary)
                     }
-                } label: { Label("Choose a category",systemImage:"tag") }
-                TextField("Category name",text:$category).billsCapitalization(.words)
-                if cleanCategory.count > 80 { Text("Use 80 characters or fewer.").font(.caption).foregroundStyle(Theme.coral) }
-                Text("Choose a category or type your own. Your choice applies to this transaction and is kept when the bank syncs again.").font(.caption).foregroundStyle(.secondary)
-                Button("Use automatic category") { category = "" }
-                if cleanCategory.isEmpty { Text("The automatic category will be used when you save.").font(.caption).foregroundStyle(.secondary) }
+                }
             }
             Section {
-                AsyncAction(title:"Save changes") {
-                    let next = try await store.json("api/bank/transaction",body:["id":value["id"].text,"revision":data["revision"].number,"category":cleanCategory,"kind":kind,"accountId":data["selectedAccountId"].text,"start":start,"end":end])
-                    onSave(next); if !inline { dismiss() }
-                }.disabled(cleanCategory.count > 80)
+                Picker("Category",selection:Binding(get:{ draft.choice },set:{ draft.choice = $0; categorizeIncome() })) {
+                    Text(automaticLabel).tag(CategoryChoice.automatic)
+                    ForEach(categories,id:\.self) { Text($0).tag(CategoryChoice.named($0)) }
+                    Text("Custom…").tag(CategoryChoice.custom)
+                }.pickerStyle(.menu)
+                if draft.choice == .custom {
+                    TextField("Custom category",text:Binding(get:{ draft.customName },set:{ draft.customName = $0; categorizeIncome() }))
+                        .billsCapitalization(.words)
+                    if draft.category.count > 80 { Text("Use 80 characters or fewer.").font(.caption).foregroundStyle(Theme.coral) }
+                }
+                Picker("Count as",selection:$draft.kind) {
+                    if amount >= 0 { Text("Spending").tag("expense") }
+                    Text("Transfer").tag("transfer")
+                    if amount < 0 { Text("Income").tag("income") }
+                    if amount <= 0 { Text("Credit / refund").tag("credit") }
+                }.pickerStyle(.menu)
             }
         }
-        .onChange(of:category) { _, next in
-            if value["amountCents"].number < 0 && ["income","delivery income"].contains(next.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()) {
-                kind = "income"
-            }
+        .onChange(of:savedDraft) { previous, current in
+            // Refresh the form after saving, without replacing an unrelated draft mid-edit.
+            if draft == previous || (draft.category == current.category && draft.kind == current.kind) { draft = current }
         }
+    }
+
+    private func categorizeIncome() {
+        if amount < 0 && ["income","delivery income"].contains(draft.category.lowercased()) {
+            draft.kind = "income"
+        }
+    }
+
+    @MainActor private func save() async throws {
+        let next = try await store.json("api/bank/transaction",body:[
+            "id":value["id"].text,"revision":data["revision"].number,"category":draft.category,
+            "kind":draft.kind,"accountId":data["selectedAccountId"].text,"start":start,"end":end
+        ])
+        await onSave(next)
+        if !inline { dismiss() }
     }
 }

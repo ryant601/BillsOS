@@ -91,7 +91,10 @@ private final class StopRedirects: NSObject, URLSessionTaskDelegate {
 }
 enum APIError: LocalizedError {
     case message(String)
-    var errorDescription: String? { switch self { case .message(let text): return text } }
+    case conflict(String)
+    var errorDescription: String? {
+        switch self { case .message(let text), .conflict(let text): return text }
+    }
 }
 @MainActor final class BillsStore: ObservableObject {
     #if os(macOS) && DEBUG
@@ -137,7 +140,8 @@ enum APIError: LocalizedError {
             throw APIError.message("Please sign in again.")
         }
         if !(200...399).contains(http.statusCode) {
-            throw APIError.message((try? JSONDecoder().decode(APIMessage.self,from:data).error) ?? "BillsOS could not complete this request.")
+            let message = (try? JSONDecoder().decode(APIMessage.self,from:data).error) ?? "BillsOS could not complete this request."
+            throw http.statusCode == 409 ? APIError.conflict(message) : APIError.message(message)
         }
         return (data,http)
     }
@@ -214,11 +218,22 @@ enum APIError: LocalizedError {
         guard !demo, let snapshot, !snapshot.viewOnly, saving == nil else { throw APIError.message("Sign in with an owner account to add calendar items.") }
         saving = input.requestId
         defer { saving = nil }
-        var payload = input
-        payload.revision = snapshot.revision
-        let body = try JSONEncoder().encode(payload)
-        let (data,_) = try await request("api/mobile/items",method:"POST",body:body)
-        self.snapshot = try JSONDecoder().decode(CalendarSnapshot.self,from:data)
+        func submit(revision: Int) async throws -> CalendarSnapshot {
+            var payload = input
+            payload.revision = revision
+            let body = try JSONEncoder().encode(payload)
+            let (data,_) = try await request("api/mobile/items",method:"POST",body:body)
+            return try JSONDecoder().decode(CalendarSnapshot.self,from:data)
+        }
+        do {
+            self.snapshot = try await submit(revision:snapshot.revision)
+        } catch APIError.conflict(let message) {
+            await refresh()
+            guard let current = self.snapshot, !current.viewOnly, current.revision != snapshot.revision else {
+                throw APIError.conflict(message)
+            }
+            self.snapshot = try await submit(revision:current.revision)
+        }
         error = nil
         await refreshWorkspace()
         notice = "Added \(input.name) · \(Dates.label(input.date))"
@@ -240,14 +255,27 @@ enum APIError: LocalizedError {
             if !Task.isCancelled { self.error = error.localizedDescription }
         }
     }
-    func mutate(_ action: String, values: [String:Any]) async throws {
+    func mutate(_ action: String, values: [String:Any], retryingCalendarConflict: Bool = false) async throws {
         guard !demo, snapshot?.viewOnly == false, saving == nil else { throw APIError.message("Sign in with an owner account to make changes.") }
         saving = action
         defer { saving = nil }
-        var body = values; body["revision"] = values["revision"] ?? snapshot?.revision ?? -1
-        body["sourceVersion"] = values["sourceVersion"] ?? (snapshot?.sourceVersion.map { $0 as Any } ?? NSNull())
-        let result = try await json("api/mobile/"+action,body:body)
-        snapshot = try JSONDecoder().decode(CalendarSnapshot.self,from:JSONEncoder().encode(result))
+        func submit() async throws -> CalendarSnapshot {
+            var body = values
+            body["revision"] = values["revision"] ?? snapshot?.revision ?? -1
+            body["sourceVersion"] = values["sourceVersion"] ?? (snapshot?.sourceVersion.map { $0 as Any } ?? NSNull())
+            let result = try await json("api/mobile/"+action,body:body)
+            return try JSONDecoder().decode(CalendarSnapshot.self,from:JSONEncoder().encode(result))
+        }
+        do {
+            snapshot = try await submit()
+        } catch APIError.conflict(let message) where retryingCalendarConflict {
+            let revision = snapshot?.revision
+            let sourceVersion = snapshot?.sourceVersion
+            await refresh()
+            guard let current = snapshot, !current.viewOnly,
+                  current.revision != revision || current.sourceVersion != sourceVersion else { throw APIError.conflict(message) }
+            snapshot = try await submit()
+        }
         error = nil
         await refreshWorkspace()
     }
