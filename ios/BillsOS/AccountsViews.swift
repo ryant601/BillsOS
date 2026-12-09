@@ -24,9 +24,9 @@ struct DebtWorkspaceView: View {
                         StatusBanner()
                         Panel {
                             Text("Make room in your monthly cash flow.").font(.headline)
-                            NavigationLink { DebtPlannerView(bonus:false) } label: { Label("Compare payoff options",systemImage:"arrow.down.right.circle") }
-                            NavigationLink { DebtPlannerView(bonus:true) } label: { Label("Bonus Sandbox",systemImage:"gift") }
-                            NavigationLink { SavedScenariosView() } label: { Label("Saved comparisons",systemImage:"square.on.square") }
+                            PanelNavigationLink(title: "Compare payoff options", systemImage: "arrow.down.right.circle") { DebtPlannerView(bonus:false) }
+                            PanelNavigationLink(title: "Bonus Sandbox", systemImage: "gift") { DebtPlannerView(bonus:true) }
+                            PanelNavigationLink(title: "Saved comparisons", systemImage: "square.on.square") { SavedScenariosView() }
                         }
                         Picker("Accounts",selection:$section) { Text("Credit cards").tag("cards"); Text("Liabilities").tag("liabilities") }.pickerStyle(.segmented)
                         if loading { ProgressView("Loading accounts…") }
@@ -65,7 +65,7 @@ struct DebtWorkspaceView: View {
             .toolbar {
                 if section == "liabilities" { ToolbarItem(placement:.billsTrailing) { Button { addLiability = true } label: { Label("Add liability",systemImage:"plus.circle") }.disabled(store.demo || store.snapshot?.viewOnly != false || liabilities == .null) } }
             }
-            .sheet(isPresented:$addLiability) { LiabilityEditor(item:.null,portfolio:$liabilities) }
+            .sheet(isPresented:$addLiability) { LiabilityEditor(item:.null,portfolio:$liabilities).billsSheetSize() }
             .task { await load() }
             .onChange(of:phase) { _, next in if next == .active { Task { await load() } } }
         }
@@ -144,7 +144,7 @@ struct CardAccountView: View {
                 Text("Estimates use the recorded APR and scheduled payments, with no new purchases or fees assumed. Confirm issuer balances before paying.").font(.footnote).foregroundStyle(.secondary)
             }
         }.navigationTitle(card["name"].text).billsTitleStyle()
-        .sheet(isPresented:$editing) { CardBalanceEditor(card:card,revision:Int(portfolio["revision"].number)) { portfolio = $0 } }
+        .sheet(isPresented:$editing) { CardBalanceEditor(card:card,revision:Int(portfolio["revision"].number)) { portfolio = $0 }.billsSheetSize() }
         .refreshable { do { portfolio = try await store.json("api/credit-cards") } catch { store.error = error.localizedDescription } }
     }
 }
@@ -193,7 +193,7 @@ struct LiabilityAccountView: View {
             if let removalError { Section { Text(removalError).foregroundStyle(Theme.coral) } }
             Section { Button("Remove from tracking",role:.destructive) { confirmRemoval = true }.disabled(store.snapshot?.viewOnly != false) }
         }.navigationTitle("Liability").billsTitleStyle()
-        .sheet(isPresented:$editing) { LiabilityEditor(item:item,portfolio:$portfolio) }
+        .sheet(isPresented:$editing) { LiabilityEditor(item:item,portfolio:$portfolio).billsSheetSize() }
         .confirmationDialog("Remove from tracking? Existing calendar payments will stay in place.",isPresented:$confirmRemoval,titleVisibility:.visible) {
             Button("Remove from tracking",role:.destructive) {
                 Task { do { portfolio = try await store.json("api/liabilities/remove",body:["id":id,"revision":portfolio["revision"].number]); dismiss() } catch { removalError = error.localizedDescription } }
@@ -239,8 +239,8 @@ struct LiabilityEditor: View {
         NavigationStack {
             Form {
                 Section("Account") {
-                    TextField("Name",text:$name)
-                    TextField("Category",text:$category)
+                    TextField("Name",text:$name).sparedayEntryField()
+                    TextField("Category",text:$category).sparedayEntryField()
                     MoneyField(title:"Recorded balance ($)",value:$balance)
                     DatePicker("Balance as of",selection:$date,in:...Date(),displayedComponents:.date)
                     MoneyField(title:"APR (%) · enter 0 if interest-free",value:$apr)
