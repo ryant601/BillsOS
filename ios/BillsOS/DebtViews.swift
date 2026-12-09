@@ -112,7 +112,7 @@ struct DebtPlannerView: View {
                 localEdited = edited.timeIntervalSince1970
             }
         } catch { message = error.localizedDescription } }
-        .sheet(item:$selected) { selection in CardBalanceEditor(card:selection.value,revision:Int(cards["revision"].number)) { updated in cards = updated; result = .null } }
+        .sheet(item:$selected) { selection in CardBalanceEditor(card:selection.value,revision:Int(cards["revision"].number)) { updated in cards = updated; result = .null }.billsSheetSize() }
     }
     private var bonusSummary: some View {
         Panel {
@@ -158,8 +158,8 @@ struct DebtPlannerView: View {
     private func amountField(_ title: String, _ value: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.subheadline)
-            TextField(title, text: value)
-                .labelsHidden().textFieldStyle(.roundedBorder).billsKeyboard(.decimalPad)
+            TextField(title, text: value).sparedayEntryField()
+                .labelsHidden().billsKeyboard(.decimalPad)
         }
     }
 
@@ -242,7 +242,7 @@ struct DebtPlannerView: View {
             }
             Panel {
                 Text("Keep a named comparison").font(.headline)
-                TextField("Comparison name", text: $comparisonName).textFieldStyle(.roundedBorder)
+                TextField("Comparison name", text: $comparisonName).sparedayEntryField()
                 Text("Enter a name to keep one of the scenarios below.").font(.footnote).foregroundStyle(.secondary)
             }
             ForEach(result["scenarios"].list.indices,id:\.self) { i in
