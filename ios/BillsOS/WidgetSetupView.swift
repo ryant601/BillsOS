@@ -23,7 +23,7 @@ struct WidgetSetupView: View {
                 Text("1. Add Spareday from the Home Screen widget gallery.\n2. Hold the widget and choose Edit Widget.\n3. Paste the code into Connection code.\n4. Close the editor and allow time for the summary to load.").font(.footnote)
             }
             Section {
-                AsyncAction(title:"Disconnect all widgets",disabled:store.demo || store.snapshot?.viewOnly != false) { _ = try await store.json("api/mobile/widget-revoke",body:[:]); code = ""; message = "Widget access revoked. Cached summaries disappear when iOS next refreshes them." }
+                AsyncAction(title:"Disconnect all widgets",disabled:store.demo || store.snapshot?.viewOnly != false,role:.destructive) { _ = try await store.json("api/mobile/widget-revoke",body:[:]); code = ""; message = "Widget access revoked. Cached summaries disappear when iOS next refreshes them." }
                 if let message { Text(message).font(.footnote) }
                 Text("Connections expire after 90 days. Create a new code to reconnect. Signing out of the app does not disconnect a separately paired widget.").font(.footnote).foregroundStyle(.secondary)
             }
