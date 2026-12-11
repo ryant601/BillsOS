@@ -35,6 +35,7 @@ private enum SpendingStyle {
     }
 }
 struct SpendingView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.theme) private var theme
     @EnvironmentObject private var store: BillsStore
     @Environment(\.scenePhase) private var phase
@@ -349,7 +350,7 @@ struct SpendingView: View {
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
-            if data["categories"].list.count > 4 { Button(showCategories ? "Show fewer categories" : "See all categories") { withAnimation { showCategories.toggle() } }.font(.footnote) }
+            if data["categories"].list.count > 4 { Button(showCategories ? "Show fewer categories" : "See all categories") { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { showCategories.toggle() } }.font(.footnote) }
         }
     }
     private var dailyCard: some View {
@@ -675,14 +676,12 @@ private struct SpendingActivityView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("Search this activity", text: $search)
-                        .textFieldStyle(.plain)
+                        .sparedayEntryField()
                     if !search.isEmpty {
                         Button("Clear search", systemImage: "xmark.circle.fill") { search = "" }
                             .labelStyle(.iconOnly).buttonStyle(.borderless)
                     }
                 }
-                .padding(8)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
                 ViewThatFits(in: .horizontal) {
                     HStack { activityRange; Spacer(); activityControls }
                     VStack(alignment: .leading, spacing: 6) { activityRange; activityControls }
@@ -885,8 +884,8 @@ struct SpendingTransactionEditor: View {
                     }
                     .popover(isPresented:$choosingCategory) {
                         VStack(alignment:.leading,spacing:8) {
-                            TextField("Find or create a category",text:$categoryQuery)
-                                .textFieldStyle(.roundedBorder).padding([.horizontal,.top])
+                            TextField("Find or create a category",text:$categoryQuery).sparedayEntryField()
+                                .padding([.horizontal,.top])
                             List {
                                 Button(automaticLabel) { choose(.automatic) }
                                 ForEach(categories.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) },id:\.self) { name in
@@ -1039,7 +1038,7 @@ struct BillsCalendarAccountCard: View {
                 accountId:billsAccount["id"].text,
                 start:bankData["start"].text,
                 end:bankData["end"].text
-            )
+            ).billsSheetSize()
         }
     }
 

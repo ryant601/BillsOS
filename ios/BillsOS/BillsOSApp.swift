@@ -79,13 +79,13 @@ struct LoginView: View {
                     Text("See what’s due and what’s left.").font(.title3).foregroundStyle(.secondary)
                     Panel {
                         Text("Sign in").font(.title2.bold())
-                        TextField("Username",text:$username).textContentType(.username).billsCapitalization(.never).autocorrectionDisabled()
-                        SecureField("Password",text:$password).textContentType(.password)
+                        TextField("Username",text:$username).sparedayEntryField().textContentType(.username).billsCapitalization(.never).autocorrectionDisabled()
+                        SecureField("Password",text:$password).sparedayEntryField().textContentType(.password)
                         if let error = store.error { Text(error).foregroundStyle(Theme.coral).accessibilityLabel("Error: \(error)") }
                         Button { Task { await store.login(username:username,password:password); password = "" } } label: {
                             HStack { Spacer(); if store.loading { ProgressView() } else { Text("Continue").bold() }; Spacer() }.padding(8)
                         }.buttonStyle(.borderedProminent).disabled(store.loading || username.isEmpty || password.isEmpty)
-                    }.textFieldStyle(.roundedBorder)
+                    }
                     Button("Explore with sample data",systemImage:"sparkles") { store.showDemo() }
                     Text("Use the same login as the Spareday website.").font(.footnote).foregroundStyle(.secondary)
                     BuildVersionLabel()
@@ -183,7 +183,7 @@ struct DashboardView: View {
                 }.refreshable { await store.refresh() }
             }.navigationTitle("This Week")
             .toolbar { ToolbarItem(placement:.billsTrailing) { AddItemMenu() } }
-            .sheet(item:$detail) { CashDetailSheet(selection:$0) }
+            .sheet(item:$detail) { CashDetailSheet(selection:$0).billsSheetSize() }
         }
     }
 }
@@ -207,7 +207,7 @@ struct PaymentRow: View {
             }
             Spacer(minLength:8)
             Text(abs(payment.amount).dollars).font(.body.monospacedDigit()).foregroundStyle(payment.amount > 0 ? Theme.positive : .primary)
-        }.sheet(isPresented:$editing) { OccurrenceEditor(payment:payment) }
+        }.sheet(isPresented:$editing) { OccurrenceEditor(payment:payment).billsSheetSize() }
     }
 }
 struct PaymentCalendarView: View {
@@ -243,8 +243,8 @@ struct PaymentCalendarView: View {
                     LazyVStack(alignment:.leading,spacing:18) {
                         StatusBanner()
                         Panel {
-                            NavigationLink { PaymentDayView() } label: { Label("Find a payment day",systemImage:"calendar.badge.plus") }
-                            NavigationLink { SuggestionsView() } label: { Label("Plan ahead",systemImage:"arrow.triangle.branch") }
+                            PanelNavigationLink(title: "Find a payment day", systemImage: "calendar.badge.plus") { PaymentDayView() }
+                            PanelNavigationLink(title: "Plan ahead", systemImage: "arrow.triangle.branch") { SuggestionsView() }
                         }
                         Toggle("Unpaid only",isOn:$unpaidOnly)
                         Picker("Month",selection:$month) { ForEach(months,id:\.self) { Text(Dates.monthLabel($0)).tag($0) } }.pickerStyle(.menu)
@@ -280,7 +280,7 @@ struct PaymentCalendarView: View {
             .onAppear { selectMonth(from:months); openNotificationMonth(from:months) }
             .onChange(of:months) { _, updated in selectMonth(from:updated); openNotificationMonth(from:updated) }
             .onChange(of:route.requestID) { openNotificationMonth(from:months) }
-            .sheet(item:$detail) { CashDetailSheet(selection:$0) }
+            .sheet(item:$detail) { CashDetailSheet(selection:$0).billsSheetSize() }
         }
     }
     private func forecast(days: [CashDay], low: CashDay) -> some View {
@@ -374,7 +374,7 @@ struct AddItemMenu: View {
             Button("Monthly bill",systemImage:"arrow.triangle.2.circlepath") { kind = .bill }
         } label: { Label("Add calendar item",systemImage:"plus.circle.fill") }
         .disabled(store.demo || store.snapshot?.viewOnly != false || store.saving != nil)
-        .sheet(item:$kind) { selected in AddItemForm(kind:selected) }
+        .sheet(item:$kind) { selected in AddItemForm(kind:selected).billsSheetSize() }
     }
 }
 struct AddItemForm: View {
@@ -407,8 +407,8 @@ struct AddItemForm: View {
         NavigationStack {
             Form {
                 Section("Details") {
-                    TextField(kind == .bill ? "Bill name" : "Expense name",text:$name)
-                    TextField("Amount ($)",text:$amount).billsKeyboard(.decimalPad)
+                    TextField(kind == .bill ? "Bill name" : "Expense name",text:$name).sparedayEntryField()
+                    TextField("Amount ($)",text:$amount).sparedayEntryField().billsKeyboard(.decimalPad)
                     DatePicker(kind == .bill ? "First due date" : "Payment date",selection:$date,displayedComponents:.date)
                         .environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
                     if kind == .bill {
@@ -423,7 +423,7 @@ struct AddItemForm: View {
                         Text("Manual").tag("manual")
                         Text("Auto pay").tag("auto")
                     }
-                    TextField("Notes (optional)",text:$notes,axis:.vertical).lineLimit(2...5)
+                    TextField("Notes (optional)",text:$notes,axis:.vertical).sparedayEntryField().lineLimit(2...5)
                 }
                 Section {
                     Text("Adds this item to the shared Spareday forecast. No money is sent. Dates are in New York time; the current forecast runs through December 2027.").font(.footnote).foregroundStyle(.secondary)

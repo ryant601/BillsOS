@@ -7,7 +7,7 @@ struct PlanningHomePanel: View {
     var body: some View {
         if store.planning != .null {
             Panel {
-                NavigationLink { PlanningHubView() } label: { Label("Your plan",systemImage:"leaf").font(.headline) }
+                PanelNavigationLink(title: "Your plan", systemImage: "leaf") { PlanningHubView() }
                 let current = store.planning["current"]
                 if current != .null {
                     NavigationLink { PaycheckPlanView() } label: {
@@ -18,7 +18,7 @@ struct PlanningHomePanel: View {
                     }.buttonStyle(.plain)
                     Text("After scheduled outflows, your cushion, and bill-pay savings pockets. Based on daily ending balances.").font(.caption).foregroundStyle(.secondary)
                 }
-                NavigationLink { WeeklyReviewView() } label: { Label("Weekly review",systemImage:"checklist") }
+                PanelNavigationLink(title: "Weekly review", systemImage: "checklist") { WeeklyReviewView() }
             }
         }
     }
@@ -154,7 +154,7 @@ struct SavingsPocketsView: View {
                 }
             }
         }.navigationTitle("Savings pockets").refreshable { await store.refresh() }
-        .sheet(item:$selected) { PocketEditor(value:$0.value) }
+        .sheet(item:$selected) { PocketEditor(value:$0.value).billsSheetSize() }
     }
 }
 struct PocketEditor: View {
@@ -180,7 +180,7 @@ struct PocketEditor: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Name, e.g. Home renovations",text:$name)
+                    TextField("Name, e.g. Home renovations",text:$name).sparedayEntryField()
                     MoneyField(title:"Currently earmarked ($)",value:$balance)
                     MoneyField(title:"Target ($)",value:$target)
                     DatePicker("Target date",selection:$date,displayedComponents:.date)
@@ -258,7 +258,7 @@ struct SavedScenariosView: View {
     var body: some View {
         List {
             Section {
-                NavigationLink { DebtPlannerView(bonus:true) } label: { Label("Bonus sandbox",systemImage:"gift") }
+                NavigationLink { DebtPlannerView(bonus:true) } label: { Label("Bonus Sandbox",systemImage:"gift") }
                 NavigationLink { DebtPlannerView(bonus:false) } label: { Label("Additional debt payments",systemImage:"creditcard") }
                 Text("Keep named comparisons from either planner. Saved comparisons are dated estimates. Recalculate against current balances before adding payments.").font(.footnote).foregroundStyle(.secondary)
             }
@@ -285,7 +285,7 @@ struct SavedScenariosView: View {
                 }
             }
         }.navigationTitle("Scenarios").refreshable { await store.refresh() }
-        .sheet(item:$selected) { SavedScenarioDetail(value:$0.value) }
+        .sheet(item:$selected) { SavedScenarioDetail(value:$0.value).billsSheetSize() }
     }
 }
 struct SavedScenarioDetail: View {
@@ -319,7 +319,7 @@ struct SavedScenarioDetail: View {
                     }
                 }
                 Section {
-                    AsyncAction(title:"Remove saved comparison",disabled:store.snapshot?.viewOnly != false) { try await store.plan("remove-scenario",values:["id":value["id"].text]); dismiss() }
+                    AsyncAction(title:"Remove saved comparison",disabled:store.snapshot?.viewOnly != false,role:.destructive) { try await store.plan("remove-scenario",values:["id":value["id"].text]); dismiss() }
                 }
             }.navigationTitle(value["name"].text).toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { dismiss() } } }
         }
@@ -385,7 +385,7 @@ struct SearchPlanView: View {
             }
             if let error { Text(error).foregroundStyle(Theme.coral) }
         }.navigationTitle("Search").searchable(text:$query,prompt:"Bill, card, debt or income")
-        .sheet(item:$selected) { SourceEditor(row:$0.value) }
+        .sheet(item:$selected) { SourceEditor(row:$0.value).billsSheetSize() }
         .task { do { cards = try await store.json("api/credit-cards"); liabilities = try await store.json("api/liabilities") } catch { self.error = error.localizedDescription } }
     }
 }

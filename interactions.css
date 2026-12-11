@@ -1,0 +1,123 @@
+:root {
+  --action-duration: 150ms;
+  --panel-duration: 180ms;
+}
+
+:is(button, a[href], [role="button"], input[type="submit"]) {
+  transition-property: background-color, border-color, color, box-shadow;
+  transition-duration: var(--action-duration);
+  transition-timing-function: ease-out;
+}
+
+:is(a[href], button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid currentColor !important;
+  outline-offset: 2px;
+}
+
+:is(button, input[type="submit"]):disabled {
+  cursor: default;
+}
+
+:is(dialog, .sheetCard, .bb-sheet, .bo-detail-drawer) {
+  box-sizing: border-box;
+
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+dialog .dialog-actions, dialog .cc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+dialog .dialog-actions button[type="submit"] {
+  background: var(--accent);
+  color: var(--bg);
+}
+
+.bo-detail-drawer {
+  max-width: 100vw;
+  max-height: 100dvh;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(dialog[open], .sheet.on > .sheetCard, .bb-sheet) {
+    animation: spareday-panel-in var(--panel-duration) ease-out;
+  }
+  @keyframes spareday-panel-in {
+    from { opacity: 0; translate: 0 4px; }
+    to { opacity: 1; translate: 0 0; }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Closed panels can change slide direction at the phone breakpoint. */
+.bo-sidebar[inert], .bo-detail-drawer[inert] {
+  visibility: hidden;
+}
+
+:is(dialog .dialog-actions, dialog .cc-actions) > button {
+  min-height: 36px;
+  max-width: 100%;
+  white-space: normal;
+}
+
+@media (pointer: coarse) {
+  :is(dialog .dialog-actions, dialog .cc-actions) > button,
+  .bo-detail-close, .bo-nav a {
+    min-height: 44px;
+  }
+}
+
+/* Older page themes declare field backgrounds as important. Keep the shared
+   surface in a layer so those page-specific selectors cannot hide it. */
+:root, body.planning.light {
+  --field-start: #e5f4ef;
+  --field-end: #fff2e6;
+  --field-ink: #243e39;
+  --field-hint: #516860;
+  --field-edge: #7e9e92;
+  --field-focus: #246d59;
+}
+
+html[data-billsos-theme="dark"], body.planning {
+  --field-start: #294b49;
+  --field-end: #3b4249;
+  --field-ink: #f4faf6;
+  --field-hint: #c0cdca;
+  --field-edge: #78988c;
+  --field-focus: #9be7c9;
+}
+
+@layer entry-fields {
+  @media (forced-colors: none) {
+    :is(input:not([type]), input:is([type="text"], [type="number"], [type="search"], [type="email"],
+        [type="password"], [type="url"], [type="tel"], [type="date"], [type="month"]), textarea, select) {
+      background-color: var(--field-start) !important;
+      background-image: linear-gradient(115deg, var(--field-start), var(--field-end)) !important;
+      border: 1px solid var(--field-edge) !important;
+      border-radius: 12px !important;
+      color: var(--field-ink) !important;
+      caret-color: var(--field-focus);
+
+      &::placeholder { color: var(--field-hint); opacity: 1; }
+      &:focus-visible { outline: 2px solid var(--field-focus) !important; outline-offset: 2px; }
+      &:user-invalid, &[aria-invalid="true"] { border-color: #c96550 !important; }
+      &:disabled { opacity: 0.65; }
+      option { color: var(--field-ink); background-color: var(--field-start); }
+    }
+  }
+}

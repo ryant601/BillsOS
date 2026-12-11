@@ -62,3 +62,27 @@ extension ToolbarItemPlacement {
         #endif
     }
 }
+
+// Navigation rows displayed in dashboard panels, outside a native List.
+struct PanelNavigationLink<Destination: View>: View {
+    let title: String
+    let systemImage: String
+    @ViewBuilder let destination: () -> Destination
+
+    var body: some View {
+        NavigationLink(destination: destination) {
+            HStack(spacing: 10) {
+                Label(title, systemImage: systemImage)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}

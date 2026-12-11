@@ -120,6 +120,43 @@ struct AppBackground: View {
     }
 }
 
+private struct EntryFieldSurface: ViewModifier {
+    @Environment(\.theme) private var theme
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.isEnabled) private var enabled
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        let colors = theme.palette.colors(for: scheme)
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let base = Color(rgb: scheme == .dark ? colors.end : colors.surface)
+        let apricot = Color(rgb: 0xFFBC94)
+        content
+            .textFieldStyle(.plain)
+            .focused($focused)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 8)
+            .background {
+                shape.fill(base)
+                shape.fill(LinearGradient(
+                    colors: [theme.accent.opacity(scheme == .dark ? 0.19 : 0.10),
+                             apricot.opacity(scheme == .dark ? 0.09 : 0.15)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing))
+            }
+            .overlay {
+                shape.strokeBorder(theme.accent.opacity(focused || contrast == .increased ? 1 : 0.45),
+                                   lineWidth: focused ? 2 : 1)
+                    .allowsHitTesting(false)
+            }
+            .opacity(enabled ? 1 : 0.65)
+    }
+}
+
+extension View {
+    func sparedayEntryField() -> some View { modifier(EntryFieldSurface()) }
+}
+
 struct AppAppearanceStyle: ViewModifier {
     @AppStorage(AppAppearance.storageKey) private var appearance = AppAppearance.dark
     @AppStorage(AppPalette.storageKey) private var palette = AppPalette.midnight

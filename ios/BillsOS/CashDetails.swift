@@ -7,11 +7,14 @@ struct DetailMetricButton: View {
     var body: some View {
         Button(action:action) {
             HStack(spacing:10) {
-                Text(label).multilineTextAlignment(.leading)
-                Spacer(minLength:8)
-                Text(value.dollars).monospacedDigit().bold()
-                Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
-            }.padding(.vertical,6).contentShape(Rectangle())
+                MetricLine(label: label, value: value)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
         }.buttonStyle(.plain)
         .accessibilityLabel("\(label), \(value.dollars)")
         .accessibilityHint("Shows the items and dates behind this amount.")

@@ -233,10 +233,11 @@ function loginPage(error = "") {
 <head>
 <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sign in · Spareday</title>
+<link rel="stylesheet" href="/interactions.css?v=20261209fields">
 <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap');
     body { margin: 0; font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: radial-gradient(circle at 18% 0%, rgba(36,64,107,.06), transparent 36%), #f6f7f4; color: #1a2233; min-height: 100vh; display: grid; place-items: center; letter-spacing: -.008em; }
-    .card { width: min(92vw, 380px); background: #ffffff; border: 1px solid rgba(26,34,51,.12); border-radius: 16px; padding: 26px; box-shadow: 0 1px 2px rgba(26,34,51,.05); }
+    .card { box-sizing: border-box; width: min(92vw, 432px); background: #ffffff; border: 1px solid rgba(26,34,51,.12); border-radius: 16px; padding: 26px; box-shadow: 0 1px 2px rgba(26,34,51,.05); }
     h1 { margin: 0 0 6px; font-family: "Newsreader", "Iowan Old Style", Georgia, serif; font-size: 30px; font-weight: 500; letter-spacing: -.025em; }
     p { margin: 0 0 18px; color: #5f6673; }
     label { display: block; margin: 14px 0 6px; color: #5f6673; font-size: 12px; font-weight: 600; }
@@ -276,6 +277,8 @@ app.get('/bank-link/complete', (req,res) => {
   res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
   res.type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Return to Spareday</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:linear-gradient(135deg,#0b1525,#073d38);color:#f3f6f8;font-family:system-ui,sans-serif}main{margin:24px;padding:28px;max-width:420px;border:1px solid #527372;border-radius:24px;background:#ffffff0d}h1{font-size:28px}p{line-height:1.6;color:#c6d8da}a{display:block;padding:15px;background:#ff926b;border-radius:14px;color:#14232a;text-align:center;text-decoration:none;font-weight:700}</style></head><body><main><h1>Return to Spareday</h1><p>The bank connection step has ended. Spareday will check whether an account was connected.</p><a href="${returnURI}">Open Spareday</a><p>Open the Spending tab to finish. If the button does not open the app, switch back to Spareday. You can close this tab.</p></main></body></html>`);
 });
+
+app.get("/interactions.css", (_req, res) => res.sendFile(path.join(__dirname, "interactions.css")));
 
 app.get("/login", (req, res) => {
   if (!access.ready) return res.status(503).send(setupRequiredPage());

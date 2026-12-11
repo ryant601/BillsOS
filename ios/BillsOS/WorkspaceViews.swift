@@ -4,19 +4,33 @@ import Charts
 struct MoneyField: View {
     let title: String
     @Binding var value: String
-    var body: some View { TextField(title,text:$value).billsKeyboard(.decimalPad) }
+    var body: some View { TextField(title,text:$value).sparedayEntryField().billsKeyboard(.decimalPad) }
 }
 struct AsyncAction: View {
     let title: String
     var disabled = false
+    var role: ButtonRole? = nil
     let action: () async throws -> Void
     @State private var busy = false
     @State private var error: String?
     var body: some View {
         VStack(alignment:.leading,spacing:8) {
-            Button { busy = true; error = nil; Task { do { try await action() } catch { self.error = error.localizedDescription }; busy = false } } label: {
-                HStack { if busy { ProgressView() }; Text(title) }
-            }.disabled(disabled || busy)
+            Button(role: role) {
+                guard !busy else { return }
+                busy = true
+                error = nil
+                Task {
+                    defer { busy = false }
+                    do { try await action() }
+                    catch { self.error = error.localizedDescription }
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    if busy { ProgressView().controlSize(.small) }
+                    Text(title).multilineTextAlignment(.leading)
+                }
+            }
+            .disabled(disabled || busy)
             if let error { Text(error).font(.footnote).foregroundStyle(Theme.coral) }
         }
     }
@@ -66,6 +80,7 @@ private struct SaveCancelEditor: ViewModifier {
             error = nil
             if let cancel { cancel() } else { dismiss() }
         }.disabled(saving)
+        .keyboardShortcut(.cancelAction)
     }
 
     private var saveButton: some View {
@@ -97,7 +112,23 @@ extension View {
 struct MetricLine: View {
     let label: String
     let value: Double
-    var body: some View { HStack { Text(label); Spacer(); Text(value.dollars).monospacedDigit().bold() } }
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack {
+                Text(label).fixedSize()
+                Spacer(minLength: 12)
+                amount.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(label)
+                amount
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var amount: some View { Text(value.dollars).monospacedDigit().bold() }
 }
 struct PaydayPanel: View {
     @EnvironmentObject private var store: BillsStore
@@ -125,7 +156,7 @@ struct PaydayPanel: View {
                         Text("Low on \(Dates.label(low.date)) · forecast, not a bank balance").font(.caption).foregroundStyle(.secondary)
                     }
                 }
-            }.sheet(item:$detail) { CashDetailSheet(selection:$0) }
+            }.sheet(item:$detail) { CashDetailSheet(selection:$0).billsSheetSize() }
         }
     }
 }
@@ -225,7 +256,7 @@ struct OccurrenceEditor: View {
                 Section(payment.name) {
                     MoneyField(title:split ? "First payment ($)" : "Amount ($)",value:$amount)
                     DatePicker("Payment date",selection:$date,displayedComponents:.date)
-                    TextField("Notes",text:$notes,axis:.vertical)
+                    TextField("Notes",text:$notes,axis:.vertical).sparedayEntryField()
                     if payment.amount < 0 && !payment.completed { Toggle("Split this payment",isOn:$split) }
                     if split {
                         MoneyField(title:"Second payment ($)",value:$secondAmount)
@@ -399,8 +430,8 @@ struct SourceEditor: View {
                     if row["collection"].text == "bills" {
                         Stepper("Due day: \(dueDay)",value:$dueDay,in:1...31)
                         Picker("Payment",selection:$payMethod) { Text("Manual").tag("manual"); Text("Auto pay").tag("auto") }
-                        TextField("Start month (YYYY-MM)",text:$start)
-                        TextField("End month (optional)",text:$end)
+                        TextField("Start month (YYYY-MM)",text:$start).sparedayEntryField()
+                        TextField("End month (optional)",text:$end).sparedayEntryField()
                     } else {
                         DatePicker(row["collection"].text == "income" ? "Start date" : "Date",selection:$date,displayedComponents:.date)
                         if row["collection"].text == "income" {
@@ -408,11 +439,11 @@ struct SourceEditor: View {
                             Stepper("Monthly day: \(dueDay)",value:$dueDay,in:1...31)
                         }
                     }
-                    TextField("Payment account (label only)",text:$paymentAccount)
-                    TextField("Biller website (https://…)",text:$billerURL).billsCapitalization(.never).billsKeyboard(.URL)
+                    TextField("Payment account (label only)",text:$paymentAccount).sparedayEntryField()
+                    TextField("Biller website (https://…)",text:$billerURL).sparedayEntryField().billsCapitalization(.never).billsKeyboard(.URL)
                     if let url = URL(string:billerURL), url.scheme == "https" { Link("Open biller",destination:url) }
-                    TextField("Promo APR ends (YYYY-MM-DD, optional)",text:$promoEnd)
-                    TextField("Notes",text:$notes,axis:.vertical)
+                    TextField("Promo APR ends (YYYY-MM-DD, optional)",text:$promoEnd).sparedayEntryField()
+                    TextField("Notes",text:$notes,axis:.vertical).sparedayEntryField()
                     Text("Schedule changes affect all eligible occurrences. Separate date and amount adjustments remain attached to their original occurrences.").font(.footnote).foregroundStyle(.secondary)
                 }
             }.navigationTitle("Edit schedule").billsTitleStyle()
@@ -447,10 +478,10 @@ struct IncomeForm: View {
     var body: some View {
         NavigationStack {
             Form {
-                TextField("Income name",text:$name)
+                TextField("Income name",text:$name).sparedayEntryField()
                 MoneyField(title:"Amount ($)",value:$amount)
                 DatePicker("Date",selection:$date,displayedComponents:.date)
-                TextField("Notes",text:$notes,axis:.vertical)
+                TextField("Notes",text:$notes,axis:.vertical).sparedayEntryField()
             }.navigationTitle("One-time income").environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
             .saveCancelEditor(disabled:name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || store.saving != nil) {
                 try await store.mutate("income",values:["requestId":requestId,"name":name,"amount":Double(amount) ?? -1,"date":Dates.iso(date),"notes":notes],retryingCalendarConflict:true)
@@ -546,7 +577,7 @@ struct PaymentDayView: View {
     var body: some View {
         Form {
             Section("Plan a one-time expense") {
-                TextField("Expense name",text:$name)
+                TextField("Expense name",text:$name).sparedayEntryField()
                 MoneyField(title:"Amount ($)",value:$amount)
                 DatePicker("Earliest date",selection:$start,displayedComponents:.date)
                 DatePicker("Pay by",selection:$end,displayedComponents:.date)
