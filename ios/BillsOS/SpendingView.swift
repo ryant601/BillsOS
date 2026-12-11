@@ -72,14 +72,13 @@ struct SpendingView: View {
     private var start: Date { Dates.date(customStart) }
     private var end: Date { Dates.date(customEnd) }
     private var query: String { spendingQuery(period:period,start:customStart,end:customEnd) }
-    private var nextFunding: SpendingFunding? { SpendingFunding.next(in:store.snapshot?.days ?? [],after:Dates.today) }
-    private var fresh: Bool {
-        guard connection["status"].text == "connected", let date = Dates.timestamp(account["retrievedAt"].text) else { return false }
-        return Date().timeIntervalSince(date) >= 0 && Date().timeIntervalSince(date) < 36*3600
+    private func nextFunding(at now: Date) -> SpendingFunding? {
+        SpendingFunding.next(in: store.snapshot?.days ?? [], after: Dates.iso(now))
     }
-    private var guide: Double? {
-        guard let funding = nextFunding else { return nil }
-        return SpendingFunding.dailyGuide(availableCents:account["availableCents"] == .null ? nil : account["availableCents"].number,reserve:cushion,days:SpendingFunding.days(from:Dates.today,to:funding.date),fresh:fresh && account["authorized"].flag)
+    private func hasFreshBalance(at now: Date) -> Bool {
+        guard connection["status"].text == "connected", let date = Dates.timestamp(account["retrievedAt"].text) else { return false }
+        let age = now.timeIntervalSince(date)
+        return age >= 0 && age < 36 * 3600
     }
     private func dollars(_ value: JSONValue) -> Double { value.number/100 }
     var body: some View {
@@ -195,7 +194,17 @@ struct SpendingView: View {
         }
     }
     private var balanceCard: some View {
-        Panel {
+        TimelineView(.everyMinute) { _ in
+            balanceCard(at: Date())
+        }
+    }
+    private func balanceCard(at now: Date) -> some View {
+        let fresh = hasFreshBalance(at: now)
+        let nextFunding = nextFunding(at: now)
+        let availableCents = account["availableCents"]
+        let guide = nextFunding?.dailyGuide(availableCents: availableCents == .null ? nil : availableCents.number,
+                                           reserve: cushion, now: now, fresh: fresh && account["authorized"].flag)
+        return Panel {
             HStack {
                 Label(account["institution"].text,systemImage:"building.columns.fill").font(.subheadline.weight(.semibold))
                 Spacer()
@@ -232,14 +241,21 @@ struct SpendingView: View {
             if let guide {
                 Button { showGuide = true } label: {
                     HStack {
-                        VStack(alignment:.leading,spacing:3) {
-                            Text("A daily guide until funding").font(.caption).foregroundStyle(.secondary)
-                            Text(guide.dollars+" / day").font(.title3.bold()).foregroundStyle(theme.accent)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(guide.isAfternoon ? "Rest of today" : "Daily guide until funding")
+                                .font(.caption).foregroundStyle(.secondary)
+                            Text(guide.isAfternoon ? guide.today.dollars : guide.today.dollars + " / day")
+                                .font(.title3.bold()).foregroundStyle(theme.accent)
+                            if guide.isAfternoon, let fullDay = guide.fullDay {
+                                Text("\(fullDay.dollars) per full day until funding")
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                            }
                         }
                         Spacer()
                         Image(systemName:"info.circle").foregroundStyle(theme.accent)
                     }.padding(14).background(theme.accent.opacity(0.09),in:RoundedRectangle(cornerRadius:16))
                 }.buttonStyle(.plain)
+                    .accessibilityHint("Shows how the spending guide is calculated")
             } else if account["authorized"].flag && !fresh { Text("Sync for a recent balance before using a daily guide.").font(.caption).foregroundStyle(.secondary) }
         }
     }
@@ -415,7 +431,7 @@ struct SpendingView: View {
                 Section("How the daily guide works") {
                     if account["availableCents"] != .null { MetricLine(label:"Last reported available",value:dollars(account["availableCents"])) }
                     MetricLine(label:"Your protected cushion",value:cushion)
-                    if let funding = nextFunding { Text("Spread across \(SpendingFunding.days(from:Dates.today,to:funding.date)) days, until the calendar’s next planned transfer on \(Dates.label(funding.date)).") }
+                    Text("The guide spreads your available balance after your cushion across today and the full days before the next planned transfer. Starting at noon Eastern, the rest of today counts as half a day.")
                     Text("This is a simple spending guide, not a forecast or guarantee. It does not reserve future purchases, automatic charges, or transfers out. Planned funding may arrive late. Bank availability can lag activity.")
                     Text("Pending holds may already reduce the bank’s available balance, so they are not subtracted again.")
                     Text("Change your cushion in Accounts and spending settings.").font(.footnote).foregroundStyle(.secondary)

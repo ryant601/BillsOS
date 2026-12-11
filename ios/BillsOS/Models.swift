@@ -38,12 +38,13 @@ extension Double {
     var dollars: String { formatted(.currency(code: "USD")) }
 }
 enum Dates {
+    static let timeZone = TimeZone(identifier:"America/New_York")!
     static var today: String { iso(Date()) }
     static func iso(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier:"en_US_POSIX")
         formatter.calendar = Calendar(identifier:.gregorian)
-        formatter.timeZone = TimeZone(identifier:"America/New_York")
+        formatter.timeZone = timeZone
         formatter.dateFormat = "yyyy-MM-dd"
         return formatter.string(from:date)
     }
@@ -105,6 +106,12 @@ struct WeekWindow {
 }
 
 struct SpendingFunding {
+    struct DailyGuide {
+        let today: Double
+        let fullDay: Double?
+        let isAfternoon: Bool
+    }
+
     let date: String
     let amount: Double
     static func next(in days: [CashDay],after today: String) -> SpendingFunding? {
@@ -132,8 +139,18 @@ struct SpendingFunding {
         let elapsed = days(from:date,to:today)
         return elapsed == 0 ? "Today" : elapsed == 1 ? "Yesterday" : elapsed > 1 ? "\(elapsed) days ago" : "Bank-reported date"
     }
-    static func dailyGuide(availableCents: Double?,reserve: Double,days: Int,fresh: Bool) -> Double? {
+    func dailyGuide(availableCents: Double?, reserve: Double, now: Date, fresh: Bool) -> DailyGuide? {
+        let days = Self.days(from: Dates.iso(now), to: date)
         guard fresh, let availableCents, availableCents.isFinite, reserve.isFinite, days > 0 else { return nil }
-        return floor(max(0,availableCents-max(0,reserve)*100)/Double(days))/100
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = Dates.timeZone
+        let isAfternoon = calendar.component(.hour, from: now) >= 12
+        let todayWeight = isAfternoon ? 0.5 : 1.0
+        let spendableCents = max(0, availableCents - max(0, reserve) * 100)
+        let fullDayCents = spendableCents / (Double(days - 1) + todayWeight)
+        return DailyGuide(today: floor(fullDayCents * todayWeight) / 100,
+                          fullDay: days > 1 ? floor(fullDayCents) / 100 : nil,
+                          isAfternoon: isAfternoon)
     }
 }
