@@ -20,6 +20,9 @@ html[data-theme=dark].reports-active,html.dark.reports-active,body.dark #billsRe
 @media print{html.reports-active #billsReports{margin:0!important;width:100%!important;max-width:none!important}.rp-scenario-form,.rp-debt-controls{display:none!important}}
 
 @media (max-width: 400px) {
+  #billsReports .rp-controls > div:first-child { display: grid; grid-template-columns: minmax(0, 1fr); }
+  #billsReports .rp-controls select { width: 100%; }
+  #billsReports .rp-tabs { flex-wrap: wrap; gap: 0 16px; overflow: visible; }
   #billsReports .rp-kpis { grid-template-columns: minmax(0, 1fr); }
   #billsReports .rp-kpi > strong { overflow-wrap: anywhere; }
 }

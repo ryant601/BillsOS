@@ -9,7 +9,7 @@ December 11, 2026. The [Spareday design skill](../.agents/skills/spareday-design
 - Group Bonus Sandbox in payout, set-asides, and allocation. Remove decorative section numbers on web. Hide the inapplicable deductions field in Actual net, and retain the manually entered amount when the user switches back during the current editing session. The existing estimate formula and saved-draft format remain in use.
 - Show the Daily Guide’s two afternoon amounts as separately labeled values. Keep balance freshness, transfer date, cushion, and rounding where the current feature defines them.
 - Keep the native category picker searchable, show the selected option, and give the user a Done action. Use a compact button row that keeps the current category visible in the transaction editor.
-- Keep income tables scrollable inside their named regions. Reflow funding inputs into individual rows on narrow screens. Stack Report totals at 400 px and below.
+- Keep income tables scrollable inside their named regions. Reflow funding inputs into individual rows on narrow screens. Stack Report dates and totals and wrap Report tabs at 400 px and below.
 - Identify the current web page in navigation. The compact and desktop Calendar menus keep focus inside when open and return it on Escape. Remove the static sync claim in the menu. Use the saved appearance for web sign-in, with a system appearance fallback.
 - Use native empty-state patterns for Calendar search and unpaid filters. Keep the light and dark swatches, and use an appearance menu at accessibility text sizes.
 
