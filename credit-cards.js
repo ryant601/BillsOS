@@ -194,17 +194,17 @@ function renderBonusSandbox() {
  if (draft.payoutDateVersion !== '2027-03-10') { draft = {...draft,start:'2027-03-10',allocations:{}}; localDraftNewer = true; }
  const saved = draft.sandbox || {};
  const field = (name, label, value = '', extra = '') => `<label>${label}<input name="${name}" type="number" min="0" max="${name === 'withholding' ? 100 : 1000000}" step=".01" value="${esc(value)}" ${extra}></label>`;
- root.innerHTML = `<header class="cc-top"><div><div class="cc-eyebrow">MAKE ROOM FOR WHAT’S NEXT</div><h1>Bonus Sandbox</h1><p>Give every dollar a job. See which payoffs make everyday life easier.</p></div><div class="cc-actions"><a href="/?view=credit-cards">Card balances →</a><a href="/?view=liabilities">Liabilities →</a></div></header>
+ root.innerHTML = `<header class="cc-top bonus-header"><div><h1>Bonus Sandbox</h1><p>Set money aside, then compare what you can put toward debt.</p></div><div class="cc-actions"><a href="/?view=credit-cards">Card balances</a><a href="/?view=liabilities">Liabilities</a></div></header>
  <form id="bonusForm"><details id="bonusSetup" open><summary>Bonus amount &amp; savings earmarks</summary>
- <div class="bonus-setup"><section class="cc-panel"><div class="cc-eyebrow">01 · YOUR BONUS</div><h2>Start with take-home pay</h2><div class="cc-form">
+ <div class="bonus-setup"><section class="cc-panel"><h2>Your payout</h2><div class="cc-form">
  <label>Expected deposit date<input name="start" type="date" min="${today()}" max="2027-12-31" required value="${esc(draft.start ?? (today() < '2027-03-10' ? '2027-03-10' : today()))}"></label>
- <label>Net amount method<select name="netMode"><option value="actual">Enter expected / actual net</option><option value="estimate" ${saved.netMode === 'estimate' ? 'selected' : ''}>Estimate from gross</option></select></label>
+ <label>Take-home amount<select name="netMode"><option value="actual">Actual net</option><option value="estimate" ${saved.netMode === 'estimate' ? 'selected' : ''}>Estimate deductions</option></select></label>
  ${field('gross','Gross bonus (optional with known net)',saved.gross)}
  ${field('withholding','All-in deductions (%)',saved.withholding ?? '', 'placeholder="Your payroll estimate"')}
  ${field('net','Net bonus',saved.net, 'required')}
  </div><p class="cc-small">For an estimate, use your total expected deductions: federal, NJ, payroll taxes, retirement and benefits. Withholding is not your final tax rate. Replace the estimate with payroll’s net amount when available. <a href="https://www.irs.gov/publications/p15" target="_blank" rel="noopener">IRS withholding guide</a></p>
- <p class="cc-small">Your bonus payout is March 10, 2027. Payoff estimates include interest and scheduled payments through the selected payout date, before bonus payments are applied.</p></section>
- <section class="cc-panel"><div class="cc-eyebrow">02 · PROTECT YOUR PRIORITIES</div><h2>Decide what’s available</h2><div class="cc-form">
+ <p class="cc-small">Payoff estimates include interest and scheduled payments through the payout date you choose.</p></section>
+ <section class="cc-panel"><h2>Set aside first</h2><div class="cc-form">
  ${field('reno','Home renovation savings',saved.reno ?? 0,'required')}
  ${field('reserve','Emergency savings',saved.reserve ?? 0,'required')}
  ${field('cushion','Keep in bills account',saved.cushion ?? 0,'required')}
@@ -214,10 +214,11 @@ function renderBonusSandbox() {
  <label class="bonus-check"><input type="checkbox" name="alreadyScheduled" ${draft.alreadyScheduled ? 'checked' : ''}> Debt budget + bills cushion already on calendar</label>
  <p class="cc-small">If a full net bonus is already on the calendar, record the savings transfers there first. This checkbox assumes only the debt budget and bills cushion remain available.</p>
  </section></div>
- <section class="cc-panel bonus-envelope" aria-label="Bonus allocation"><div class="cc-eyebrow">YOUR BONUS, ASSIGNED</div><div id="bonusEnvelope" aria-live="polite"></div><div class="cc-actions"><button class="cc-primary" type="submit">Compare deployment plans</button><button type="button" id="bonusDraft">Save sandbox draft</button></div><p class="cc-small">Inputs are remembered automatically. The calendar changes only when you add a plan. Review a plan below before adding payments.</p></section>
+ <section class="cc-panel bonus-envelope" aria-label="Bonus allocation"><h2>Bonus allocation</h2><div id="bonusEnvelope" aria-live="polite"></div><div class="cc-actions"><button class="cc-primary" type="submit">Compare scenarios</button><button type="button" id="bonusDraft">Save bonus inputs</button></div><p class="cc-small">Inputs are remembered automatically. The calendar changes only when you add a plan. Review a plan below before adding payments.</p></section>
  </details></form><div id="bonusStatus" class="cc-notice" role="status">${draft.sandbox ? 'Your last inputs have been restored.' : 'Enter your bonus to start. Your current cards and eligible liabilities will be included.'}</div><div id="bonusResults"></div>`;
  const form = root.querySelector('#bonusForm'), status = root.querySelector('#bonusStatus'), box = root.querySelector('#bonusResults');
  let version = 0, allocations = draft.allocations || {};
+ let actualNet = saved.netMode === 'estimate' ? '' : (saved.net ?? '');
  const read = () => {
    const f = Object.fromEntries(new FormData(form));
    return {payoutDateVersion:'2027-03-10',start:f.start, buffer:f.buffer, includeLmcc:!!f.includeLmcc, alreadyScheduled:!!f.alreadyScheduled,
@@ -248,12 +249,18 @@ function renderBonusSandbox() {
  }
  function envelope() {
    const f = read().sandbox, estimateNet = f.netMode === 'estimate';
+   const netField = form.elements.net;
+   if (!estimateNet) {
+     if (netField.readOnly) netField.value = actualNet;
+     actualNet = netField.value;
+   }
    form.elements.withholding.disabled = !estimateNet;
+   form.elements.withholding.closest('label').hidden = !estimateNet;
    form.elements.withholding.required = estimateNet;
    form.elements.gross.required = estimateNet;
-   form.elements.net.readOnly = estimateNet;
-   if (estimateNet) form.elements.net.value = f.gross && f.withholding !== '' ? Math.max(0, Math.round(Number(f.gross) * (1 - Number(f.withholding) / 100) * 100) / 100) : '';
-   const net = Number(form.elements.net.value), reno = Number(f.reno), reserve = Number(f.reserve), cushion = Number(f.cushion), debt = Math.round((net - reno - reserve - cushion) * 100) / 100;
+   netField.readOnly = estimateNet;
+   if (estimateNet) netField.value = f.gross && f.withholding !== '' ? Math.max(0, Math.round(Number(f.gross) * (1 - Number(f.withholding) / 100) * 100) / 100) : '';
+   const net = Number(netField.value), reno = Number(f.reno), reserve = Number(f.reserve), cushion = Number(f.cushion), debt = Math.round((net - reno - reserve - cushion) * 100) / 100;
    const slices = [['Renovations',reno,'#d6aa81'],['Emergency savings',reserve,'#a99bdc'],['Bills cushion',cushion,'#68c5d4'],['Debt budget',Math.max(0,debt),'#6ee3b4']];
    root.querySelector('#bonusEnvelope').innerHTML = `<div class="bonus-totals">${f.gross ? `<span>Deductions <strong>${money(Number(f.gross)-net)}</strong></span>` : ''}<span>Take-home <strong>${money(net)}</strong></span><span>Available for debt <strong>${money(debt)}</strong></span></div><div class="bonus-bar" role="img" aria-label="Net bonus divided between savings, bills cushion and debt">${slices.map(([label,value,color]) => `<span title="${label}: ${money(value)}" style="width:${net > 0 ? 100 * value / Math.max(net,reno+reserve+cushion) : 0}%;background:${color}"></span>`).join('')}</div><div class="cc-debt-legend">${slices.map(([label,value,color]) => `<span><i style="background:${color}"></i>${label} · ${money(value)}</span>`).join('')}</div>${debt < 0 ? '<p class="cc-error">Earmarks exceed take-home pay. Reduce an earmark to compare.</p>' : ''}`;
  }

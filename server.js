@@ -229,35 +229,37 @@ function generatedDashboardHtml(session) {
 function loginPage(error = "") {
   return `
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sign in · Spareday</title>
-<link rel="stylesheet" href="/interactions.css?v=20261209fields">
+<script>try{var mode=localStorage.getItem('billsos-theme-v2');document.documentElement.dataset.billsosTheme=mode==='light'||mode==='dark'?mode:(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')}catch(_){}</script>
+<link rel="stylesheet" href="/interactions.css?v=20261211design">
 <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap');
-    body { margin: 0; font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: radial-gradient(circle at 18% 0%, rgba(36,64,107,.06), transparent 36%), #f6f7f4; color: #1a2233; min-height: 100vh; display: grid; place-items: center; letter-spacing: -.008em; }
-    .card { box-sizing: border-box; width: min(92vw, 432px); background: #ffffff; border: 1px solid rgba(26,34,51,.12); border-radius: 16px; padding: 26px; box-shadow: 0 1px 2px rgba(26,34,51,.05); }
+    :root { --login-canvas:#f7faf9; --login-tint:#e3f2ec; --login-panel:#fff; --login-ink:#1a2233; --login-muted:#54655f; --login-edge:#c4d4cf; --login-accent:#045e4d; --login-on-accent:#fff; --login-error:#a8381c; }
+    html[data-billsos-theme="dark"] { color-scheme:dark; --login-canvas:#09131f; --login-tint:#063b36; --login-panel:#142b34; --login-ink:#f4faf6; --login-muted:#b9d0cb; --login-edge:#476369; --login-accent:#6ee3b8; --login-on-accent:#09131f; --login-error:#ff9b79; }
+    body { margin: 0; font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: linear-gradient(145deg,var(--login-canvas),var(--login-tint)); color: var(--login-ink); min-height: 100dvh; display: grid; place-items: center; letter-spacing: -.008em; }
+    .card { box-sizing: border-box; width: min(92vw, 432px); margin-block: 16px; background: var(--login-panel); border: 1px solid var(--login-edge); border-radius: 16px; padding: 24px; }
     h1 { margin: 0 0 6px; font-family: "Newsreader", "Iowan Old Style", Georgia, serif; font-size: 30px; font-weight: 500; letter-spacing: -.025em; }
-    p { margin: 0 0 18px; color: #5f6673; }
-    label { display: block; margin: 14px 0 6px; color: #5f6673; font-size: 12px; font-weight: 600; }
-    input { width: 100%; box-sizing: border-box; padding: 12px; border-radius: 10px; border: 1px solid rgba(26,34,51,.16); background: #ffffff; color: #1a2233; font-size: 16px; font-family: inherit; }
-    input:focus { outline: none; border-color: #24406b; box-shadow: 0 0 0 3px rgba(36,64,107,.16); }
-    button { width: 100%; margin-top: 18px; padding: 12px; border: 0; border-radius: 10px; background: #24406b; color: #ffffff; font-family: inherit; font-weight: 600; font-size: 15px; cursor: pointer; }
-    button:hover { background: #7d9fd2; }
-    .error { margin-top: 12px; color: #9c3d33; font-size: 14px; }
+    p { margin: 0 0 16px; color: var(--login-muted); }
+    label { display: block; margin: 12px 0 8px; color: var(--login-muted); font-size: 14px; font-weight: 600; }
+    input { width: 100%; box-sizing: border-box; min-height: var(--spareday-touch-target); padding: 12px; font-size: 16px; font-family: inherit; }
+    button { width: 100%; min-height: var(--spareday-touch-target); margin-top: 20px; padding: 12px; border: 0; border-radius: var(--spareday-field-radius); background: var(--login-accent); color: var(--login-on-accent); font-family: inherit; font-size: 15px; font-weight: 600; line-height: 1.4; cursor: pointer; }
+    button:focus-visible { outline-color: var(--login-accent) !important; }
+    .error { margin: 12px 0 0; color: var(--login-error); font-size: 14px; }
 </style>
 </head>
-<body>
+<body class="login-screen">
 <form class="card" method="POST" action="/login">
 <h1>Spareday</h1>
 <p>See what’s due and what’s left.</p>
-<label>Username</label>
-<input name="username" autocomplete="username" required>
-<label>Password</label>
-<input name="password" type="password" autocomplete="current-password" required>
+<label for="login-username">Username</label>
+<input id="login-username" name="username" autocomplete="username" required>
+<label for="login-password">Password</label>
+<input id="login-password" name="password" type="password" autocomplete="current-password" required>
 <button type="submit">Sign in</button>
-    ${error ? `<div class="error">${escapeHtml(error)}</div>` : ""}
+    ${error ? `<p class="error" role="alert">${escapeHtml(error)}</p>` : ""}
 </form>
 </body>
 </html>

@@ -213,7 +213,9 @@ struct SpendingView: View {
             VStack(alignment:.leading,spacing:4) {
                 Text(account["authorized"].flag ? "Available in your spending account" : "Saved balance · disconnected").font(.subheadline).foregroundStyle(.secondary)
                 if account["availableCents"] != .null {
-                    Text(dollars(account["availableCents"]).dollars).font(.system(size:44,weight:.bold,design:.rounded)).foregroundStyle(theme.accent).minimumScaleFactor(0.5).lineLimit(1)
+                    Text(dollars(account["availableCents"]).dollars)
+                        .font(.system(.largeTitle, design: .rounded).weight(.bold))
+                        .monospacedDigit().foregroundStyle(theme.accent).minimumScaleFactor(0.7)
                 } else { Text("Balance unavailable").font(.title2.bold()) }
                 if let date = Dates.timestamp(account["retrievedAt"].text) {
                     HStack(spacing:4) { Image(systemName:fresh ? "checkmark.circle" : "clock"); Text("Retrieved"); Text(date,style:.relative); Text("ago") }.font(.caption).foregroundStyle(.secondary)
@@ -240,20 +242,29 @@ struct SpendingView: View {
             } else { Label("No upcoming spending transfer on the calendar",systemImage:"calendar").font(.footnote).foregroundStyle(.secondary) }
             if let guide {
                 Button { showGuide = true } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(guide.isAfternoon ? "Rest of today" : "Daily guide until funding")
-                                .font(.caption).foregroundStyle(.secondary)
-                            Text(guide.isAfternoon ? guide.today.dollars : guide.today.dollars + " / day")
-                                .font(.title3.bold()).foregroundStyle(theme.accent)
-                            if guide.isAfternoon, let fullDay = guide.fullDay {
-                                Text("\(fullDay.dollars) per full day until funding")
+                    HStack(alignment: .top, spacing: SparedayLayout.gap) {
+                        VStack(alignment: .leading, spacing: SparedayLayout.compact) {
+                            SparedayValueRow {
+                                Text(guide.isAfternoon ? "Rest of today" : "Daily guide until funding")
                                     .font(.subheadline).foregroundStyle(.secondary)
+                            } value: {
+                                Text(guide.isAfternoon ? guide.today.dollars : guide.today.dollars + " / day")
+                                    .font(.title3.bold()).monospacedDigit().foregroundStyle(theme.accent)
+                            }
+                            if guide.isAfternoon, let fullDay = guide.fullDay {
+                                SparedayValueRow {
+                                    Text("Per full day until funding").foregroundStyle(.secondary)
+                                } value: {
+                                    Text(fullDay.dollars).monospacedDigit()
+                                }.font(.subheadline)
                             }
                         }
-                        Spacer()
-                        Image(systemName:"info.circle").foregroundStyle(theme.accent)
-                    }.padding(14).background(theme.accent.opacity(0.09),in:RoundedRectangle(cornerRadius:16))
+                        Image(systemName: "info.circle").foregroundStyle(theme.accent).accessibilityHidden(true)
+                    }
+                    .padding(SparedayLayout.gap)
+                    .frame(minHeight: 44)
+                    .background(theme.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: SparedayLayout.highlightRadius))
+                    .contentShape(Rectangle())
                 }.buttonStyle(.plain)
                     .accessibilityHint("Shows how the spending guide is calculated")
             } else if account["authorized"].flag && !fresh { Text("Sync for a recent balance before using a daily guide.").font(.caption).foregroundStyle(.secondary) }
@@ -284,16 +295,33 @@ struct SpendingView: View {
         .accessibilityElement(children:.combine)
     }
     private var periodPicker: some View {
-        VStack(alignment:.leading,spacing:12) {
-            Picker("Spending period",selection:$period) { ForEach(SpendingPeriod.allCases) { Text($0.title).tag($0.rawValue) } }.pickerStyle(.segmented).disabled(busy || loading)
+        let choices = Picker("Spending period", selection: $period) {
+            ForEach(SpendingPeriod.allCases) { Text($0.title).tag($0.rawValue) }
+        }.disabled(busy || loading)
+        let from = DatePicker("From", selection: Binding(get: { start }, set: { customStart = Dates.iso($0) }), displayedComponents: .date)
+        let through = DatePicker("Through", selection: Binding(get: { end }, set: { customEnd = Dates.iso($0) }), displayedComponents: .date)
+        let apply = Button("Apply") { Task { await reload() } }.disabled(busy || start > end)
+        return VStack(alignment: .leading, spacing: SparedayLayout.gap) {
+            #if os(macOS)
+            choices.pickerStyle(.segmented)
+            #else
+            choices.pickerStyle(.menu)
+            #endif
             if period == "custom" {
-                HStack {
-                    DatePicker("From",selection:Binding(get:{start},set:{customStart = Dates.iso($0)}),displayedComponents:.date).labelsHidden()
-                    Text("to").foregroundStyle(.secondary)
-                    DatePicker("Through",selection:Binding(get:{end},set:{customEnd = Dates.iso($0)}),displayedComponents:.date).labelsHidden()
-                    Spacer()
-                    Button("Apply") { Task { await reload() } }.disabled(busy || start > end)
-                }.environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        from.labelsHidden().fixedSize()
+                        Text("to").foregroundStyle(.secondary)
+                        through.labelsHidden().fixedSize()
+                        Spacer()
+                        apply.fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: SparedayLayout.compact) {
+                        from
+                        through
+                        apply
+                    }
+                }.environment(\.timeZone, Dates.timeZone)
             }
         }
     }
@@ -548,14 +576,18 @@ private struct SpendingTransactionRow: View {
         let amount = value["amountCents"].number
         let sign = amount < 0 ? "+" : showsActivityStatus ? "−" : ""
         let status = value["pending"].flag ? " · Pending" : showsActivityStatus ? " · Posted" : ""
-        HStack(spacing:12) {
+        HStack(alignment: .top, spacing: SparedayLayout.gap) {
             Image(systemName:value["kind"].text == "transfer" ? "arrow.left.arrow.right" : SpendingStyle.icon(value["category"].text)).font(.subheadline).foregroundStyle(Theme.positive).frame(width:34,height:34).background(Theme.positive.opacity(0.1),in:Circle())
-            VStack(alignment:.leading,spacing:4) {
-                Text(value["merchant"].text).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
-                Text(Dates.label(value["date"].text)+" · "+value["category"].text.capitalized+status).font(.caption).foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            SparedayValueRow {
+                VStack(alignment: .leading, spacing: SparedayLayout.tight) {
+                    Text(value["merchant"].text).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+                    Text(Dates.label(value["date"].text)+" · "+value["category"].text.capitalized+status).font(.caption).foregroundStyle(.secondary)
+                }
+            } value: {
+                Text(sign+(abs(amount)/100).dollars).font(.subheadline.weight(.semibold)).monospacedDigit()
+                    .foregroundStyle(amount < 0 ? Theme.positive : .primary)
             }
-            Spacer(minLength:8)
-            Text(sign+(abs(amount)/100).dollars).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(amount < 0 ? Theme.positive : .primary)
         }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
     }
 }
@@ -893,19 +925,39 @@ struct SpendingTransactionEditor: View {
                 }
             }
             Section {
-                LabeledContent("Category") {
-                    Button(draft.choice == .automatic ? automaticLabel : draft.category) {
+                VStack(alignment: .leading, spacing: SparedayLayout.tight) {
+                    Text("Category").font(.subheadline).foregroundStyle(.secondary).accessibilityHidden(true)
+                    Button {
                         categoryQuery = ""
                         choosingCategory = true
+                    } label: {
+                        HStack(spacing: SparedayLayout.compact) {
+                            Text(draft.choice == .automatic ? automaticLabel : draft.category)
+                                .multilineTextAlignment(.leading)
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.up.chevron.down").font(.caption)
+                                .accessibilityHidden(true)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.tint)
+                    .accessibilityLabel("Category: \(draft.choice == .automatic ? automaticLabel : draft.category)")
+                    .accessibilityHint("Opens the category picker")
                     .popover(isPresented:$choosingCategory) {
-                        VStack(alignment:.leading,spacing:8) {
+                        VStack(alignment: .leading, spacing: SparedayLayout.compact) {
+                            HStack {
+                                Text("Choose a category").font(.headline).accessibilityAddTraits(.isHeader)
+                                Spacer()
+                                Button("Done") { choosingCategory = false }
+                            }.padding([.horizontal, .top])
                             TextField("Find or create a category",text:$categoryQuery).sparedayEntryField()
-                                .padding([.horizontal,.top])
+                                .padding(.horizontal)
                             List {
-                                Button(automaticLabel) { choose(.automatic) }
+                                categoryOption(automaticLabel, choice: .automatic)
                                 ForEach(categories.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) },id:\.self) { name in
-                                    Button(name) { choose(.named(name)) }
+                                    categoryOption(name, choice: .named(name))
                                 }
                                 if !query.isEmpty && !categories.contains(where:{ $0.localizedCaseInsensitiveCompare(query) == .orderedSame }) {
                                     Button("Create “\(query)”") {
@@ -945,6 +997,16 @@ struct SpendingTransactionEditor: View {
     }
 
     private var query: String { categoryQuery.trimmingCharacters(in:.whitespacesAndNewlines) }
+
+    private func categoryOption(_ name: String, choice: CategoryChoice) -> some View {
+        Button { choose(choice) } label: {
+            HStack {
+                Text(name)
+                Spacer(minLength: SparedayLayout.compact)
+                if draft.choice == choice { Image(systemName: "checkmark").accessibilityHidden(true) }
+            }.contentShape(Rectangle())
+        }.accessibilityAddTraits(draft.choice == choice ? .isSelected : [])
+    }
 
     private func choose(_ choice: CategoryChoice) {
         draft.choice = choice

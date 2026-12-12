@@ -50,10 +50,11 @@ struct MacCalendarView: View {
             VStack(spacing:0) {
                 HStack(spacing:12) {
                     monthButton(offset:-1, label:"Previous month", icon:"chevron.left")
-                    Picker("Month",selection:$month) {
-                        ForEach(months,id:\.self) { Text(Dates.monthLabel($0)).tag($0) }
+                    if months.contains(month) {
+                        Picker("Month", selection: $month) {
+                            ForEach(months, id: \.self) { Text(Dates.monthLabel($0)).tag($0) }
+                        }.labelsHidden().fixedSize()
                     }
-                    .labelsHidden().fixedSize()
                     monthButton(offset:1, label:"Next month", icon:"chevron.right")
                     Spacer()
                     Toggle("Unpaid only",isOn:$unpaidOnly).toggleStyle(.checkbox)
@@ -92,13 +93,15 @@ struct MacCalendarView: View {
                 ForEach(rowsByDate.keys.sorted(), id: \.self) { date in
                     if let dayRows = rowsByDate[date], let first = dayRows.first {
                         VStack(alignment: .leading, spacing: 5) {
-                            HStack {
+                            SparedayValueRow {
                                 Text(Dates.label(date)).font(.headline)
                                     .accessibilityAddTraits(.isHeader)
-                                Spacer()
-                                Text("Projected ending").foregroundStyle(.secondary)
-                                Text(first.ending.dollars).monospacedDigit()
-                                    .foregroundStyle(first.ending < 0 ? Theme.coral : .primary)
+                            } value: {
+                                HStack {
+                                    Text("Projected ending").foregroundStyle(.secondary)
+                                    Text(first.ending.dollars).monospacedDigit()
+                                        .foregroundStyle(first.ending < 0 ? Theme.coral : .primary)
+                                }.accessibilityElement(children: .combine)
                             }
                             .font(.caption)
                             .padding(.horizontal, 4)
@@ -135,10 +138,12 @@ struct MacCalendarView: View {
             } label: {
                 HStack(spacing: 10) {
                     if let item = row.payment {
-                        Text(item.name).font(.subheadline.weight(.medium))
-                        Spacer()
-                        Text(item.amount.dollars).font(.subheadline.weight(.semibold)).monospacedDigit()
-                            .foregroundStyle(item.amount > 0 ? Theme.positive : .primary)
+                        SparedayValueRow {
+                            Text(item.name).font(.subheadline.weight(.medium))
+                        } value: {
+                            Text(item.amount.dollars).font(.subheadline.weight(.semibold)).monospacedDigit()
+                                .foregroundStyle(item.amount > 0 ? Theme.positive : .primary)
+                        }
                     } else {
                         Text("No scheduled items").font(.subheadline).foregroundStyle(.secondary)
                         Spacer()

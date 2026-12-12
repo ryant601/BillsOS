@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DebtPlannerView: View {
     @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject private var store: BillsStore
     let bonus: Bool
     @AppStorage("bonus-gross") private var gross = ""
@@ -72,12 +73,12 @@ struct DebtPlannerView: View {
     var body: some View {
         GeometryReader { viewport in
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: SparedayLayout.section) {
                     if bonus {
                         bonusSummary
-                        let columns = viewport.size.width >= 800 ? 2 : 1
+                        let columns = viewport.size.width >= 800 && !typeSize.isAccessibilitySize ? 2 : 1
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .top), count: columns),
-                                  alignment: .leading, spacing: 16) {
+                                  alignment: .leading, spacing: SparedayLayout.section) {
                             payoutPanel
                             earmarksPanel
                         }
@@ -89,7 +90,7 @@ struct DebtPlannerView: View {
                     recordedBalances
                 }
                 .frame(maxWidth: 1020)
-                .padding(viewport.size.width < 500 ? 12 : 20)
+                .padding(viewport.size.width < 500 ? SparedayLayout.gap : SparedayLayout.panelInset)
                 .frame(maxWidth: .infinity)
             }
         }
@@ -120,6 +121,7 @@ struct DebtPlannerView: View {
             Text(debtBudget.dollars)
                 .font(.largeTitle.bold()).monospacedDigit()
                 .foregroundStyle(debtBudget < 0 ? Theme.coral : Theme.positive)
+                .minimumScaleFactor(0.7)
             Text(debtBudget < 0 ? "Set-asides exceed your take-home bonus." :
                     "From a take-home bonus of "+takeHome.dollars)
                 .foregroundStyle(.secondary)
@@ -156,10 +158,10 @@ struct DebtPlannerView: View {
     }
 
     private func amountField(_ title: String, _ value: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.subheadline)
+        VStack(alignment: .leading, spacing: SparedayLayout.tight) {
+            Text(title).font(.subheadline).accessibilityHidden(true)
             TextField(title, text: value).sparedayEntryField()
-                .labelsHidden().billsKeyboard(.decimalPad)
+                .labelsHidden().billsKeyboard(.decimalPad).accessibilityLabel(title)
         }
     }
 

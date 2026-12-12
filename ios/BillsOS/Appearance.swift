@@ -5,6 +5,37 @@ import AppKit
 import UIKit
 #endif
 
+enum SparedayLayout {
+    static let tight: CGFloat = 4
+    static let compact: CGFloat = 8
+    static let gap: CGFloat = 12
+    static let section: CGFloat = 16
+    static let panelInset: CGFloat = 20
+    static let panelRadius: CGFloat = 24
+    static let fieldRadius: CGFloat = 12
+    static let highlightRadius: CGFloat = 16
+}
+
+/// Keep a description and its value together without squeezing either into an ellipsis.
+struct SparedayValueRow<Description: View, Value: View>: View {
+    @ViewBuilder let description: () -> Description
+    @ViewBuilder let value: () -> Value
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: SparedayLayout.compact) {
+                description().fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
+                value().fixedSize(horizontal: true, vertical: false)
+            }
+            VStack(alignment: .leading, spacing: SparedayLayout.tight) {
+                description()
+                value()
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
 enum AppAppearance: String, CaseIterable, Identifiable {
     static let storageKey = "billsos-appearance"
 
@@ -129,7 +160,7 @@ private struct EntryFieldSurface: ViewModifier {
 
     func body(content: Content) -> some View {
         let colors = theme.palette.colors(for: scheme)
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: SparedayLayout.fieldRadius, style: .continuous)
         let base = Color(rgb: scheme == .dark ? colors.end : colors.surface)
         let apricot = Color(rgb: 0xFFBC94)
         content
@@ -145,7 +176,7 @@ private struct EntryFieldSurface: ViewModifier {
                     startPoint: .topLeading, endPoint: .bottomTrailing))
             }
             .overlay {
-                shape.strokeBorder(theme.accent.opacity(focused || contrast == .increased ? 1 : 0.45),
+                shape.strokeBorder(theme.accent.opacity(focused || contrast == .increased ? 1 : 0.65),
                                    lineWidth: focused ? 2 : 1)
                     .allowsHitTesting(false)
             }
@@ -192,14 +223,22 @@ struct MacLedgerRowStyle: ButtonStyle {
 struct AppearancePicker: View {
     @AppStorage(AppAppearance.storageKey) private var appearance = AppAppearance.dark
     @AppStorage(AppPalette.storageKey) private var palette = AppPalette.midnight
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var appearancePicker: some View {
+        Picker("Appearance", selection: $appearance) {
+            ForEach(AppAppearance.allCases) { Text($0.title).tag($0) }
+        }
+        .accessibilityHint("System follows this device’s Light or Dark appearance.")
+    }
 
     var body: some View {
         Section {
-            Picker("Appearance", selection: $appearance) {
-                ForEach(AppAppearance.allCases) { Text($0.title).tag($0) }
+            if typeSize.isAccessibilitySize {
+                appearancePicker.pickerStyle(.menu).labelsHidden().accessibilityLabel("Appearance")
+            } else {
+                appearancePicker.pickerStyle(.segmented)
             }
-            .pickerStyle(.segmented)
-            .accessibilityHint("System follows this device’s Light or Dark appearance.")
         } header: {
             Label("Appearance", systemImage: "circle.lefthalf.filled")
         }

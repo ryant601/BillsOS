@@ -85,7 +85,7 @@ const appUi = String.raw`<script id="billsosAppUi">
     };
     return '<svg data-bo-icon="'+name+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true">'+(shapes[name]||shapes.section)+'</svg>';
   }
-  function link(icon,label,href,active,section){return '<a href="'+href+'" target="_self"'+(active?' class="is-active"':'')+(section?' data-bo-section="'+section+'"':'')+'><span class="bo-icon" aria-hidden="true">'+navigationIcon(icon)+'</span><span>'+label+'</span></a>'}
+  function link(icon,label,href,active,section){return '<a href="'+href+'" target="_self"'+(active?' class="is-active" aria-current="page"':'')+(section?' data-bo-section="'+section+'"':'')+'><span class="bo-icon" aria-hidden="true">'+navigationIcon(icon)+'</span><span>'+label+'</span></a>'}
   function controlSection(){var section=location.hash.slice(1)||'bills';return ['bills','oneTime','income','funding'].indexOf(section)>=0?section:'bills'}
   function syncSidebarActive(section){document.querySelectorAll('.bo-nav [data-bo-section]').forEach(function(item){item.classList.toggle('is-active',item.getAttribute('data-bo-section')==='control')})}
   window.BillsOSSyncSidebarActive=syncSidebarActive;
@@ -95,15 +95,38 @@ const appUi = String.raw`<script id="billsosAppUi">
     document.body.classList.toggle('bo-calendar', dashboard && view==='calendar');
     var section=controlSection();
     var a=document.createElement('aside');a.id='boSidebar';a.className='bo-sidebar';
-    a.innerHTML='<div class="bo-brand"><div class="bo-brand-mark">S</div><div><strong>Spareday</strong><small>Cash flow planner</small></div></div><nav class="bo-nav">'+link('home','Home','/',dashboard&&view!=='calendar'&&view!=='reports'&&view!=='credit-cards'&&view!=='liabilities'&&view!=='bonus')+link('calendar','Calendar','/?view=calendar',dashboard&&view==='calendar')+link('cards','Credit Cards','/?view=credit-cards',dashboard&&view==='credit-cards')+link('bonus','Bonus Sandbox','/?view=bonus',dashboard&&view==='bonus')+link('liabilities','Liabilities','/?view=liabilities',dashboard&&view==='liabilities')+link('reports','Reports','/?view=reports',dashboard&&view==='reports')+link('planning','Your plan','/planning.html',false)+link('control','Control Center','/control#bills',control,'control')+'</nav><div class="bo-side-bottom"><div class="bo-status"><strong><span class="bo-dot"></span>BillsOS online</strong>All changes synced<br><span>'+new Date().toLocaleString([], {month:'numeric',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'})+'</span></div><div class="bo-copy">© 2026 BillsOS</div></div>';
+    a.innerHTML='<div class="bo-brand"><div class="bo-brand-mark">S</div><div><strong>Spareday</strong><small>Cash flow planner</small></div></div><nav class="bo-nav" aria-label="Spareday">'+link('home','Home','/',dashboard&&view!=='calendar'&&view!=='reports'&&view!=='credit-cards'&&view!=='liabilities'&&view!=='bonus')+link('calendar','Calendar','/?view=calendar',dashboard&&view==='calendar')+link('cards','Credit Cards','/?view=credit-cards',dashboard&&view==='credit-cards')+link('bonus','Bonus Sandbox','/?view=bonus',dashboard&&view==='bonus')+link('liabilities','Liabilities','/?view=liabilities',dashboard&&view==='liabilities')+link('reports','Reports','/?view=reports',dashboard&&view==='reports')+link('planning','Your plan','/planning.html',false)+link('control','Control Center','/control#bills',control,'control')+'</nav><div class="bo-side-bottom"></div>';
     document.body.appendChild(a);
     var m=document.createElement('button');m.id='boMenu';m.type='button';m.setAttribute('aria-label','Open navigation');m.setAttribute('aria-expanded','false');m.setAttribute('aria-controls','boSidebar');m.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span class="bo-menu-label">Menu</span>';var menuBar=document.createElement('div');menuBar.className='bo-menu-bar';menuBar.appendChild(m);document.body.prepend(menuBar);var q=document.createElement('div');q.id='boScrim';document.body.appendChild(q);
     var compact=window.matchMedia("(max-width: 760px)");
-    function setNavOpen(open){a.inert=compact.matches && !open;document.body.classList.toggle('bo-open',open);m.setAttribute('aria-expanded',open?'true':'false');m.setAttribute('aria-label',open?'Close navigation':'Open navigation');m.querySelector('.bo-menu-label').textContent=open?'Close':'Menu';m.querySelector('path').setAttribute('d',open?'M6 6l12 12M18 6L6 18':'M4 6h16M4 12h16M4 18h16')}
+    function isDrawer(){return compact.matches || document.body.classList.contains('bo-calendar')}
+    function setNavOpen(open){
+      var restoreFocus=!open && a.contains(document.activeElement) && isDrawer();
+      a.inert=isDrawer() && !open;
+      document.body.classList.toggle('bo-open',open);
+      m.setAttribute('aria-expanded',open?'true':'false');
+      m.setAttribute('aria-label',open?'Close navigation':'Open navigation');
+      m.querySelector('.bo-menu-label').textContent=open?'Close':'Menu';
+      m.querySelector('path').setAttribute('d',open?'M6 6l12 12M18 6L6 18':'M4 6h16M4 12h16M4 18h16');
+      if(open && isDrawer())(a.querySelector('[aria-current="page"]')||a.querySelector('nav a')).focus();
+      if(restoreFocus)m.focus();
+    }
     setNavOpen(false);
     compact.addEventListener('change',function(){setNavOpen(false)});
     window.addEventListener('hashchange',function(){setNavOpen(false)});
-    m.onclick=function(){setNavOpen(!document.body.classList.contains('bo-open'))};q.onclick=function(){setNavOpen(false)};document.addEventListener('keydown',function(e){if(e.key==='Escape' && document.body.classList.contains('bo-open')){setNavOpen(false);m.focus()}})
+    m.onclick=function(){setNavOpen(!document.body.classList.contains('bo-open'))};
+    q.onclick=function(){setNavOpen(false)};
+    document.addEventListener('keydown',function(e){
+      if(!document.body.classList.contains('bo-open') || !isDrawer())return;
+      if(e.key==='Escape'){e.preventDefault();setNavOpen(false);m.focus();return}
+      if(e.key!=='Tab')return;
+      var links=a.querySelectorAll('a[href],button:not(:disabled)');
+      var first=links[0],last=links[links.length-1];
+      if(e.shiftKey && document.activeElement===first){e.preventDefault();m.focus()}
+      else if(e.shiftKey && document.activeElement===m){e.preventDefault();last.focus()}
+      else if(!e.shiftKey && document.activeElement===last){e.preventDefault();m.focus()}
+      else if(!e.shiftKey && document.activeElement===m){e.preventDefault();first.focus()}
+    });
   }
 
   function readStore(key){try{var raw=localStorage.getItem(key);if(raw===null)return null;var value=JSON.parse(raw);return value&&typeof value==='object'&&!Array.isArray(value)?value:{}}catch(e){return {}}}
@@ -238,7 +261,7 @@ fs.readFileSync = function patchedReadFileSync(filePath, options) {
   const isLegacy = name.endsWith('index.html');
   if (!isText || (!isDashboard && !isControl && !isLegacy)) return result;
   let html = Buffer.isBuffer(result) ? result.toString('utf8') : String(result);
-  html = html.replace('</head>', '<link rel="stylesheet" href="/interactions.css?v=20261209fields">\n</head>');
+  html = html.replace('</head>', '<link rel="stylesheet" href="/interactions.css?v=20261211design">\n</head>');
   if (isDashboard) {
     if (!html.includes('dark-calendar-contrast.css')) html = html.replace('</head>', '<link rel="stylesheet" href="/dark-calendar-contrast.css?v=20261005homefocus1">\n</head>');
     html = upsertScript(html, '<script defer src="/amount-balance-hotfix.js?v=20260826fy2027a"></script>');

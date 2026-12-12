@@ -30,6 +30,10 @@ These rules exist so future ChatGPT sessions handle this repository consistently
   - what changed
   - whether Railway should redeploy automatically
 
+## Frontend and UI changes
+
+- Read and apply [the Spareday design skill](.agents/skills/spareday-design/SKILL.md) before changing any web, macOS, or iOS interface. Its design system and verification requirements apply to all frontend and UI changes.
+
 ## UI / copy preferences
 
 - Keep the BillsOS dashboard concise.

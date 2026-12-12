@@ -38,10 +38,12 @@ struct Panel<Content: View>: View {
     @Environment(\.theme) private var theme
     @ViewBuilder var content: () -> Content
     var body: some View {
-        VStack(alignment:.leading,spacing:14,content:content)
-            .frame(maxWidth:.infinity,alignment:.leading).padding(20)
-            .background(theme.panel,in:RoundedRectangle(cornerRadius:24))
-            .overlay(RoundedRectangle(cornerRadius:24).stroke(theme.border))
+        let shape = RoundedRectangle(cornerRadius: SparedayLayout.panelRadius, style: .continuous)
+        VStack(alignment: .leading, spacing: SparedayLayout.section, content: content)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(SparedayLayout.panelInset)
+            .background(theme.panel, in: shape)
+            .overlay { shape.strokeBorder(theme.border).allowsHitTesting(false) }
     }
 }
 struct BuildVersionLabel: View {
@@ -200,13 +202,18 @@ struct PaymentRow: View {
                 }.buttonStyle(.plain).disabled(store.demo || store.snapshot?.viewOnly != false || store.saving != nil)
                 .accessibilityLabel("\(payment.completed ? "Mark unpaid" : "Mark paid"): \(payment.name)")
             } else { Image(systemName:payment.amount > 0 ? "arrow.down.circle" : "arrow.up.circle").foregroundStyle(.secondary).frame(width:44) }
-            VStack(alignment:.leading,spacing:4) {
-                Button { editing = true } label: { Text(payment.name).font(.body.weight(.medium)).multilineTextAlignment(.leading) }.buttonStyle(.plain)
-                .accessibilityLabel("Edit \(payment.name)")
-                Text(payment.completed ? "Marked paid" : payment.amount > 0 ? "Expected income" : "Scheduled payment").font(.caption).foregroundStyle(.secondary)
+            SparedayValueRow {
+                VStack(alignment: .leading, spacing: SparedayLayout.tight) {
+                    Button { editing = true } label: { Text(payment.name).font(.body.weight(.medium)).multilineTextAlignment(.leading) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Edit \(payment.name)")
+                    Text(payment.completed ? "Marked paid" : payment.amount > 0 ? "Expected income" : "Scheduled payment")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } value: {
+                Text(abs(payment.amount).dollars).font(.body.monospacedDigit())
+                    .foregroundStyle(payment.amount > 0 ? Theme.positive : .primary)
             }
-            Spacer(minLength:8)
-            Text(abs(payment.amount).dollars).font(.body.monospacedDigit()).foregroundStyle(payment.amount > 0 ? Theme.positive : .primary)
         }.sheet(isPresented:$editing) { OccurrenceEditor(payment:payment).billsSheetSize() }
     }
 }
@@ -247,7 +254,11 @@ struct PaymentCalendarView: View {
                             PanelNavigationLink(title: "Plan ahead", systemImage: "arrow.triangle.branch") { SuggestionsView() }
                         }
                         Toggle("Unpaid only",isOn:$unpaidOnly)
-                        Picker("Month",selection:$month) { ForEach(months,id:\.self) { Text(Dates.monthLabel($0)).tag($0) } }.pickerStyle(.menu)
+                        if months.contains(month) {
+                            Picker("Month", selection: $month) {
+                                ForEach(months, id: \.self) { Text(Dates.monthLabel($0)).tag($0) }
+                            }.pickerStyle(.menu)
+                        }
                         if search.isEmpty {
                             if let low = monthDays.min(by: { $0.ending < $1.ending }) {
                                 forecast(days:monthDays,low:low)
@@ -260,6 +271,17 @@ struct PaymentCalendarView: View {
                         }
                         if !search.isEmpty {
                             Text("Search results across all months").font(.headline)
+                        }
+                        if visibleDays.isEmpty, store.snapshot != nil {
+                            if !search.isEmpty {
+                                ContentUnavailableView.search(text: search)
+                            } else if unpaidOnly {
+                                ContentUnavailableView("No unpaid items", systemImage: "checkmark.circle",
+                                                       description: Text("Turn off Unpaid only to see all scheduled items."))
+                            } else {
+                                ContentUnavailableView("No scheduled items", systemImage: "calendar",
+                                                       description: Text("Choose another month or add a calendar item."))
+                            }
                         }
                         ForEach(visibleDays) { row in
                             let day = row.day
@@ -299,11 +321,11 @@ struct PaymentCalendarView: View {
                 }
             } label: {
                 VStack(alignment:.leading,spacing:4) {
-                    Text("Cash outlook").font(.headline)
-                    Text("Month’s lowest projected balance").font(.caption).foregroundStyle(.secondary)
+                    Text("Cash outlook").font(.headline).foregroundStyle(Color.primary)
+                    Text("Month’s lowest projected balance").font(.caption).foregroundStyle(Color.secondary)
                     Text(low.ending.dollars).font(.title3.bold()).monospacedDigit()
                         .foregroundStyle(low.ending < 0 ? Theme.coral : .primary)
-                    Text(Dates.label(low.date)).font(.caption).foregroundStyle(.secondary)
+                    Text(Dates.label(low.date)).font(.caption).foregroundStyle(Color.secondary)
                 }
             }
         }

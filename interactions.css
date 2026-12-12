@@ -1,6 +1,10 @@
 :root {
   --action-duration: 150ms;
   --panel-duration: 180ms;
+  --spareday-gap: 8px;
+  --spareday-touch-target: 44px;
+  --spareday-field-radius: 12px;
+  --spareday-sheet-margin: 16px;
 }
 
 :is(button, a[href], [role="button"], input[type="submit"]) {
@@ -21,7 +25,7 @@
 :is(dialog, .sheetCard, .bb-sheet, .bo-detail-drawer) {
   box-sizing: border-box;
 
-  max-height: calc(100dvh - 16px);
+  max-height: calc(100dvh - var(--spareday-sheet-margin));
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -30,7 +34,7 @@ dialog .dialog-actions, dialog .cc-actions {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--spareday-gap);
 }
 
 dialog .dialog-actions button[type="submit"] {
@@ -69,6 +73,8 @@ dialog .dialog-actions button[type="submit"] {
   visibility: hidden;
 }
 
+.bo-sidebar { overflow-y: auto; overscroll-behavior-y: contain; }
+
 :is(dialog .dialog-actions, dialog .cc-actions) > button {
   min-height: 36px;
   max-width: 100%;
@@ -77,8 +83,8 @@ dialog .dialog-actions button[type="submit"] {
 
 @media (pointer: coarse) {
   :is(dialog .dialog-actions, dialog .cc-actions) > button,
-  .bo-detail-close, .bo-nav a {
-    min-height: 44px;
+  .bo-detail-close, .bo-nav a, :is(.cc-form, .planning) select {
+    min-height: var(--spareday-touch-target);
   }
 }
 
@@ -89,7 +95,7 @@ dialog .dialog-actions button[type="submit"] {
   --field-end: #fff2e6;
   --field-ink: #243e39;
   --field-hint: #516860;
-  --field-edge: #7e9e92;
+  --field-edge: #65877a;
   --field-focus: #246d59;
 }
 
@@ -109,7 +115,7 @@ html[data-billsos-theme="dark"], body.planning {
       background-color: var(--field-start) !important;
       background-image: linear-gradient(115deg, var(--field-start), var(--field-end)) !important;
       border: 1px solid var(--field-edge) !important;
-      border-radius: 12px !important;
+      border-radius: var(--spareday-field-radius) !important;
       color: var(--field-ink) !important;
       caret-color: var(--field-focus);
 

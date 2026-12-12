@@ -18,3 +18,8 @@ html[data-theme=dark].reports-active,html.dark.reports-active,body.dark #billsRe
 @media(min-width:761px){html.reports-active #billsReports{margin-left:224px;margin-right:0;max-width:none;width:calc(100% - 224px)}}
 
 @media print{html.reports-active #billsReports{margin:0!important;width:100%!important;max-width:none!important}.rp-scenario-form,.rp-debt-controls{display:none!important}}
+
+@media (max-width: 400px) {
+  #billsReports .rp-kpis { grid-template-columns: minmax(0, 1fr); }
+  #billsReports .rp-kpi > strong { overflow-wrap: anywhere; }
+}

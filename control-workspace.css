@@ -5,3 +5,34 @@ body.cw-ready .cw-editor .grid{grid-template-columns:repeat(2,minmax(0,1fr))}bod
 body.billsos-control .cw-funding-table { min-width: 0; }
 .cw-funding-table input { min-width: 100px; }
 #fundingStatus:not(:empty) { margin-bottom: 10px; }
+
+/* Income remains a table. Contain its horizontal scroll at narrow widths. */
+:is(#incomeTable, #oneIncomeTable) .tablewrap {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+
+#fundingRows .tablewrap { max-width: 100%; overflow-x: auto; }
+
+@media (max-width: 600px) {
+  #fundingRows .cw-funding-table,
+  #fundingRows .cw-funding-table tbody { display: block; }
+  #fundingRows .cw-funding-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  #fundingRows .cw-funding-table tr {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 122px), 1fr));
+    gap: 8px;
+    padding: 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  #fundingRows .cw-funding-table td { min-width: 0; padding: 0; border: 0; }
+  #fundingRows .cw-funding-table td:first-child { grid-column: 1 / -1; }
+  #fundingRows .cw-funding-table td input { min-width: 0; width: 100%; }
+}

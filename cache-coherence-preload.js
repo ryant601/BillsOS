@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const originalReadFileSync = fs.readFileSync;
-const BUILD = '20261209fields';
+const BUILD = '20261211design';
 const CRITICAL_ASSETS = [
   'midnight.css',
   'control-workspace.js',
