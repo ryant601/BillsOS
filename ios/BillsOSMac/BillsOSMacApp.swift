@@ -34,6 +34,14 @@ import UserNotifications
                     #endif
                     store.showDemo()
                 } else if !store.signedIn { await store.restore() } }
+            .alert("Spareday couldn’t save your sign-in", isPresented: Binding(
+                get: { store.keychainWarning != nil },
+                set: { if !$0 { store.keychainWarning = nil } }
+            )) {
+                Button("OK") { store.keychainWarning = nil }
+            } message: {
+                Text(store.keychainWarning ?? "")
+            }
             .onOpenURL { url in
                 guard url.scheme == "billsos-mac" else { return }
                 if url.host == "bank-link-complete", url.path.isEmpty { NotificationRoute.shared.tab = .spending }

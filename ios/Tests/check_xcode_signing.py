@@ -1,5 +1,6 @@
 """Mac CI: verify both targets inherit local signing, and absence remains valid."""
 import json
+import plistlib
 from pathlib import Path
 import subprocess
 
@@ -20,6 +21,14 @@ def check(bundle, team=None):
         for name in ["Spareday","SparedayWidget"]:
             assert settings[name]["DEVELOPMENT_TEAM"]==team,name
 
+
+# The disposable CI preview has no signing team. Both installed Mac configurations
+# must request the app's own Keychain group, scoped to the signing prefix.
+project = (root/"Spareday.xcodeproj/project.pbxproj").read_text()
+assert project.count("CODE_SIGN_ENTITLEMENTS = BillsOSMac/SignedMac.entitlements;") == 2
+signed = plistlib.loads((root/"BillsOSMac/SignedMac.entitlements").read_bytes())
+assert signed.pop("keychain-access-groups") == ["$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)"]
+assert signed == plistlib.loads((root/"BillsOSMac/BillsOSMac.entitlements").read_bytes())
 
 check("com.billsos.personal")
 try:

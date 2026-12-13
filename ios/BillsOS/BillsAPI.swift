@@ -205,6 +205,14 @@ private enum SessionVault {
                     }
                     let persisted = probe.write(value)
                     var reopened = MacSession(service:service,account:account)
+                    if !persisted {
+                        // CI uses an ad-hoc signature. Never accept a memory-only result in a provisioned preview.
+                        guard Bundle.main.url(forResource: "embedded", withExtension: "provisionprofile", subdirectory: nil) == nil,
+                              !FileManager.default.fileExists(atPath: Bundle.main.bundleURL.appendingPathComponent("Contents/embedded.provisionprofile").path) else {
+                            throw APIError.message("Provisioned Mac build could not persist the session.")
+                        }
+                        FileHandle.standardOutput.write(Data("Ad-hoc preview: persistent Keychain test skipped; checking memory only.\n".utf8))
+                    }
                     guard probe.read() == value, reopened.read() == (persisted ? value : nil) else {
                         throw APIError.message("Mac session storage could not be verified.")
                     }
@@ -252,6 +260,7 @@ enum APIError: LocalizedError {
     static let base = URL(string:"https://billsos-production.up.railway.app")!
     #if os(macOS)
     private var restoring = false
+    @Published var keychainWarning: String?
     @Published var offerSavedLogin = false
     @Published private(set) var readingLogin = false
     var justVerifiedLogin = false
@@ -341,6 +350,13 @@ enum APIError: LocalizedError {
             let (data,_) = try await request("api/session")
             let info = try JSONDecoder().decode(SessionInfo.self,from:data)
             signedIn = info.authenticated
+            #if os(macOS)
+            guard signedIn else {
+                await SessionVault.clear()
+                offerSavedLogin = true
+                return
+            }
+            #endif
             refreshSpendingAfterSignIn(info)
             await refresh()
         } catch { self.error = error.localizedDescription }
@@ -367,18 +383,21 @@ enum APIError: LocalizedError {
             let (data,_) = try await request("api/session")
             let info = try JSONDecoder().decode(SessionInfo.self,from:data)
             #if os(macOS)
+            keychainWarning = nil
             if info.authenticated && !verified {
                 let defaults = UserDefaults.standard
                 if remember || defaults.bool(forKey: "macSavedLogin") {
                     let removed = await forgetLogin()
                     if !removed {
-                        notice = "Couldn’t remove the previous login. Try Forget saved login in Settings."
+                        keychainWarning = defaults.bool(forKey: "macSavedLogin")
+                            ? "The previous login may still be saved. Use Forget saved login in Settings → Privacy."
+                            : "Keychain access failed. In Xcode, select your development team under SparedayMac → Signing & Capabilities, then run again."
                     } else if remember {
                         if await MacLogin(username: username, password: password).save() {
                             defaults.set(true, forKey: "billsos-app-lock")
                             defaults.set(true, forKey: "macSavedLogin")
                         } else {
-                            notice = "Signed in, but Keychain couldn’t save this login on this Mac."
+                            keychainWarning = "Keychain couldn’t save the login. Check that SparedayMac uses your Apple Development team in Xcode."
                         }
                     }
                 }
@@ -386,9 +405,13 @@ enum APIError: LocalizedError {
             justVerifiedLogin = verified && info.authenticated
             #endif
             signedIn = info.authenticated
-            if signedIn && !persisted && notice == nil {
-                notice = "This Mac build keeps you signed in until you quit Spareday."
+            #if os(macOS)
+            if signedIn && !persisted && !UserDefaults.standard.bool(forKey: "macSavedLogin") && keychainWarning == nil {
+                keychainWarning = "You’ll need your Spareday password again after quitting. In Xcode, select your development team under SparedayMac → Signing & Capabilities and run again."
             }
+            #else
+            _ = persisted
+            #endif
             refreshSpendingAfterSignIn(info)
             await refresh()
         } catch { self.error = error.localizedDescription }
