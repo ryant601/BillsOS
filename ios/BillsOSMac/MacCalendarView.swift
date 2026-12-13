@@ -25,7 +25,6 @@ struct MacCalendarView: View {
     @State private var search = ""
     @State private var unpaidOnly = false
     @State private var selected: String?
-    @State private var editing: Payment?
     private var months: [String] { Array(Set((store.snapshot?.days ?? []).map { String($0.date.prefix(7)) })).sorted() }
     private var days: [CashDay] {
         guard !month.isEmpty else { return [] }
@@ -51,6 +50,44 @@ struct MacCalendarView: View {
 
     var body: some View {
         NavigationStack {
+            GeometryReader { area in
+                let showingPanel = dayEditor != nil || openedDay != nil
+                ZStack(alignment: .trailing) {
+                    calendarContent
+                        .disabled(dayEditor != nil)
+                        .padding(.trailing, showingPanel && area.size.width >= 1120 ? 331 : 0)
+                    if showingPanel {
+                        Group {
+                            if let payment = dayEditor {
+                                OccurrenceEditor(payment: payment) { dayEditor = nil }
+                                    .id(payment.id)
+                            } else if let day = openedDay {
+                                dayDetails(day)
+                            }
+                        }
+                        .frame(width: 330).frame(maxHeight: .infinity)
+                        .background(.regularMaterial)
+                        .overlay(alignment: .leading) { Divider() }
+                    }
+                }
+            }
+            .background(AppBackground()).navigationTitle("Bills Calendar")
+            .searchable(text:$search,prompt:"Search all calendar items")
+            .onChange(of: month) { openedDay = nil }
+            .onChange(of: gridMode) { openedDay = nil }
+            .onChange(of: search) { openedDay = nil }
+            .toolbar { ToolbarItemGroup(placement:.primaryAction) { NavigationLink { PaymentDayView() } label: { Label("Find a day",systemImage:"calendar.badge.plus") }; NavigationLink { SuggestionsView() } label: { Label("Plan ahead",systemImage:"arrow.triangle.branch") }; AddItemMenu(); Button { Task { await store.refresh(); await loadBank() } } label: { Label("Refresh",systemImage:"arrow.clockwise") } } }
+            .task(id:canViewBank) {
+                if canViewBank { await loadBank() }
+                else { bankData = .null; bankError = nil }
+            }
+            .onAppear { selectMonth(); openRoute() }
+            .onChange(of:months) { selectMonth(); openRoute() }
+            .onChange(of:route.requestID) { openRoute() }
+        }
+    }
+
+    private var calendarContent: some View {
             VStack(spacing:0) {
                 HStack(spacing:12) {
                     monthButton(offset:-1, label:"Previous month", icon:"chevron.left")
@@ -96,19 +133,9 @@ struct MacCalendarView: View {
                         }
                     }
                 }
-            }.background(AppBackground()).navigationTitle("Bills Calendar").searchable(text:$search,prompt:"Search all calendar items")
-            .toolbar { ToolbarItemGroup(placement:.primaryAction) { NavigationLink { PaymentDayView() } label: { Label("Find a day",systemImage:"calendar.badge.plus") }; NavigationLink { SuggestionsView() } label: { Label("Plan ahead",systemImage:"arrow.triangle.branch") }; AddItemMenu(); Button { Task { await store.refresh(); await loadBank() } } label: { Label("Refresh",systemImage:"arrow.clockwise") } } }
-            .task(id:canViewBank) {
-                if canViewBank { await loadBank() }
-                else { bankData = .null; bankError = nil }
             }
-            .onAppear { selectMonth(); openRoute() }
-            .onChange(of:months) { selectMonth(); openRoute() }
-            .onChange(of:route.requestID) { openRoute() }
-            .sheet(item: $openedDay) { dayDetails($0) }
-            .sheet(item:$editing) { OccurrenceEditor(payment:$0).billsSheetSize() }
-        }
     }
+
     private var monthGrid: some View {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = Dates.timeZone
@@ -118,11 +145,11 @@ struct MacCalendarView: View {
         let weeks = (offset + count + 6) / 7
         let byDate = Dictionary(grouping: days, by: \.date)
         let today = Dates.today
-        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 5), count: 7)
+        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 10), count: 7)
         return GeometryReader { area in
-            let height = max(106, floor((area.size.height - 30 - CGFloat(weeks - 1) * 5) / CGFloat(weeks)))
-            ScrollView {
-                LazyVGrid(columns: columns, spacing: 5, pinnedViews: [.sectionHeaders]) {
+            let height = max(112, floor((area.size.height - 25 - CGFloat(weeks) * 10) / CGFloat(weeks)))
+            ScrollView([.vertical, .horizontal]) {
+                LazyVGrid(columns: columns, spacing: 10, pinnedViews: [.sectionHeaders]) {
                     Section {
                         ForEach(0..<(weeks * 7), id: \.self) { slot in
                             let number = slot - offset + 1
@@ -140,7 +167,7 @@ struct MacCalendarView: View {
                             }
                         }
                     } header: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 10) {
                             ForEach(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], id: \.self) { name in
                                 Text(name).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                                     .frame(maxWidth: .infinity)
@@ -148,62 +175,65 @@ struct MacCalendarView: View {
                         }
                         .frame(height: 25).background(.regularMaterial)
                     }
-                }
+                }.frame(width: max(740, area.size.width))
             }
             .id(month)
         }
-        .padding(.horizontal, 12).padding(.bottom, 10)
+        .padding(.horizontal, 20).padding(.bottom, 18)
     }
 
     private func dayTile(_ day: CashDay, number: Int, height: CGFloat, today: Bool, showAmounts: Bool) -> some View {
         let items = day.items.filter { !unpaidOnly || !$0.completed }
-        let capacity = max(2, Int((height - 62) / 20))
+        let capacity = max(2, Int((height - 64) / 24))
         let visible = items.count > capacity ? capacity - 1 : items.count
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         let negative = day.ending < 0
-        return Button {
-            openedDay = day
-        } label: {
-            VStack(alignment: .leading, spacing: 2) {
+        return VStack(alignment: .leading, spacing: 2) {
+            Button { openedDay = day } label: {
                 HStack(spacing: 3) {
                     Text(String(number)).font(.headline)
                     if today { Text("Today").font(.caption2.bold()).foregroundStyle(theme.accent) }
                     Spacer(minLength: 0)
-                    if negative {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.coral)
-                    }
-                }.frame(height: 20)
-                ForEach(items.prefix(visible)) { item in
-                    HStack(spacing: 3) {
-                        Image(systemName: item.completed ? "checkmark.circle.fill" : item.amount > 0 ? "arrow.down.left" : "circle.fill")
-                            .font(.system(size: item.completed || item.amount > 0 ? 10 : 5))
-                        Text(item.name).lineLimit(1).strikethrough(item.completed)
-                        Spacer(minLength: 0)
-                        if showAmounts {
-                            Text(abs(item.amount).dollars).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+                    if negative { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.coral) }
+                }.frame(height: 20).contentShape(Rectangle())
+            }
+            .accessibilityLabel(Dates.label(day.date) + ", \(items.count) items")
+            ForEach(items.prefix(visible)) { item in
+                HStack(spacing: 2) {
+                    if item.canComplete { completionButton(item, size: 22) }
+                    Button { dayEditor = item } label: {
+                        HStack(spacing: 3) {
+                            Text(item.name).lineLimit(1).strikethrough(item.completed)
+                            Spacer(minLength: 0)
+                            if showAmounts {
+                                Text(abs(item.amount).dollars).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1)
+                            }
                         }
+                        .font(.caption)
+                        .foregroundStyle(item.completed ? Color.secondary : item.amount > 0 ? Theme.positive : Color.primary)
+                        .frame(height: 22).contentShape(Rectangle())
                     }
-                    .font(.caption)
-                    .foregroundStyle(item.completed ? Color.secondary : item.amount > 0 ? Theme.positive : Color.primary)
-                    .frame(height: 18)
+                    .help("Edit " + item.name + " · " + item.amount.dollars)
+                    .disabled(store.demo || store.snapshot?.viewOnly != false)
                 }
-                if items.count > visible {
-                    Text("+\(items.count - visible) more").font(.caption.bold()).foregroundStyle(theme.accent)
-                }
-                Spacer(minLength: 0)
+            }
+            if items.count > visible {
+                Button("+\(items.count - visible) more") { openedDay = day }
+                    .font(.caption.bold()).foregroundStyle(theme.accent).frame(height: 22)
+            }
+            Spacer(minLength: 0)
+            Button { openedDay = day } label: {
                 Text(day.ending.dollars).font(.subheadline.weight(.semibold)).monospacedDigit()
                     .lineLimit(1).minimumScaleFactor(0.65)
                     .foregroundStyle(negative ? Theme.coral : Color.primary)
-            }
-            .padding(7).frame(maxWidth: .infinity).frame(height: height)
-            .background(theme.panel, in: shape)
-            .background(negative ? Theme.coral.opacity(0.12) : Color.clear, in: shape)
-            .overlay(shape.strokeBorder(today ? theme.accent : negative ? Theme.coral : theme.border, lineWidth: today ? 2 : 1))
-            .contentShape(shape)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }.help("Projected ending · " + SpendingFunding.postedDate(day.date))
         }
         .buttonStyle(.plain)
-        .help(SpendingFunding.postedDate(day.date) + " · Projected ending " + day.ending.dollars)
-        .accessibilityLabel(Dates.label(day.date) + ", \(items.count) items, projected ending " + day.ending.dollars)
+        .padding(8).frame(maxWidth: .infinity).frame(height: height)
+        .background(theme.panel, in: shape)
+        .background(negative ? Theme.coral.opacity(0.12) : Color.clear, in: shape)
+        .overlay(shape.strokeBorder(today || openedDay?.date == day.date ? theme.accent : negative ? Theme.coral : theme.border, lineWidth: today ? 2 : 1).allowsHitTesting(false))
     }
 
     private func dayDetails(_ original: CashDay) -> some View {
@@ -228,9 +258,8 @@ struct MacCalendarView: View {
                 }
             }
         }
-        .padding(20).frame(minWidth: 460, idealWidth: 540, minHeight: 280, idealHeight: 440)
+        .padding(18)
         .background(AppBackground())
-        .sheet(item: $dayEditor) { OccurrenceEditor(payment: $0).billsSheetSize() }
     }
 
     private var calendarLedger: some View {
@@ -265,20 +294,25 @@ struct MacCalendarView: View {
         }
     }
 
+    private func completionButton(_ item: Payment, size: CGFloat) -> some View {
+        Button {
+            Task { await store.toggle(item) }
+        } label: {
+            Image(systemName: item.completed ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(item.completed ? Theme.positive : theme.accent)
+                .frame(width: size, height: size)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .disabled(store.demo || store.snapshot?.viewOnly != false || store.saving != nil)
+        .accessibilityLabel((item.completed ? "Mark unpaid: " : "Mark paid: ") + item.name)
+        .help((item.completed ? "Mark unpaid: " : "Mark paid: ") + item.name)
+    }
+
     private func calendarEntry(_ row: MacCalendarRow) -> some View {
         HStack(spacing: 8) {
             if let item = row.payment, item.canComplete {
-                Button {
-                    Task { await store.toggle(item) }
-                } label: {
-                    Image(systemName: item.completed ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(item.completed ? Theme.positive : theme.accent)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .disabled(store.demo || store.snapshot?.viewOnly != false || store.saving != nil)
-                .accessibilityLabel((item.completed ? "Mark unpaid: " : "Mark paid: ") + item.name)
+                completionButton(item, size: 28)
             }
             Button {
                 if openedDay != nil {
@@ -318,7 +352,7 @@ struct MacCalendarView: View {
                         Text(abs(item.amount).dollars).font(.system(size:32,weight:.bold)).foregroundStyle(item.amount > 0 ? Theme.positive : .primary)
                         Label(item.completed ? "Marked paid" : item.amount > 0 ? "Expected income" : "Scheduled payment",systemImage:item.completed ? "checkmark.circle" : "calendar")
                         if let notes = item.notes, !notes.isEmpty { Text(notes).foregroundStyle(.secondary) }
-                        Button("Edit this occurrence",systemImage:"pencil") { editing = item }.buttonStyle(.borderedProminent).disabled(store.demo || store.snapshot?.viewOnly != false)
+                        Button("Edit this occurrence",systemImage:"pencil") { dayEditor = item }.buttonStyle(.borderedProminent).disabled(store.demo || store.snapshot?.viewOnly != false)
                     } else { Text("No scheduled transactions on this date.").foregroundStyle(.secondary) }
                     Divider()
                     MetricLine(label:"Projected day ending",value:row.ending)
