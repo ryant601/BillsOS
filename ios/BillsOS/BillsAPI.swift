@@ -5,6 +5,60 @@ import Combine
 import LocalAuthentication
 #endif
 
+#if os(macOS)
+private struct MacLogin: Codable, Sendable {
+    let username: String
+    let password: String
+
+    // Keep protected credentials separate from the restorable session cookie.
+    private static var query: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: "Spareday.mac.saved-login",
+         kSecAttrAccount as String: "billsos-production.up.railway.app",
+         kSecUseDataProtectionKeychain as String: true]
+    }
+
+    static func read() async throws -> MacLogin {
+        try await Task.detached(priority: .userInitiated) {
+            let context = LAContext()
+            context.localizedReason = "Sign in to Spareday on this Mac."
+            defer { context.invalidate() }
+            var request = query
+            request[kSecUseAuthenticationContext as String] = context
+            request[kSecReturnData as String] = true
+            request[kSecMatchLimit as String] = kSecMatchLimitOne
+            var result: CFTypeRef?
+            let status = SecItemCopyMatching(request as CFDictionary, &result)
+            guard status == errSecSuccess, let data = result as? Data,
+                  let login = try? JSONDecoder().decode(MacLogin.self, from: data) else {
+                if status == errSecItemNotFound { UserDefaults.standard.removeObject(forKey: "macSavedLogin") }
+                throw APIError.message("Sign-in didn’t finish. Try Touch ID again or use your Spareday password.")
+            }
+            return login
+        }.value
+    }
+
+    func save() async -> Bool {
+        await Task.detached(priority: .userInitiated) {
+            guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+                                                                .userPresence, nil),
+                  let data = try? JSONEncoder().encode(self) else { return false }
+            var request = Self.query
+            request[kSecAttrAccessControl as String] = access
+            request[kSecValueData as String] = data
+            return SecItemAdd(request as CFDictionary, nil) == errSecSuccess
+        }.value
+    }
+
+    static func forget() async -> Bool {
+        await Task.detached(priority: .userInitiated) {
+            let status = SecItemDelete(query as CFDictionary)
+            return status == errSecSuccess || status == errSecItemNotFound
+        }.value
+    }
+}
+#endif
+
 private enum SessionVault {
     private static let queue = DispatchQueue(label: "com.billsos.session-vault", qos: .userInitiated)
 
@@ -196,6 +250,33 @@ enum APIError: LocalizedError {
     static func verifySessionStorage() async throws { try await SessionVault.verifyStorage() }
     #endif
     static let base = URL(string:"https://billsos-production.up.railway.app")!
+    #if os(macOS)
+    private var restoring = false
+    @Published var offerSavedLogin = false
+    @Published private(set) var readingLogin = false
+    var justVerifiedLogin = false
+
+    func forgetLogin() async -> Bool {
+        offerSavedLogin = false
+        guard await MacLogin.forget() else { return false }
+        UserDefaults.standard.removeObject(forKey: "macSavedLogin")
+        return true
+    }
+
+    func signInWithMac() async {
+        guard !signedIn, !readingLogin, !loading, !demo else { return }
+        offerSavedLogin = false
+        readingLogin = true
+        defer { readingLogin = false }
+        error = nil
+        do {
+            let login = try await MacLogin.read()
+            guard !Task.isCancelled, !signedIn, !demo,
+                  UserDefaults.standard.bool(forKey: "macSavedLogin") else { return }
+            await loginWithCredentials(username: login.username, password: login.password, remember: false, verified: true)
+        } catch { self.error = error.localizedDescription }
+    }
+    #endif
     @Published var signedIn = false
     @Published var loading = false
     @Published var saving: String?
@@ -229,9 +310,16 @@ enum APIError: LocalizedError {
             PlanNotifications.clear()
             planning = .null
             workspace = .null
+            #if os(macOS)
+            let expired = signedIn && useSession && path != "logout" && !readingLogin
+            justVerifiedLogin = false
+            #endif
             signedIn = false
             snapshot = nil
             await SessionVault.clear()
+            #if os(macOS)
+            if expired || (path == "api/session" && restoring) { offerSavedLogin = true }
+            #endif
             throw APIError.message("Please sign in again.")
         }
         if !(200...399).contains(http.statusCode) {
@@ -242,6 +330,10 @@ enum APIError: LocalizedError {
     }
     func restore() async {
         guard !loading else { return }
+        #if os(macOS)
+        restoring = true
+        defer { restoring = false; if !signedIn && error == nil { offerSavedLogin = true } }
+        #endif
         loading = true
         defer { loading = false }
         guard await SessionVault.read() != nil else { return }
@@ -253,7 +345,15 @@ enum APIError: LocalizedError {
             await refresh()
         } catch { self.error = error.localizedDescription }
     }
-    func login(username: String,password: String) async {
+    func login(username: String, password: String, remember: Bool = false) async {
+        #if os(macOS)
+        guard !readingLogin else { return }
+        offerSavedLogin = false
+        #endif
+        await loginWithCredentials(username: username, password: password, remember: remember, verified: false)
+    }
+
+    private func loginWithCredentials(username: String, password: String, remember: Bool, verified: Bool) async {
         guard !loading else { return }
         loading = true; error = nil
         defer { loading = false }
@@ -266,8 +366,27 @@ enum APIError: LocalizedError {
             let persisted = try await SessionVault.write(cookie.value)
             let (data,_) = try await request("api/session")
             let info = try JSONDecoder().decode(SessionInfo.self,from:data)
+            #if os(macOS)
+            if info.authenticated && !verified {
+                let defaults = UserDefaults.standard
+                if remember || defaults.bool(forKey: "macSavedLogin") {
+                    let removed = await forgetLogin()
+                    if !removed {
+                        notice = "Couldn’t remove the previous login. Try Forget saved login in Settings."
+                    } else if remember {
+                        if await MacLogin(username: username, password: password).save() {
+                            defaults.set(true, forKey: "billsos-app-lock")
+                            defaults.set(true, forKey: "macSavedLogin")
+                        } else {
+                            notice = "Signed in, but Keychain couldn’t save this login on this Mac."
+                        }
+                    }
+                }
+            }
+            justVerifiedLogin = verified && info.authenticated
+            #endif
             signedIn = info.authenticated
-            if signedIn && !persisted {
+            if signedIn && !persisted && notice == nil {
                 notice = "This Mac build keeps you signed in until you quit Spareday."
             }
             refreshSpendingAfterSignIn(info)
@@ -390,8 +509,17 @@ enum APIError: LocalizedError {
         loginSpendingSync?.cancel()
         loginSpendingSync = nil
         spendingSyncInProgress = false
+        #if os(macOS)
+        justVerifiedLogin = false
+        offerSavedLogin = false
+        let removed = demo ? true : await forgetLogin()
+        #endif
         if !demo { _ = try? await request("logout",method:"POST") }
         PlanNotifications.clear(); planning = .null; workspace = .null; snapshot = nil; signedIn = false; demo = false; error = nil; notice = nil
         await SessionVault.clear()
+        #if os(macOS)
+        offerSavedLogin = false
+        if !removed { error = "Signed out, but Keychain couldn’t remove the saved login. Try Forget saved login." }
+        #endif
     }
 }

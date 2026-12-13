@@ -25,7 +25,15 @@ struct AppLockView<Content: View>: View {
                     }.padding(28)
                 }
             }
-        }.task { if enabled { await unlock() } }
+        }.task {
+            #if os(macOS)
+            let verified = store.justVerifiedLogin
+            store.justVerifiedLogin = false
+            if verified && phase == .active { unlocked = true; return }
+            guard phase == .active else { return }
+            #endif
+            if enabled { await unlock() }
+        }
         .onChange(of:phase) { _, next in
             if next == .background || (PlatformPrivacy.lockOnInactive && next == .inactive && !busy) { unlocked = false }
             if next == .active && enabled && !unlocked { Task { await unlock() } }
@@ -52,6 +60,28 @@ struct AppLockView<Content: View>: View {
         catch { message = "Use \(PlatformPrivacy.unlockMethod) to unlock." }
     }
 }
+#if os(macOS)
+struct ForgetMacLogin: View {
+    @AppStorage("macSavedLogin") private var savedLogin = false
+    @EnvironmentObject private var store: BillsStore
+    @State private var failed = false
+    @State private var removing = false
+
+    var body: some View {
+        if savedLogin {
+            Button("Forget saved login", role: .destructive) {
+                removing = true
+                Task {
+                    failed = !(await store.forgetLogin())
+                    removing = false
+                }
+            }.disabled(removing || store.readingLogin || store.loading)
+            if failed { Text("Keychain couldn’t remove the login. Try again.").foregroundStyle(Theme.coral) }
+        }
+    }
+}
+#endif
+
 struct AppLockSettings: View {
     @AppStorage("billsos-app-lock") private var enabled = false
     @State private var busy = false
@@ -65,6 +95,9 @@ struct AppLockSettings: View {
                 } catch { message = "The lock setting was not changed." }; busy = false }
             })).disabled(busy)
             Text("Locks when you leave the app. Notification previews have separate system settings.").font(.caption).foregroundStyle(.secondary)
+            #if os(macOS)
+            ForgetMacLogin()
+            #endif
             if let message { Text(message).font(.caption) }
         }
     }
