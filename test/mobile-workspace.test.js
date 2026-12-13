@@ -105,3 +105,16 @@ test('retrying a planned expense cannot duplicate it or silently accept differen
  assert.equal(call(input).code,200);assert.equal(call({...input,amount:30}).code,400);
  assert.equal(data.oneTimeEvents.filter(r=>r.name===input.name).length,1);
 });
+
+test('renaming a bill keeps its identity, payment history and occurrence overrides',()=>{
+ const original=api.editOccurrence(fixture(),{id,date:'2027-01-05',amount:80,notes:'Keep me'});
+ const after=api.editSource(original,{collection:'bills',id:'card',name:'  Citi Rewards  ',amount:100,dueDay:10}, {[id]:1});
+ const payment=snapshot(after).days.find(day=>day.date==='2027-01-05').items.find(item=>item.name==='Citi Rewards');
+ assert.equal(payment.amount,-80);
+ assert.equal(payment.notes,'Keep me');
+ assert.equal(after.bills[0].id,'card');
+ assert.equal(after.bills[0].creditCardId,'test-card');
+ const paid=api.editSource(fixture(),{collection:'bills',id:'card',name:'Citi Rewards',amount:125,dueDay:11},{[id]:1});
+ assert.equal(snapshot(paid).days.find(day=>day.date==='2026-12-11').items[0].completed,true);
+ for(const name of ['  ','a|b','x'.repeat(101)])assert.throws(()=>api.editSource(fixture(),{collection:'bills',id:'card',name,amount:100,dueDay:10}),/bill name/);
+});

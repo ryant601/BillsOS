@@ -13,6 +13,10 @@ struct MacCalendarView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(MacSpendingActivity.self) private var activity
     @AppStorage("billsCalendarForecastExpanded") private var forecastExpanded = false
+    @AppStorage("macBillsMonthGrid") private var gridMode = false
+    @State private var showBank = false
+    @State private var openedDay: CashDay?
+    @State private var dayEditor: Payment?
     @State private var bankData: JSONValue = .null
     @State private var bankError: String?
     @State private var loadingBank = false
@@ -56,21 +60,39 @@ struct MacCalendarView: View {
                         }.labelsHidden().fixedSize()
                     }
                     monthButton(offset:1, label:"Next month", icon:"chevron.right")
-                    Spacer()
+                    if gridMode && search.isEmpty {
+                        if canViewBank {
+                            Button { showBank.toggle() } label: {
+                                Label("Bills account", systemImage: "building.columns").labelStyle(.iconOnly)
+                            }
+                            .help("Bills account")
+                            .popover(isPresented: $showBank) { billsAccountCard.frame(width: 340).padding() }
+                        }
+                        Text("Projected endings").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    Picker("Calendar layout", selection: $gridMode) {
+                        Label("List", systemImage: "list.bullet").tag(false)
+                        Label("Calendar", systemImage: "calendar").tag(true)
+                    }.labelsHidden().pickerStyle(.segmented).fixedSize()
                     Toggle("Unpaid only",isOn:$unpaidOnly).toggleStyle(.checkbox)
                 }.padding(.horizontal,16).padding(.vertical,10)
                 StatusBanner().padding(.horizontal,16)
-                if let low = days.min(by: { $0.ending < $1.ending }) {
-                    forecast(low:low).padding([.horizontal,.bottom],12)
-                }
-                if !search.isEmpty { Text("Search results across all forecast months").font(.caption).foregroundStyle(.secondary).padding(8) }
-                GeometryReader { area in
-                    if area.size.width >= 1000 {
-                        HSplitView { calendarLedger.frame(minWidth:560); inspector.frame(minWidth:270,idealWidth:300,maxWidth:370) }
-                    } else {
-                        VSplitView {
-                            calendarLedger.frame(minHeight:140)
-                            if selection != nil || canViewBank { inspector.frame(minHeight:120,idealHeight:220,maxHeight:360) }
+                if gridMode && search.isEmpty && !month.isEmpty {
+                    monthGrid
+                } else {
+                    if let low = days.min(by: { $0.ending < $1.ending }) {
+                        forecast(low:low).padding([.horizontal,.bottom],12)
+                    }
+                    if !search.isEmpty { Text("Search results across all forecast months").font(.caption).foregroundStyle(.secondary).padding(8) }
+                    GeometryReader { area in
+                        if area.size.width >= 1000 {
+                            HSplitView { calendarLedger.frame(minWidth:560); inspector.frame(minWidth:270,idealWidth:300,maxWidth:370) }
+                        } else {
+                            VSplitView {
+                                calendarLedger.frame(minHeight:140)
+                                if selection != nil || canViewBank { inspector.frame(minHeight:120,idealHeight:220,maxHeight:360) }
+                            }
                         }
                     }
                 }
@@ -83,9 +105,134 @@ struct MacCalendarView: View {
             .onAppear { selectMonth(); openRoute() }
             .onChange(of:months) { selectMonth(); openRoute() }
             .onChange(of:route.requestID) { openRoute() }
+            .sheet(item: $openedDay) { dayDetails($0) }
             .sheet(item:$editing) { OccurrenceEditor(payment:$0).billsSheetSize() }
         }
     }
+    private var monthGrid: some View {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = Dates.timeZone
+        let first = Dates.date(month + "-01")
+        let offset = calendar.component(.weekday, from: first) - 1
+        let count = calendar.range(of: .day, in: .month, for: first)?.count ?? 31
+        let weeks = (offset + count + 6) / 7
+        let byDate = Dictionary(grouping: days, by: \.date)
+        let today = Dates.today
+        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 5), count: 7)
+        return GeometryReader { area in
+            let height = max(106, floor((area.size.height - 30 - CGFloat(weeks - 1) * 5) / CGFloat(weeks)))
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 5, pinnedViews: [.sectionHeaders]) {
+                    Section {
+                        ForEach(0..<(weeks * 7), id: \.self) { slot in
+                            let number = slot - offset + 1
+                            if (1...count).contains(number) {
+                                let date = month + String(format: "-%02d", number)
+                                if let day = byDate[date]?.first {
+                                    dayTile(day, number: number, height: height, today: date == today, showAmounts: area.size.width >= 1150)
+                                } else {
+                                    Text(String(number)).foregroundStyle(.secondary)
+                                        .padding(8).frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
+                                        .help("Outside the available forecast")
+                                }
+                            } else {
+                                Color.clear.frame(height: height).accessibilityHidden(true)
+                            }
+                        }
+                    } header: {
+                        HStack(spacing: 5) {
+                            ForEach(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], id: \.self) { name in
+                                Text(name).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity)
+                            }
+                        }
+                        .frame(height: 25).background(.regularMaterial)
+                    }
+                }
+            }
+            .id(month)
+        }
+        .padding(.horizontal, 12).padding(.bottom, 10)
+    }
+
+    private func dayTile(_ day: CashDay, number: Int, height: CGFloat, today: Bool, showAmounts: Bool) -> some View {
+        let items = day.items.filter { !unpaidOnly || !$0.completed }
+        let capacity = max(2, Int((height - 62) / 20))
+        let visible = items.count > capacity ? capacity - 1 : items.count
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let negative = day.ending < 0
+        return Button {
+            openedDay = day
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 3) {
+                    Text(String(number)).font(.headline)
+                    if today { Text("Today").font(.caption2.bold()).foregroundStyle(theme.accent) }
+                    Spacer(minLength: 0)
+                    if negative {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.coral)
+                    }
+                }.frame(height: 20)
+                ForEach(items.prefix(visible)) { item in
+                    HStack(spacing: 3) {
+                        Image(systemName: item.completed ? "checkmark.circle.fill" : item.amount > 0 ? "arrow.down.left" : "circle.fill")
+                            .font(.system(size: item.completed || item.amount > 0 ? 10 : 5))
+                        Text(item.name).lineLimit(1).strikethrough(item.completed)
+                        Spacer(minLength: 0)
+                        if showAmounts {
+                            Text(abs(item.amount).dollars).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(item.completed ? Color.secondary : item.amount > 0 ? Theme.positive : Color.primary)
+                    .frame(height: 18)
+                }
+                if items.count > visible {
+                    Text("+\(items.count - visible) more").font(.caption.bold()).foregroundStyle(theme.accent)
+                }
+                Spacer(minLength: 0)
+                Text(day.ending.dollars).font(.subheadline.weight(.semibold)).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.65)
+                    .foregroundStyle(negative ? Theme.coral : Color.primary)
+            }
+            .padding(7).frame(maxWidth: .infinity).frame(height: height)
+            .background(theme.panel, in: shape)
+            .background(negative ? Theme.coral.opacity(0.12) : Color.clear, in: shape)
+            .overlay(shape.strokeBorder(today ? theme.accent : negative ? Theme.coral : theme.border, lineWidth: today ? 2 : 1))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .help(SpendingFunding.postedDate(day.date) + " · Projected ending " + day.ending.dollars)
+        .accessibilityLabel(Dates.label(day.date) + ", \(items.count) items, projected ending " + day.ending.dollars)
+    }
+
+    private func dayDetails(_ original: CashDay) -> some View {
+        let day = days.first { $0.date == original.date } ?? original
+        let items = day.items.filter { !unpaidOnly || !$0.completed }
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text(SpendingFunding.postedDate(day.date)).font(.title2.bold())
+                Spacer()
+                Button("Done") { openedDay = nil }.keyboardShortcut(.cancelAction)
+            }
+            MetricLine(label: "Projected ending", value: day.ending)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    if items.isEmpty {
+                        Text(unpaidOnly ? "No unpaid items" : "No scheduled items").foregroundStyle(.secondary)
+                    }
+                    ForEach(items) { item in
+                        calendarEntry(MacCalendarRow(date: day.date, payment: item, ending: day.ending))
+                    }
+                }
+            }
+        }
+        .padding(20).frame(minWidth: 460, idealWidth: 540, minHeight: 280, idealHeight: 440)
+        .background(AppBackground())
+        .sheet(item: $dayEditor) { OccurrenceEditor(payment: $0).billsSheetSize() }
+    }
+
     private var calendarLedger: some View {
         let rowsByDate = Dictionary(grouping: rows, by: \.date)
         return ScrollView {
@@ -134,7 +281,11 @@ struct MacCalendarView: View {
                 .accessibilityLabel((item.completed ? "Mark unpaid: " : "Mark paid: ") + item.name)
             }
             Button {
-                selected = row.id
+                if openedDay != nil {
+                    dayEditor = row.payment
+                } else {
+                    selected = row.id
+                }
             } label: {
                 HStack(spacing: 10) {
                     if let item = row.payment {
@@ -152,8 +303,9 @@ struct MacCalendarView: View {
                         .accessibilityHidden(true)
                 }
             }
+            .disabled(openedDay != nil && (store.demo || store.snapshot?.viewOnly != false))
             .buttonStyle(MacLedgerRowStyle(selected: selected == row.id))
-            .accessibilityHint("Shows details for this calendar entry")
+            .accessibilityHint(openedDay == nil ? "Shows details for this calendar entry" : "Edits this occurrence")
         }
     }
     @ViewBuilder private var inspector: some View {
