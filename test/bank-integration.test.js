@@ -84,7 +84,7 @@ test('spending periods use observed transfers and New York weeks without treatin
  const config={configured:true,environment:'sandbox'},cycle=ledger.present(data,config,{period:'cycle'},new Date('2026-12-04T15:00:00Z'));
  assert.equal(cycle.start,'2026-12-01');assert.equal(cycle.funding.amountCents,200000);assert.equal(cycle.totals.postedSpendingCents,5000);assert.equal(cycle.totals.pendingSpendingCents,1000);assert.equal(cycle.categories[0].name,'Groceries');assert.deepEqual(cycle.insights.daily,[{date:'2026-12-02',amountCents:5000}]);assert.equal(cycle.insights.comparison.available,true);assert.equal(cycle.insights.comparison.previousCents,2000);assert.equal(cycle.insights.comparison.differenceCents,3000);
  const week=ledger.present(data,config,{period:'week'},new Date('2026-12-06T02:00:00Z'));assert.equal(week.today,'2026-12-05');assert.equal(week.start,'2026-11-29');
- const noTransfer=ledger.present(fixture(),config,{period:'cycle'},new Date('2026-12-04T15:00:00Z'));assert.equal(noTransfer.funding,null);assert.equal(noTransfer.periodLabel,'This month');assert.equal(noTransfer.insights.comparison.available,false);
+ const noTransfer=ledger.present(fixture(),config,{period:'cycle'},new Date('2026-12-04T15:00:00Z'));assert.equal(noTransfer.funding,null);assert.equal(noTransfer.periodLabel,'Last 14 days');assert.equal(noTransfer.start,'2026-11-21');assert.equal(noTransfer.insights.comparison.available,false);
 });
 test('drilldowns filter the entire ledger before the 500-row limit and match summary semantics',()=>{
  const transactions=Array.from({length:505},(_,i)=>tx('shop-'+i,1,{merchant_name:'Busy store'}));transactions.push(tx('older',9,{date:'2026-12-01',merchant_name:'Quiet store'}),tx('pending',8,{pending:true}),tx('pending-in',-2,{pending:true}),tx('refund',-3),tx('transfer',-2000,{personal_finance_category:{primary:'TRANSFER_IN'}}),tx('unknown',4,{personal_finance_category:{primary:'UNCATEGORIZED'}}));
@@ -251,4 +251,32 @@ test('income classification follows a pending deposit into its posted replacemen
  assert.equal(overview.transactions[0].category, 'Delivery income');
  assert.equal(overview.totals.incomeCents, 8000);
  assert.equal(overview.totals.creditsCents, 0);
+});
+
+test('Spending resets on the posted transfer day and archives older purchases in bounded ranges',()=>{
+ const deposit={personal_finance_category:{primary:'TRANSFER_IN'}};
+ const rows=[
+  tx('old',10,{date:'2026-10-01'}),
+  tx('previous',-2000,{...deposit,date:'2026-11-27'}),
+  tx('before',40,{date:'2026-12-10'}),
+  tx('new',-2000,{...deposit,date:'2026-12-11'}),
+  tx('second',-25,{...deposit,date:'2026-12-11'}),
+  tx('same-day',15,{date:'2026-12-11'}),
+  tx('pending',-50,{...deposit,date:'2026-12-12',pending:true})
+ ];
+ const data=ledger.applySync(fixture(),connection,update(rows),[account],'2026-12-12T15:00:00Z');
+ const config={configured:true,environment:'sandbox'};
+ const cycle=date=>ledger.present(data,config,{period:'cycle'},new Date(date+'T15:00:00Z'));
+ const result=cycle('2026-12-12');
+ assert.equal(result.start,'2026-12-11');
+ assert.equal(result.latestFunding.count,2);
+ assert.equal(result.totals.postedSpendingCents,1500);
+ assert.equal(result.categories[0].amountCents,1500);
+ assert.equal(result.merchants[0].amountCents,1500);
+ assert.deepEqual(result.insights.daily,[{date:'2026-12-11',amountCents:1500}]);
+ assert.deepEqual(result.archive[0],{start:'2026-11-27',end:'2026-12-10'});
+ const older=result.archive.flatMap(range=>ledger.present(data,config,{period:'custom',...range},new Date('2026-12-12T15:00:00Z')).transactions);
+ assert.equal(older.length,3);
+ assert.equal(cycle('2026-12-25').start,'2026-12-12');
+ assert.equal(cycle('2026-12-25').totals.postedSpendingCents,0);
 });
