@@ -195,6 +195,9 @@ struct AppAppearanceStyle: ViewModifier {
     func body(content: Content) -> some View {
         let theme = Theme(palette: palette)
         content
+            #if os(macOS)
+            .formStyle(.grouped)
+            #endif
             .environment(\.theme, theme)
             .tint(theme.accent)
             .preferredColorScheme(appearance.colorScheme)
