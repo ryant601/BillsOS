@@ -395,6 +395,11 @@ struct SourceEditor: View {
     @EnvironmentObject private var store: BillsStore
     @Environment(\.dismiss) private var dismiss
     let row: JSONValue
+    @State private var name: String
+    private var billName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var invalidName: Bool {
+        row["collection"].text == "bills" && (billName.isEmpty || billName.utf16.count > 100 || billName.contains(where: { "|<>".contains($0) }))
+    }
     @State private var amount: String
     @State private var notes: String
     @State private var active: Bool
@@ -409,6 +414,7 @@ struct SourceEditor: View {
     @State private var promoEnd: String
     init(row: JSONValue) {
         self.row = row
+        _name = State(initialValue: row["name"].text)
         _paymentAccount = State(initialValue:row["paymentAccount"].text)
         _billerURL = State(initialValue:row["billerURL"].text)
         _promoEnd = State(initialValue:row["promoEnd"].text)
@@ -424,7 +430,16 @@ struct SourceEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section(row["name"].text) {
+                Section(row["collection"].text == "bills" ? "Bill details" : row["name"].text) {
+                    if row["collection"].text == "bills" {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("Bill name").font(.caption).foregroundStyle(.secondary)
+                            TextField("Bill name", text: $name).labelsHidden().sparedayEntryField()
+                            if invalidName {
+                                Text("Enter a name of 1–100 characters without |, < or >.").font(.caption).foregroundStyle(Theme.coral)
+                            }
+                        }
+                    }
                     MoneyField(title:"Amount ($)",value:$amount)
                     if row["collection"].text != "oneTimeEvents" { Toggle("Active",isOn:$active) }
                     if row["collection"].text == "bills" {
@@ -448,7 +463,7 @@ struct SourceEditor: View {
                 }
             }.navigationTitle("Edit schedule").billsTitleStyle()
             .environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
-            .saveCancelEditor(disabled:store.saving != nil) {
+            .saveCancelEditor(disabled:invalidName || store.saving != nil) {
                 guard let calendar = store.snapshot, !calendar.viewOnly else { return }
                 let workspace = try await store.json("api/mobile/workspace")
                 let current = workspace["sources"].list.first { $0["id"] == row["id"] && $0["collection"] == row["collection"] }
@@ -456,7 +471,7 @@ struct SourceEditor: View {
                     throw APIError.message("This schedule changed elsewhere. Reopen it to review the latest details.")
                 }
                 do {
-                    try await store.mutate("source",values:["revision":calendar.revision,"sourceVersion":calendar.sourceVersion.map { $0 as Any } ?? NSNull(),"collection":row["collection"].text,"id":row["id"].text,"amount":Double(amount) ?? -1,"notes":notes,"active":active,"dueDay":dueDay,"date":Dates.iso(date),"startDate":Dates.iso(date),"schedule":schedule,"payMethod":payMethod,"startMonth":start,"endMonth":end,"paymentAccount":paymentAccount,"billerURL":billerURL,"promoEnd":promoEnd])
+                    try await store.mutate("source",values:["revision":calendar.revision,"sourceVersion":calendar.sourceVersion.map { $0 as Any } ?? NSNull(),"collection":row["collection"].text,"id":row["id"].text,"name":billName,"amount":Double(amount) ?? -1,"notes":notes,"active":active,"dueDay":dueDay,"date":Dates.iso(date),"startDate":Dates.iso(date),"schedule":schedule,"payMethod":payMethod,"startMonth":start,"endMonth":end,"paymentAccount":paymentAccount,"billerURL":billerURL,"promoEnd":promoEnd])
                     dismiss()
                 } catch APIError.conflict {
                     await store.refresh()
