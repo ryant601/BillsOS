@@ -55,7 +55,7 @@ private struct SaveCancelEditor: ViewModifier {
                         .background(.regularMaterial)
                 }
             }
-            .safeAreaInset(edge:.top,spacing:0) {
+            .safeAreaInset(edge:.bottom,spacing:0) {
                 if inline {
                     HStack {
                         Spacer()
@@ -180,6 +180,34 @@ struct CashChart: View {
         }
     }
 }
+struct EditorPage<Content: View>: View {
+    let title: String
+    let icon: String
+    @ViewBuilder let content: Content
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        #if os(macOS)
+        VStack(alignment: .leading, spacing: 0) {
+            Label {
+                Text(title).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: icon).foregroundStyle(theme.accent)
+                    .frame(width: 32, height: 32)
+                    .background(theme.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 10))
+            }
+            .padding(.horizontal, 20).padding(.vertical, 14)
+            Divider()
+            content.formStyle(.grouped).scrollContentBackground(.hidden)
+        }
+        .background(AppBackground())
+        .tint(theme.accent)
+        #else
+        NavigationStack { content.navigationTitle(title).billsTitleStyle() }
+        #endif
+    }
+}
+
 struct OccurrenceEditor: View {
     private struct Draft {
         let id: String
@@ -213,7 +241,10 @@ struct OccurrenceEditor: View {
     @State private var secondAmount = ""
     @State private var secondDate = Date()
 
-    init(payment: Payment) {
+    private let close: (() -> Void)?
+
+    init(payment: Payment, close: (() -> Void)? = nil) {
+        self.close = close
         self.payment = payment
         _amount = State(initialValue:String(abs(payment.amount)))
         _date = State(initialValue:Dates.date(payment.date ?? String(payment.id.prefix(10))))
@@ -242,15 +273,35 @@ struct OccurrenceEditor: View {
         guard let second = Double(secondAmount), second.isFinite, first > 0, second > 0 else { return false }
         return abs(first + second - abs(payment.amount)) < 0.00001
     }
-    private var actionsInContent: Bool {
-        #if os(macOS)
-        true
-        #else
-        false
-        #endif
-    }
-
     var body: some View {
+        #if os(macOS)
+        EditorPage(title: payment.name, icon: "pencil") {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Edit this occurrence only").font(.subheadline).foregroundStyle(.secondary)
+                    paymentFields(title: split ? "First payment" : "Amount", value: $amount, day: $date)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Notes").font(.headline)
+                        TextField("Optional", text: $notes, axis: .vertical)
+                            .labelsHidden().sparedayEntryField().lineLimit(2...5)
+                    }
+                    if payment.amount < 0 && !payment.completed {
+                        Toggle("Split this payment", isOn: $split).toggleStyle(.switch)
+                    }
+                    if split {
+                        paymentFields(title: "Second payment", value: $secondAmount, day: $secondDate)
+                        Text("The two payments must total \(abs(payment.amount).dollars).").font(.footnote)
+                    }
+                    if originalItemChanged {
+                        Text("This occurrence changed elsewhere. Reopen it to review the latest details.").foregroundStyle(Theme.coral)
+                    }
+                }
+                .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .environment(\.timeZone, Dates.timeZone)
+            .saveCancelEditor(disabled: draft == nil || store.saving != nil, inline: true, cancel: close, save: save)
+        }
+        #else
         NavigationStack {
             Form {
                 Section(payment.name) {
@@ -270,10 +321,22 @@ struct OccurrenceEditor: View {
                 }
             }
             .navigationTitle("Edit item").billsTitleStyle()
-            .environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
-            .saveCancelEditor(disabled:draft == nil || store.saving != nil,inline:actionsInContent,save:save)
+            .environment(\.timeZone, Dates.timeZone)
+            .saveCancelEditor(disabled: draft == nil || store.saving != nil, save: save)
+        }
+        #endif
+    }
+
+    #if os(macOS)
+    private func paymentFields(title: String, value: Binding<String>, day: Binding<Date>) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title + " ($)").font(.headline)
+            MoneyField(title: title, value: value).labelsHidden().monospacedDigit()
+            DatePicker("Payment date", selection: day, displayedComponents: .date)
+                .datePickerStyle(.compact).controlSize(.large)
         }
     }
+    #endif
 
     @MainActor private func save() async throws {
         guard let draft else { return }
@@ -289,7 +352,7 @@ struct OccurrenceEditor: View {
             }
             try await commit(latest)
         }
-        dismiss()
+        if let close { close() } else { dismiss() }
     }
 
     @MainActor private func commit(_ draft: Draft) async throws {
