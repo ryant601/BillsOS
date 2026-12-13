@@ -89,6 +89,13 @@ struct MacCalendarView: View {
 
     private var calendarContent: some View {
             VStack(spacing:0) {
+                HStack(alignment: .top, spacing: 12) {
+                    if canViewBank { accountSummary }
+                    if let low = days.min(by: { $0.ending < $1.ending }) {
+                        forecast(low: low)
+                    }
+                }
+                .padding(.horizontal, 20).padding(.top, 8)
                 HStack(spacing:12) {
                     monthButton(offset:-1, label:"Previous month", icon:"chevron.left")
                     if months.contains(month) {
@@ -98,13 +105,6 @@ struct MacCalendarView: View {
                     }
                     monthButton(offset:1, label:"Next month", icon:"chevron.right")
                     if gridMode && search.isEmpty {
-                        if canViewBank {
-                            Button { showBank.toggle() } label: {
-                                Label("Bills account", systemImage: "building.columns").labelStyle(.iconOnly)
-                            }
-                            .help("Bills account")
-                            .popover(isPresented: $showBank) { billsAccountCard.frame(width: 340).padding() }
-                        }
                         Text("Projected endings").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
@@ -118,9 +118,6 @@ struct MacCalendarView: View {
                 if gridMode && search.isEmpty && !month.isEmpty {
                     monthGrid
                 } else {
-                    if let low = days.min(by: { $0.ending < $1.ending }) {
-                        forecast(low:low).padding([.horizontal,.bottom],12)
-                    }
                     if !search.isEmpty { Text("Search results across all forecast months").font(.caption).foregroundStyle(.secondary).padding(8) }
                     GeometryReader { area in
                         if area.size.width >= 1000 {
@@ -128,7 +125,7 @@ struct MacCalendarView: View {
                         } else {
                             VSplitView {
                                 calendarLedger.frame(minHeight:140)
-                                if selection != nil || canViewBank { inspector.frame(minHeight:120,idealHeight:220,maxHeight:360) }
+                                if selection != nil { inspector.frame(minHeight:120,idealHeight:220,maxHeight:360) }
                             }
                         }
                     }
@@ -359,7 +356,6 @@ struct MacCalendarView: View {
                 } else {
                     Text("Select a calendar row to see its details.").foregroundStyle(.secondary)
                 }
-                if canViewBank { billsAccountCard }
             }.padding(22).frame(maxWidth:.infinity,alignment:.leading)
         }
     }
@@ -373,12 +369,51 @@ struct MacCalendarView: View {
         }.disabled(destination == nil)
     }
 
+    private var accountSummary: some View {
+        let current = billsAccount["currentCents"]
+        let amount = current == .null ? billsAccount["availableCents"] : current
+        return Button { showBank.toggle() } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Image(systemName: "building.columns").foregroundStyle(theme.accent)
+                    Text("Bills ••••6189").font(.headline)
+                    Spacer(minLength: 2)
+                    if loadingBank { ProgressView().controlSize(.mini) }
+                    Image(systemName: "chevron.down").font(.caption).foregroundStyle(.secondary)
+                }
+                if amount != .null {
+                    Text(current == .null ? "Available balance" : "Current balance")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text((amount.number / 100).dollars)
+                        .font(.title3.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                        .foregroundStyle(amount.number < 0 ? Theme.coral : theme.accent)
+                } else {
+                    Text(loadingBank ? "Loading balance…" : "Balance unavailable").font(.subheadline)
+                }
+                Group {
+                    if bankConnection["status"].text == "reconnect_required" { Text("Reconnect in Spending") }
+                    else if bankError != nil || bankConnection["status"].text == "refresh_failed" { Text("Refresh failed · Details") }
+                    else if let date = Dates.timestamp(billsAccount["retrievedAt"].text) {
+                        Text(date.formatted(date: .abbreviated, time: .shortened))
+                    } else { Text("Account details") }
+                }.font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(width: 166, alignment: .leading).padding(12)
+            .background(theme.panel, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.accent.opacity(0.32)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("View recent activity or sync the bills account")
+        .popover(isPresented: $showBank) { billsAccountCard.frame(width: 350).padding(10) }
+    }
+
     private func forecast(low: CashDay) -> some View {
         VStack(alignment:.leading,spacing:8) {
             HStack(spacing:16) {
                 VStack(alignment:.leading,spacing:3) {
                     Text("Cash outlook").font(.headline)
-                    Text("Month’s lowest projected balance").font(.caption).foregroundStyle(.secondary)
+                    Text("Lowest projected balance").font(.caption).foregroundStyle(.secondary)
                     Text(low.ending.dollars).font(.title3.bold()).monospacedDigit()
                         .foregroundStyle(low.ending < 0 ? Theme.coral : .primary)
                     Text(Dates.label(low.date)).font(.caption).foregroundStyle(.secondary)
@@ -402,7 +437,8 @@ struct MacCalendarView: View {
                     forecastExpanded.toggle()
                 } label: {
                     Label(forecastExpanded ? "Collapse" : "Expand",systemImage:forecastExpanded ? "chevron.up" : "chevron.down")
-                }.buttonStyle(.borderless)
+                }.buttonStyle(.borderless).labelStyle(.iconOnly)
+                .help(forecastExpanded ? "Collapse cash outlook" : "Expand cash outlook")
             }
             if forecastExpanded {
                 if let last = days.last { MetricLine(label:"Month-end forecast",value:last.ending) }
