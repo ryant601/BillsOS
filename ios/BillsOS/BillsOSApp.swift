@@ -71,6 +71,14 @@ struct LoginView: View {
     @EnvironmentObject private var store: BillsStore
     @State private var username = ""
     @State private var password = ""
+    @State private var remember = false
+    #if os(macOS)
+    @AppStorage("macSavedLogin") private var savedLogin = false
+    @Environment(\.scenePhase) private var phase
+    private var shouldPrompt: Bool {
+        savedLogin && store.offerSavedLogin && !store.loading && !store.readingLogin && phase == .active
+    }
+    #endif
     var body: some View {
         ZStack {
             AppBackground()
@@ -81,10 +89,25 @@ struct LoginView: View {
                     Text("See what’s due and what’s left.").font(.title3).foregroundStyle(.secondary)
                     Panel {
                         Text("Sign in").font(.title2.bold())
+                        #if os(macOS)
+                        if savedLogin {
+                            Button("Sign in with Touch ID or Mac password", systemImage: "touchid") {
+                                Task { await store.signInWithMac() }
+                            }.buttonStyle(.borderedProminent).controlSize(.large)
+                            ForgetMacLogin()
+                            Divider()
+                            Text("Or sign in with your Spareday account").font(.subheadline)
+                        }
+                        #endif
                         TextField("Username",text:$username).sparedayEntryField().textContentType(.username).billsCapitalization(.never).autocorrectionDisabled()
                         SecureField("Password",text:$password).sparedayEntryField().textContentType(.password)
+                        #if os(macOS)
+                        Toggle(savedLogin ? "Replace saved login" : "Save login with Touch ID", isOn: $remember)
+                        Text(remember ? "Saves your Spareday login in Keychain on this Mac and turns on App Lock. Use Touch ID or your Mac password." : savedLogin ? "Signing in manually will forget the saved login." : "You can also use your Mac password with Touch ID sign-in.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        #endif
                         if let error = store.error { Text(error).foregroundStyle(Theme.coral).accessibilityLabel("Error: \(error)") }
-                        Button { Task { await store.login(username:username,password:password); password = "" } } label: {
+                        Button { Task { let secret = password; password = ""; await store.login(username:username,password:secret,remember:remember) } } label: {
                             HStack { Spacer(); if store.loading { ProgressView() } else { Text("Continue").bold() }; Spacer() }.padding(8)
                         }.buttonStyle(.borderedProminent).disabled(store.loading || username.isEmpty || password.isEmpty)
                     }
@@ -94,6 +117,14 @@ struct LoginView: View {
                 }.padding(28).padding(.top,40)
             }
         }
+        #if os(macOS)
+        .disabled(store.readingLogin || store.loading)
+        .task(id: shouldPrompt) {
+            guard shouldPrompt else { return }
+            // The prompt itself deactivates the window. Let it finish independently.
+            Task { await store.signInWithMac() }
+        }
+        #endif
     }
 }
 #if os(iOS)
