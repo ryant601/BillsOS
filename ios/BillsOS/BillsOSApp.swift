@@ -417,6 +417,13 @@ struct AddItemForm: View {
         guard !clean.isEmpty, clean.count <= 100, notes.count <= 1000, let value, value > 0, value <= 1_000_000 else { return false }
         return abs(value * 100 - (value * 100).rounded()) < 0.00001
     }
+    private var usesFooter: Bool {
+        #if os(macOS)
+        true
+        #else
+        false
+        #endif
+    }
     private var dateString: String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier:"en_US_POSIX")
@@ -426,7 +433,7 @@ struct AddItemForm: View {
         return formatter.string(from:date)
     }
     var body: some View {
-        NavigationStack {
+        EditorPage(title: kind.title, icon: kind == .bill ? "calendar.badge.plus" : "plus.circle") {
             Form {
                 Section("Details") {
                     TextField(kind == .bill ? "Bill name" : "Expense name",text:$name).sparedayEntryField()
@@ -451,9 +458,7 @@ struct AddItemForm: View {
                     Text("Adds this item to the shared Spareday forecast. No money is sent. Dates are in New York time; the current forecast runs through December 2027.").font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle(kind.title)
-            .billsTitleStyle()
-            .saveCancelEditor(disabled:!valid || store.saving != nil) {
+            .saveCancelEditor(disabled:!valid || store.saving != nil, inline: usesFooter) {
                 let input = NewItemInput(requestId:requestId,kind:kind.rawValue,name:name,amount:value ?? 0,date:dateString,category:category,payMethod:payMethod,notes:notes)
                 try await store.addItem(input)
                 dismiss()
