@@ -1,17 +1,14 @@
 import SwiftUI
 import Charts
 
-private enum SpendingPeriod: String, CaseIterable, Identifiable {
-    case cycle, week, month, custom
-    var id: String { rawValue }
-    var title: String { switch self { case .cycle: return "Since transfer"; case .week: return "Week"; case .month: return "Month"; case .custom: return "Dates" } }
-}
 struct SpendingDrill: Identifiable {
     let id = UUID()
     let title: String
     var filter = "all"
     var category = ""
     var merchant = ""
+    var archiveStart: String?
+    var archiveEnd: String?
 }
 private func spendingQuery(period: String,start: String,end: String,filter: String = "all",category: String = "",merchant: String = "",search: String = "",account: String = "") -> String {
     var parts = URLComponents()
@@ -39,9 +36,6 @@ struct SpendingView: View {
     @Environment(\.theme) private var theme
     @EnvironmentObject private var store: BillsStore
     @Environment(\.scenePhase) private var phase
-    @AppStorage("spending-period") private var period = SpendingPeriod.cycle.rawValue
-    @AppStorage("spending-custom-start") private var customStart = String(Dates.today.prefix(7))+"-01"
-    @AppStorage("spending-custom-end") private var customEnd = Dates.today
     @AppStorage("spending-cushion") private var cushion = 0.0
     @State private var data: JSONValue = .null
     @State private var busy = false
@@ -69,9 +63,7 @@ struct SpendingView: View {
     private var owner: Bool { store.snapshot?.viewOnly == false && !store.demo }
     private var account: JSONValue { data["accounts"].list.first { $0["id"] == data["selectedAccountId"] } ?? .null }
     private var connection: JSONValue { data["connections"].list.first { $0["id"] == account["connectionId"] } ?? .null }
-    private var start: Date { Dates.date(customStart) }
-    private var end: Date { Dates.date(customEnd) }
-    private var query: String { spendingQuery(period:period,start:customStart,end:customEnd) }
+    private var query: String { "?period=cycle" }
     private func nextFunding(at now: Date) -> SpendingFunding? {
         SpendingFunding.next(in: store.snapshot?.days ?? [], after: Dates.iso(now))
     }
@@ -97,7 +89,6 @@ struct SpendingView: View {
                                 macDashboard(width: viewport.size.width - 40)
                                 #else
                                 balanceCard
-                                periodPicker
                                 summaryCard
                                 if data["transactionCount"].number > 0 {
                                     if !data["categories"].list.isEmpty { categoriesCard }
@@ -123,7 +114,6 @@ struct SpendingView: View {
         .onChange(of:store.spendingSyncInProgress) { _, syncing in
             if !syncing { Task { await resumeConnection() } }
         }
-        .onChange(of:period) { _, _ in Task { await reload() } }
         .sheet(isPresented:$bankSettings) { settingsSheet.billsSheetSize() }
         .sheet(isPresented:$showGuide) { guideSheet.billsSheetSize() }
         .sheet(item:$selected) { SpendingTransactionEditor(value:$0.value,data:data,start:data["start"].text,end:data["end"].text) { _ in await reload() }.billsSheetSize() }
@@ -131,7 +121,7 @@ struct SpendingView: View {
         .onChange(of:activity.editRevision) { _, _ in Task { await reload() } }
         #else
         .sheet(item:$drill,onDismiss:{ Task { await reload() } }) { request in
-            SpendingActivityView(request:request,accountId:account["id"].text,start:data["start"].text,end:data["end"].text)
+            SpendingActivityView(request:request,accountId:account["id"].text,start:request.archiveStart ?? data["start"].text,end:request.archiveEnd ?? data["end"].text)
         }
         #endif
     }
@@ -143,8 +133,6 @@ struct SpendingView: View {
         let hasMerchants = !data["merchants"].list.isEmpty
 
         return VStack(alignment: .leading, spacing: dashboardSpacing) {
-            periodPicker
-                .frame(maxWidth: .infinity, alignment: .leading)
 
             LazyVGrid(columns: width >= 820 ? [column, column] : [column], alignment: .leading, spacing: dashboardSpacing) {
                 balanceCard
@@ -176,7 +164,7 @@ struct SpendingView: View {
 
     private func showActivity(_ drill: SpendingDrill) {
         #if os(macOS)
-        activity.request = .init(drill:drill,accountId:account["id"].text,start:data["start"].text,end:data["end"].text)
+        activity.request = .init(drill:drill,accountId:account["id"].text,start:drill.archiveStart ?? data["start"].text,end:drill.archiveEnd ?? data["end"].text)
         openWindow(id:MacSpendingActivity.windowID)
         #else
         self.drill = drill
@@ -294,37 +282,6 @@ struct SpendingView: View {
         .overlay(RoundedRectangle(cornerRadius:18).stroke(theme.accent.opacity(0.25)))
         .accessibilityElement(children:.combine)
     }
-    private var periodPicker: some View {
-        let choices = Picker("Spending period", selection: $period) {
-            ForEach(SpendingPeriod.allCases) { Text($0.title).tag($0.rawValue) }
-        }.disabled(busy || loading)
-        let from = DatePicker("From", selection: Binding(get: { start }, set: { customStart = Dates.iso($0) }), displayedComponents: .date)
-        let through = DatePicker("Through", selection: Binding(get: { end }, set: { customEnd = Dates.iso($0) }), displayedComponents: .date)
-        let apply = Button("Apply") { Task { await reload() } }.disabled(busy || start > end)
-        return VStack(alignment: .leading, spacing: SparedayLayout.gap) {
-            #if os(macOS)
-            choices.pickerStyle(.segmented)
-            #else
-            choices.pickerStyle(.menu)
-            #endif
-            if period == "custom" {
-                ViewThatFits(in: .horizontal) {
-                    HStack {
-                        from.labelsHidden().fixedSize()
-                        Text("to").foregroundStyle(.secondary)
-                        through.labelsHidden().fixedSize()
-                        Spacer()
-                        apply.fixedSize()
-                    }
-                    VStack(alignment: .leading, spacing: SparedayLayout.compact) {
-                        from
-                        through
-                        apply
-                    }
-                }.environment(\.timeZone, Dates.timeZone)
-            }
-        }
-    }
     private var summaryCard: some View {
         Panel {
             HStack(alignment:.firstTextBaseline) {
@@ -339,11 +296,6 @@ struct SpendingView: View {
                     HStack { Text(dollars(data["totals"]["postedSpendingCents"]).dollars).font(.system(size:34,weight:.bold,design:.rounded)).minimumScaleFactor(0.6).lineLimit(1); Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary) }
                 }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
             }.buttonStyle(.plain)
-            if data["insights"]["comparison"]["available"].flag {
-                let difference = dollars(data["insights"]["comparison"]["differenceCents"])
-                Label(abs(difference).dollars+(difference > 0 ? " more" : difference < 0 ? " less" : " change")+" than the previous period",systemImage:difference > 0 ? "arrow.up.right" : "arrow.down.right").font(.caption).foregroundStyle(difference > 0 ? Theme.coral : Theme.positive)
-                Text("Compared with "+Dates.label(data["insights"]["comparison"]["previousStart"].text)+" – "+Dates.label(data["insights"]["comparison"]["previousEnd"].text)).font(.caption2).foregroundStyle(.secondary)
-            }
             HStack(spacing:12) {
                 smallMetric("Pending purchases",value:dollars(data["totals"]["pendingSpendingCents"]),icon:"clock",filter:"pending")
                 smallMetric("Credits & refunds",value:dollars(data["totals"]["creditsCents"]),icon:"arrow.uturn.backward",filter:"credits")
@@ -362,11 +314,19 @@ struct SpendingView: View {
                     }.font(.subheadline)
                 }.buttonStyle(.plain)
             }
-            if period == "cycle" {
-                if data["funding"] != .null {
-                    Text("Latest posted transfer in: "+dollars(data["funding"]["amountCents"]).dollars+" on "+Dates.label(data["funding"]["date"].text)).font(.caption).foregroundStyle(.secondary)
-                    Text("Uses the transfer’s full date. Choose Dates if this wasn’t your regular funding.").font(.caption2).foregroundStyle(.secondary)
-                } else { Text("No posted transfer in was found. Showing this month instead.").font(.caption).foregroundStyle(.secondary) }
+            let archive = data["archive"].list
+            if !archive.isEmpty {
+                Menu {
+                    ForEach(archive.indices, id: \.self) { index in
+                        let from = archive[index]["start"].text
+                        let through = archive[index]["end"].text
+                        Button(Dates.label(from) + " – " + Dates.label(through)) {
+                            showActivity(SpendingDrill(title: "Spending archive", archiveStart: from, archiveEnd: through))
+                        }
+                    }
+                } label: {
+                    Label("Spending archive", systemImage: "archivebox")
+                }
             }
             if data["insights"]["reviewCount"].number > 0 {
                 Button { showActivity(SpendingDrill(title:"Needs a category",filter:"review")) } label: { Label("\(Int(data["insights"]["reviewCount"].number)) items need a category",systemImage:"tag.circle").font(.footnote) }
@@ -433,7 +393,7 @@ struct SpendingView: View {
         }
     }
     private var emptyActivity: some View {
-        Panel { Image(systemName:"sparkles").font(.title).foregroundStyle(theme.accent); Text("Room for a fresh view").font(.headline); Text("No purchases in this window yet. Try another period or sync to check for new activity.").font(.subheadline).foregroundStyle(.secondary) }
+        Panel { Image(systemName:"sparkles").font(.title).foregroundStyle(theme.accent); Text("Room for a fresh view").font(.headline); Text("No activity in this cycle yet. Sync to check for new transactions.").font(.subheadline).foregroundStyle(.secondary) }
     }
     private var settingsSheet: some View {
         NavigationStack {
@@ -493,7 +453,7 @@ struct SpendingView: View {
                     if c["updateStatus"].text == "NOT_READY" { Text("Initial transaction history is still being prepared. Sync again in a moment.").font(.caption) }
                     if !c["lastError"].text.isEmpty { Text(c["lastError"].text).foregroundStyle(Theme.coral) }
                     if c["status"].text != "disconnected" {
-                        Button("Sync bank activity",systemImage:"arrow.clockwise") { Task { await perform { data = try await store.json("api/bank/sync",body:["connectionId":c["id"].text,"start":Dates.iso(start),"end":Dates.iso(end)]) } } }.disabled(busy || !data["configured"].flag)
+                        Button("Sync bank activity",systemImage:"arrow.clockwise") { Task { await perform { _ = try await store.json("api/bank/sync",body:["connectionId":c["id"].text]); await reload() } } }.disabled(busy || !data["configured"].flag)
                         Button("Reconnect",systemImage:"link") { Task { await connect(c["id"].text) } }.disabled(busy || !data["configured"].flag)
                         Button("Disconnect bank",role:.destructive) { disconnect = SourceSelection(value:c) }.disabled(busy)
                     }
@@ -505,7 +465,7 @@ struct SpendingView: View {
         Section("Spending account") {
             ForEach(data["accounts"].list.indices,id:\.self) { i in
                 let a = data["accounts"].list[i]
-                Button { Task { await perform { data = try await store.json("api/bank/select",body:["accountId":a["id"].text,"revision":data["revision"].number]); await reload() } } } label: {
+                Button { Task { await perform { _ = try await store.json("api/bank/select",body:["accountId":a["id"].text,"revision":data["revision"].number]); await reload() } } } label: {
                     HStack { VStack(alignment:.leading) { Text(a["name"].text); Text("••••\(a["mask"].text) · \(a["institution"].text)").font(.caption).foregroundStyle(.secondary) }; Spacer(); if a["id"] == data["selectedAccountId"] { Image(systemName:"checkmark.circle.fill").foregroundStyle(theme.accent) } }
                 }.disabled(busy || !a["authorized"].flag)
             }
