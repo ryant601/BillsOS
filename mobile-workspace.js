@@ -37,7 +37,15 @@ function editOccurrence(data,input,legacy={}){
  const row=rowFor(data,input.id),s=calendarState(data,legacy),date=validDate(input.date),amount=money(input.amount,true),notes=String(input.notes||'').trim();
  if(notes.length>1000)throw Error('Keep notes under 1,000 characters.');
  const now=new Date().toISOString(),key=row.originalKey;
- const patch={...s,dateAdjustments:{...s.dateAdjustments,[key]:{date,originalDate:key.slice(0,10),status:'moved',updatedAt:now}},amountAdjustments:{...s.amountAdjustments,[key]:{amount,updatedAt:now}},notesAdjustments:{...s.notesAdjustments,[key]:{notes,updatedAt:now}}};
+ const moving=date!==row.iso;
+ if(moving && (data.income||[]).some(i=>i.id===row.sourceId)){
+  const target=projection(data).find(day=>day.date===date);
+  if(target?.items.some(item=>item.sourceId===row.sourceId && item.originalKey!==key))
+   throw Error(row.name+' is already scheduled on '+date+'. Choose a different date.');
+  if(input.moveFrom!==row.iso)throw Error('Confirm the paycheck date change in the updated app before saving.');
+ }
+ const patch={...s,amountAdjustments:{...s.amountAdjustments,[key]:{amount,updatedAt:now}},notesAdjustments:{...s.notesAdjustments,[key]:{notes,updatedAt:now}}};
+ if(moving)patch.dateAdjustments={...s.dateAdjustments,[key]:{date,originalDate:key.slice(0,10),status:'moved',updatedAt:now}};
  let next=applyCalendarStatePatch(data,{baseRevision:s.revision,calendarState:patch});
  if(input.split){
   if(row.amount>=0||s.completed[key])throw Error('Only unpaid outflows can be split.');
@@ -145,7 +153,11 @@ function register(app,{readBills,readCompleted,writeBills,currentDate=today}){
  route('workspace',(data,legacy,_,req)=>({...workspace(data,legacy,currentDate()),viewOnly:req.billsosSession.role!=='owner'}),true);
  route('suggestions',(data,_,__,req)=>({choices:suggestions(data,currentDate(),Math.min(2000,Math.max(0,(req.query.floor==null?950:Number(req.query.floor)))))}),true);
  route('occurrence-preview',(data,legacy,input)=>occurrencePreview(data,legacy,input,currentDate()));
- route('occurrence',(data,legacy,input)=>{if(input.fingerprint!==fingerprint(data))throw Error('Preview the current calendar impact again before saving.');return save(data,editOccurrence(data,input,legacy),'Edited '+rowFor(data,input.id).name,legacy);});
+ route('occurrence',(data,legacy,input)=>{if(input.fingerprint!==fingerprint(data))throw Error('Preview the current calendar impact again before saving.');const row=rowFor(data,input.id);
+  const next=editOccurrence(data,input,legacy);
+  const dollars=value=>Math.abs(value).toLocaleString('en-US',{style:'currency',currency:'USD'});
+  const label='Edited '+row.name+' · '+row.iso+' '+dollars(row.amount)+' → '+input.date+' '+dollars(input.amount);
+  return save(data,next,label,legacy);});
  route('source',(data,legacy,input)=>save(data,editSource(data,input,legacy),'Updated '+((data[input.collection]||[]).find(r=>r.id===input.id)?.name||'schedule'),legacy));
  route('income',(data,legacy,input)=>{const name=String(input.name||'').trim(),requestId=String(input.requestId||'');if(!name||name.length>100||!/^[a-f0-9-]{36}$/i.test(requestId))throw Error('Enter an income name.');const date=validDate(input.date),amount=money(input.amount),id='mobile-income-'+requestId;const old=(data.oneTimeEvents||[]).find(r=>r.id===id);if(old){if(old.name!==name||old.date!==date||old.amount!==amount)throw Error('This submission already has different saved details.');return {...snapshot(data,legacy),viewOnly:false};}return save(data,{...data,oneTimeEvents:[...(data.oneTimeEvents||[]),{id,name,date,amount,type:'income',category:'Income',notes:String(input.notes||'').slice(0,1000)}]},'Added '+name,legacy);});
  route('floor',(data,legacy,input)=>{const value=Number(input.floor);if(!Number.isFinite(value)||value<0||value>2000)throw Error('Choose a cushion from $0–$2,000.');return save(data,applyCalendarStatePatch(data,{baseRevision:input.revision,calendarState:{...calendarState(data,legacy),recommendationPreferences:{...calendarState(data,legacy).recommendationPreferences,mobileFloor:{value,updatedAt:new Date().toISOString()}}}}),'Changed cash cushion',legacy);});

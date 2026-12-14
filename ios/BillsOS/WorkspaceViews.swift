@@ -241,6 +241,21 @@ struct OccurrenceEditor: View {
     @State private var secondAmount = ""
     @State private var secondDate = Date()
 
+    @State private var confirmedMove: String?
+
+    private var changingIncomeDate: Bool {
+        payment.amount >= 0 && Dates.iso(date) != originalDate
+    }
+
+    @ViewBuilder private var moveConfirmation: some View {
+        if changingIncomeDate {
+            Toggle("Move income from \(originalDate) to \(Dates.iso(date))", isOn: Binding(
+                get: { confirmedMove == Dates.iso(date) },
+                set: { confirmedMove = $0 ? Dates.iso(date) : nil }
+            ))
+        }
+    }
+
     private let close: (() -> Void)?
 
     init(payment: Payment, close: (() -> Void)? = nil) {
@@ -252,7 +267,7 @@ struct OccurrenceEditor: View {
     }
 
     private var draft: Draft? {
-        guard let snapshot = store.snapshot, !snapshot.viewOnly, !store.demo, changed, valid else { return nil }
+        guard let snapshot = store.snapshot, !snapshot.viewOnly, !store.demo, changed, valid, !changingIncomeDate || confirmedMove == Dates.iso(date) else { return nil }
         return Draft(id:payment.id,date:Dates.iso(date),amount:amount,notes:notes,
                      secondAmount:split ? secondAmount : nil,secondDate:split ? Dates.iso(secondDate) : nil,
                      revision:snapshot.revision,sourceVersion:snapshot.sourceVersion)
@@ -280,6 +295,7 @@ struct OccurrenceEditor: View {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("Edit this occurrence only").font(.subheadline).foregroundStyle(.secondary)
                     paymentFields(title: split ? "First payment" : "Amount", value: $amount, day: $date)
+                    moveConfirmation
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Notes").font(.headline)
                         TextField("Optional", text: $notes, axis: .vertical)
@@ -307,6 +323,7 @@ struct OccurrenceEditor: View {
                 Section(payment.name) {
                     MoneyField(title:split ? "First payment ($)" : "Amount ($)",value:$amount)
                     DatePicker("Payment date",selection:$date,displayedComponents:.date)
+                    moveConfirmation
                     TextField("Notes",text:$notes,axis:.vertical).sparedayEntryField()
                     if payment.amount < 0 && !payment.completed { Toggle("Split this payment",isOn:$split) }
                     if split {
@@ -357,6 +374,7 @@ struct OccurrenceEditor: View {
 
     @MainActor private func commit(_ draft: Draft) async throws {
         var values = draft.payload
+        if draft.date != originalDate && confirmedMove == draft.date { values["moveFrom"] = originalDate }
         let result = try await store.json("api/mobile/occurrence-preview",body:values)
         let fingerprint = result["fingerprint"].text
         guard !fingerprint.isEmpty else { throw APIError.message("Could not verify the calendar revision. Select Save to try again.") }

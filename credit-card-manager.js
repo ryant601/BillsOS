@@ -10,6 +10,8 @@ const validDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(
 function state(data) { try { const rules = JSON.parse((data.oneTimeEvents || []).find(x => x.id === '__billsos_system_rules__')?.notes || '{}'); return rules.calendarState || rules; } catch (_) { throw new Error('Calendar settings could not be read'); } }
 function matching(map, key) {
   if (map?.[key]) return map[key];
+  // Monthly fallback would copy an edit onto every payday in the month.
+  if (Number(key.split("|").at(-1)) >= 0) return undefined;
   const identity = k => { const p = k.split('|'); return p.slice(1, -1).join('|') + '|' + Number(p.at(-1)); };
   const keys = Object.keys(map || {}).filter(k => identity(k) === identity(key) && String(map[k].originalDate || k).slice(0, 7) === key.slice(0, 7));
   keys.sort((a, b) => (Date.parse(map[b].updatedAt) || 0) - (Date.parse(map[a].updatedAt) || 0));

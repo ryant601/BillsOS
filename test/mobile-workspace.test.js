@@ -118,3 +118,19 @@ test('renaming a bill keeps its identity, payment history and occurrence overrid
  assert.equal(snapshot(paid).days.find(day=>day.date==='2026-12-11').items[0].completed,true);
  for(const name of ['  ','a|b','x'.repeat(101)])assert.throws(()=>api.editSource(fixture(),{collection:'bills',id:'card',name,amount:100,dueDay:10}),/bill name/);
 });
+
+test('editing the second biweekly paycheck preserves earlier deposits and balances',()=>{
+ const data=fixture();
+ data.income[0].startDate='2026-12-11';
+ data.income[0].amount=3761;
+ const before=snapshot(data).days;
+ const input={id:'2026-12-25|Salary|3761',date:'2026-12-25',amount:4260};
+ const next=api.editOccurrence(data,input), after=snapshot(next).days;
+ const prior=days=>days.filter(d=>d.date<'2026-12-25');
+ assert.ok(JSON.stringify(prior(before))===JSON.stringify(prior(after)),'prior days changed');
+ const checks=after.find(d=>d.date===input.date).items.filter(i=>i.name==='Salary');
+ assert.deepEqual(checks.map(i=>i.amount),[4260]);
+ assert.equal(calendarState(next).dateAdjustments[input.id],undefined);
+ assert.throws(()=>api.editOccurrence(data,{...input,date:'2026-12-11'}),/already/);
+ assert.throws(()=>api.editOccurrence(data,{...input,date:'2026-12-10'}),/confirm/i);
+});
