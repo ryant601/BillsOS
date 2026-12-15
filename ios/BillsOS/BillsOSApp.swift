@@ -54,11 +54,20 @@ struct BuildVersionLabel: View {
         let bundle = Bundle.main
         let version = bundle.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "—"
         let build = bundle.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—"
-        let base = "Version \(version) (\(build))"
+        #if os(macOS)
+        let platform = "macOS"
+        #else
+        let platform = "iOS"
+        #endif
+        let base = "Version \(version) · \(platform) build \(build)"
+        #if DEBUG
         guard let url = bundle.url(forResource:"BuildRevision",withExtension:"txt"),
               let contents = try? String(contentsOf:url,encoding:.utf8) else { return base }
         let revision = contents.trimmingCharacters(in:.whitespacesAndNewlines)
         return revision.isEmpty ? base : "\(base) · \(revision)"
+        #else
+        return base
+        #endif
     }()
 
     var body: some View {
