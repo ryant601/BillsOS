@@ -188,6 +188,30 @@ extension View {
     func sparedayEntryField() -> some View { modifier(EntryFieldSurface()) }
 }
 
+extension Font {
+    #if os(macOS)
+    static func spareday(_ size: CGFloat) -> Font {
+        .custom("DMSans-Regular", size: size, relativeTo: .body)
+    }
+    #endif
+
+    static func sparedayHeading(_ style: Font.TextStyle) -> Font {
+        #if os(macOS)
+        let size: CGFloat
+        switch style {
+        case .largeTitle: size = 32
+        case .title: size = 28
+        case .title2: size = 23
+        case .title3: size = 20
+        default: size = 16
+        }
+        return .custom("DMSans-Regular", size: size, relativeTo: style)
+        #else
+        return .system(style, design: .serif, weight: .semibold)
+        #endif
+    }
+}
+
 struct AppAppearanceStyle: ViewModifier {
     @AppStorage(AppAppearance.storageKey) private var appearance = AppAppearance.system
     @AppStorage(AppPalette.storageKey) private var palette = AppPalette.midnight
@@ -196,6 +220,7 @@ struct AppAppearanceStyle: ViewModifier {
         let theme = Theme(palette: palette)
         content
             #if os(macOS)
+            .font(.spareday(14))
             .formStyle(.grouped)
             #endif
             .environment(\.theme, theme)
@@ -308,7 +333,7 @@ struct SparedayBalance: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Projected balance").font(.headline)
             Text(amount.dollars)
-                .font(.system(.largeTitle, design: .serif, weight: .semibold))
+                .font(.sparedayHeading(.largeTitle))
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                 .foregroundStyle(amount < 0 ? Color(rgb: 0xFFB59F) : Color(rgb: 0xFFF7E9))
             Text("As of " + Dates.label(date)).font(.subheadline)

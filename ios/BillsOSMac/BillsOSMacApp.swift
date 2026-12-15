@@ -1,8 +1,20 @@
 import SwiftUI
 import AppKit
+import CoreText
 import UserNotifications
 
 @main struct BillsOSMacApp: App {
+    init() {
+        if let url = Bundle.main.url(forResource: "DMSans-Regular", withExtension: "ttf", subdirectory: "Fonts") {
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        }
+        #if DEBUG
+        if MacPreview.enabled {
+            precondition(NSFont(name: "DMSans-Regular", size: 16) != nil, "Missing bundled DM Sans")
+        }
+        #endif
+    }
+
     @NSApplicationDelegateAdaptor(MacNotificationDelegate.self) private var delegate
     @StateObject private var store = BillsStore()
     @State private var spendingActivity = MacSpendingActivity()
@@ -114,9 +126,9 @@ struct MacWorkspaceView: View {
     @State private var newItem: AddItemKind?
     private func destination(_ item: MacSection) -> some View {
         Label {
-            Text(item.title).font(.body.weight(section == item ? .semibold : .regular)).foregroundStyle(theme.paper)
+            Text(item.title).font(.spareday(15)).foregroundStyle(Color.primary)
         } icon: {
-            Image(systemName: item.icon).foregroundStyle(theme.highlight)
+            Image(systemName: item.icon).foregroundStyle(theme.accent)
         }
         .padding(.vertical, 6).tag(item)
     }
@@ -128,29 +140,28 @@ struct MacWorkspaceView: View {
                     ForEach(MacSection.allCases.filter { $0 != .settings }) { item in
                         destination(item)
                     }
-                } header: { Text("Your household").foregroundStyle(theme.highlight) }
+                } header: { Text("Your household").foregroundStyle(theme.accent) }
                 Section { destination(.settings) }
-                if store.demo { Text("Sample data").font(.caption).foregroundStyle(theme.highlight) }
-                else if store.snapshot?.viewOnly == true { Label("View only",systemImage:"eye").font(.caption).foregroundStyle(theme.highlight) }
+                if store.demo { Text("Sample data").font(.caption).foregroundStyle(theme.accent) }
+                else if store.snapshot?.viewOnly == true { Label("View only",systemImage:"eye").font(.caption).foregroundStyle(theme.accent) }
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
             .safeAreaInset(edge: .top, spacing: 0) {
                 HStack(spacing: 12) {
-                    Image("SparedayMark").resizable().frame(width: 44, height: 44)
+                    Image("SparedayMark").resizable().frame(width: 39, height: 39)
                         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                         .accessibilityHidden(true)
                     Text("Spareday").font(.system(size: 26, weight: .medium, design: .serif))
-                        .foregroundStyle(theme.paper)
+                        .foregroundStyle(theme.accent)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 18).padding(.vertical, 20)
                 .overlay(alignment: .bottom) { Divider().padding(.horizontal, 16) }
             }
-            .background(theme.cover.ignoresSafeArea())
-            .environment(\.colorScheme, .dark)
-            .tint(theme.highlight)
-            .navigationSplitViewColumnWidth(min:220,ideal:240,max:280)
+            .background { AppBackground().overlay(theme.accent.opacity(0.075)).ignoresSafeArea() }
+            .tint(theme.accent)
+            .navigationSplitViewColumnWidth(min:205,ideal:216,max:280)
         } detail: {
             Group {
                 switch section ?? .week {
