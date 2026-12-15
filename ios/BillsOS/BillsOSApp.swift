@@ -238,7 +238,7 @@ struct PaymentRow: View {
                     Button { editing = true } label: { Text(payment.name).font(.body.weight(.medium)).multilineTextAlignment(.leading) }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Edit \(payment.name)")
-                    Text(payment.completed ? "Marked paid" : payment.amount > 0 ? "Expected income" : "Scheduled payment")
+                    Text(payment.isReconciliation ? "Balance adjustment" : payment.completed ? "Marked paid" : payment.amount > 0 ? "Expected income" : "Scheduled payment")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             } value: {
@@ -249,6 +249,9 @@ struct PaymentRow: View {
     }
 }
 struct PaymentCalendarView: View {
+    @State private var editingBalance: CashDay?
+    private var canEditBalance: Bool { store.signedIn && !store.demo && store.snapshot?.viewOnly == false }
+
     private struct VisibleDay: Identifiable {
         let day: CashDay
         let payments: [Payment]
@@ -269,7 +272,7 @@ struct PaymentCalendarView: View {
         let monthDays = month.isEmpty ? [] : calendarDays.filter { $0.date.hasPrefix(month) }
         let visibleDays = (search.isEmpty ? monthDays : calendarDays).compactMap { day -> VisibleDay? in
             let payments = day.items.filter {
-                (!unpaidOnly || !$0.completed) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
+                (!unpaidOnly || (!$0.completed && !$0.isReconciliation)) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
             }
             guard !payments.isEmpty || (search.isEmpty && day.ending < 0) else { return nil }
             return VisibleDay(day:day,payments:payments)
@@ -286,6 +289,9 @@ struct PaymentCalendarView: View {
                             } label: {
                                 SparedayBalance(amount:end.ending,date:end.date)
                             }.buttonStyle(.plain)
+                        }
+                        if canEditBalance, let day = monthDays.first(where: { $0.date == Dates.today }) ?? monthDays.first {
+                            Button("Edit daily balance", systemImage: "pencil") { editingBalance = day }
                         }
                         Toggle("Unpaid only",isOn:$unpaidOnly)
                         if months.contains(month) {
@@ -327,8 +333,14 @@ struct PaymentCalendarView: View {
                                 SparedayValueRow {
                                     Text(Dates.label(day.date)).font(.system(.headline,design:.serif,weight:.semibold))
                                 } value: {
-                                    Text(day.ending.dollars).font(.subheadline.bold().monospacedDigit())
-                                        .foregroundStyle(day.ending < 0 ? Theme.coral : Theme.positive)
+                                    Button { editingBalance = day } label: {
+                                        HStack(spacing: 6) {
+                                            Text(day.ending.dollars).font(.subheadline.bold().monospacedDigit())
+                                                .foregroundStyle(day.ending < 0 ? Theme.coral : Theme.positive)
+                                            if canEditBalance { Image(systemName: "pencil").font(.caption) }
+                                        }
+                                    }.buttonStyle(.plain).disabled(!canEditBalance)
+                                    .accessibilityHint("Edit the starting or ending balance")
                                 }
                                 .padding(.horizontal,12).padding(.vertical,9)
                                 .background(.primary.opacity(0.055),in:RoundedRectangle(cornerRadius:10))
@@ -350,6 +362,9 @@ struct PaymentCalendarView: View {
             .onAppear { selectMonth(from:months); openNotificationMonth(from:months) }
             .onChange(of:months) { _, updated in selectMonth(from:updated); openNotificationMonth(from:updated) }
             .onChange(of:route.requestID) { openNotificationMonth(from:months) }
+            .sheet(item: $editingBalance) { day in
+                CalendarBalanceEditor(day: day) { editingBalance = nil }
+            }
             .sheet(item:$detail) { CashDetailSheet(selection:$0).billsSheetSize() }
         }
     }

@@ -289,6 +289,16 @@ struct OccurrenceEditor: View {
         return abs(first + second - abs(payment.amount)) < 0.00001
     }
     var body: some View {
+        if payment.isReconciliation, let day = store.snapshot?.days.first(where: { $0.date == originalDate }) {
+            CalendarBalanceEditor(day: day) {
+                if let close { close() } else { dismiss() }
+            }
+        } else {
+            occurrenceForm
+        }
+    }
+
+    @ViewBuilder private var occurrenceForm: some View {
         #if os(macOS)
         EditorPage(title: payment.name, icon: "pencil") {
             ScrollView {
@@ -704,5 +714,96 @@ struct PaymentDayView: View {
             }
         }.navigationTitle("Find a payment day").environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
         .onChange(of:signature) { choices = []; message = nil }
+    }
+}
+
+struct CalendarBalanceEditor: View {
+    @EnvironmentObject private var store: BillsStore
+    let close: () -> Void
+    @State private var day: CashDay
+    @State private var opening = false
+    @State private var amount = ""
+
+    init(day: CashDay, close: @escaping () -> Void) {
+        self.close = close
+        _day = State(initialValue: day)
+    }
+
+    private var current: Double { opening ? day.beginning : day.ending }
+    private var target: Int? {
+        let value = amount.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "$", with: "")
+        guard value.range(of: #"^-?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]{1,2})?$"#, options: .regularExpression) != nil,
+              let number = Double(value.replacingOccurrences(of: ",", with: "")),
+              abs(number) <= 1_000_000 else { return nil }
+        return Int((number * 100).rounded())
+    }
+    private var expected: Int { Int((current * 100).rounded()) }
+    private var stale: Bool {
+        guard let live = store.snapshot?.days.first(where: { $0.date == day.date }) else { return true }
+        return live.beginning != day.beginning || live.ending != day.ending
+    }
+    private var invalid: Bool {
+        target == nil || target == expected || stale || store.saving != nil || store.demo || store.snapshot?.viewOnly != false
+    }
+
+    var body: some View {
+        EditorPage(title: "Edit balance", icon: "pencil") {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if let days = store.snapshot?.days, let first = days.first, let last = days.last {
+                        DatePicker("Date", selection: Binding(get: { Dates.date(day.date) }, set: { date in
+                            if let selected = days.first(where: { $0.date == Dates.iso(date) }) {
+                                day = selected
+                                amount = ""
+                            }
+                        }), in: Dates.date(first.date)...Dates.date(last.date), displayedComponents: .date)
+                        .datePickerStyle(.compact)
+                    }
+                    Picker("Balance", selection: $opening) {
+                        Text("Starting").tag(true)
+                        Text("Ending").tag(false)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().onChange(of: opening) { amount = "" }
+                    MetricLine(label: opening ? "Current start" : "Current ending", value: current)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("New balance ($)").font(.headline)
+                        HStack {
+                            MoneyField(title: "0.00", value: $amount).labelsHidden().monospacedDigit()
+                            Button {
+                                if amount.hasPrefix("-") { amount.removeFirst() } else { amount = "-" + amount }
+                            } label: { Image(systemName: "plusminus") }.accessibilityLabel("Change sign")
+                        }
+                    }
+                    if stale {
+                        Text("This day changed. Reopen the editor to review the latest balances.").foregroundStyle(Theme.coral)
+                    } else if let target {
+                        let delta = Double(target - expected) / 100
+                        Panel {
+                            MetricLine(label: "Adjustment", value: delta)
+                            MetricLine(label: "New start", value: day.beginning + (opening ? delta : 0))
+                            MetricLine(label: "New ending", value: day.ending + delta)
+                        }
+                    } else if !amount.isEmpty {
+                        Text("Enter up to $1,000,000 with at most two decimal places.").foregroundStyle(Theme.coral)
+                    }
+                    Text(opening ? "Sets the starting balance before this day’s bills. Earlier changes won’t move this starting balance." : "Records the difference after this day’s bills. Future edits to those bills still affect the ending balance.")
+                    Text("Later balances update until the next fixed start. Earlier days and your bank account stay unchanged.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .environment(\.timeZone, Dates.timeZone)
+            .saveCancelEditor(disabled: invalid, inline: true, cancel: close) {
+                guard !invalid, let target else { return }
+                do {
+                    try await store.mutate("balance", values: ["date": day.date, "kind": opening ? "beginning" : "ending",
+                                                               "expectedCents": expected, "targetCents": target])
+                    close()
+                } catch APIError.conflict(let message) {
+                    await store.refresh()
+                    throw APIError.conflict(message)
+                }
+            }
+        }
     }
 }
