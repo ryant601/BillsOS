@@ -241,6 +241,27 @@ extension Theme {
     }
 }
 
+// A popover can be anchored to a dark summary in a light window. Resolve its
+// text, controls and opaque background together, outside the label's styling.
+private struct MacPopoverSurface: ViewModifier {
+    @Environment(\.theme) private var theme
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let colors = theme.palette.colors(for: scheme)
+        let background = Color(rgb: scheme == .dark ? colors.end : colors.surface)
+        let detail = Color(rgb: scheme == .dark ? 0xCAD3D7 : 0x475560)
+        content
+            .foregroundStyle(Color.primary, detail)
+            .tint(Color(rgb: colors.accent))
+            .background(background.ignoresSafeArea())
+    }
+}
+
+extension View {
+    func sparedayPopoverSurface() -> some View { modifier(MacPopoverSurface()) }
+}
+
 struct MacLedgerRowStyle: ButtonStyle {
     @Environment(\.theme) private var theme
     let selected: Bool

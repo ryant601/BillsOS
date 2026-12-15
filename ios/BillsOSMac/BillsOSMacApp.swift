@@ -138,9 +138,9 @@ struct MacWorkspaceView: View {
     @State private var newItem: AddItemKind?
     private func destination(_ item: MacSection) -> some View {
         Label {
-            Text(item.title).font(.spareday(15)).foregroundStyle(Color.primary)
+            Text(item.title).font(.spareday(15))
         } icon: {
-            Image(systemName: item.icon).foregroundStyle(theme.accent)
+            Image(systemName: item.icon)
         }
         .padding(.vertical, 6).tag(item)
     }

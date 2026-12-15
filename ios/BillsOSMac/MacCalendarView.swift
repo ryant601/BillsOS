@@ -96,11 +96,12 @@ struct MacCalendarView: View {
                     HStack(spacing: 16) {
                         if canViewBank { accountSummary }
                         forecast(low: low)
+                            .foregroundStyle(theme.paper)
+                            .tint(theme.highlight)
+                            .environment(\.colorScheme, .dark)
                     }
                     .padding(.horizontal, 16).padding(.vertical, 10)
-                    .foregroundStyle(theme.paper)
                     .background(theme.cover, in: RoundedRectangle(cornerRadius: 15))
-                    .environment(\.colorScheme, .dark)
                     .padding(.horizontal, 14).padding(.top, 6)
                 } else if canViewBank {
                     accountSummary.padding(10).background(theme.cover, in: RoundedRectangle(cornerRadius: 15))
@@ -451,7 +452,12 @@ struct MacCalendarView: View {
         }
         .buttonStyle(.plain)
         .help("View recent activity or sync the bills account")
-        .popover(isPresented: $showBank) { billsAccountCard.frame(width: 350).padding(10) }
+        .popover(isPresented: $showBank) {
+            billsAccountCard
+                .frame(width: 350)
+                .padding(10)
+                .sparedayPopoverSurface()
+        }
     }
 
     private func forecast(low: CashDay) -> some View {
@@ -474,7 +480,7 @@ struct MacCalendarView: View {
                 Chart {
                     ForEach(days) { day in
                         LineMark(x:.value("Day",Dates.date(day.date)),y:.value("Projected balance",day.ending))
-                            .foregroundStyle(theme.accent)
+                            .foregroundStyle(theme.highlight)
                     }
                     RuleMark(y:.value("Cash cushion",cushion))
                         .foregroundStyle(Theme.coral)
@@ -513,7 +519,7 @@ struct MacCalendarView: View {
                         Task { await loadBank(sync:true) }
                     } label: {
                         Label("Sync bills account",systemImage:"arrow.clockwise").labelStyle(.iconOnly)
-                    }.buttonStyle(.borderless).disabled(loadingBank)
+                    }.buttonStyle(.borderless).foregroundStyle(.tint).disabled(loadingBank)
                 }
             }
             if billsAccount != .null {
@@ -560,7 +566,7 @@ struct MacCalendarView: View {
                         end:bankData["end"].text
                     )
                     openWindow(id:MacSpendingActivity.windowID)
-                }.buttonStyle(.link)
+                }.buttonStyle(.link).foregroundStyle(.tint)
             } else if !loadingBank && bankError == nil {
                 Text("Connect account ••••6189 in Spending to see its balance and activity.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -568,7 +574,6 @@ struct MacCalendarView: View {
             if let bankError { Text(bankError).font(.caption).foregroundStyle(.secondary) }
         }
         .padding(12)
-        .background(theme.panel,in:RoundedRectangle(cornerRadius:10))
     }
 
     @MainActor private func loadBank(sync: Bool = false) async {

@@ -929,6 +929,9 @@ struct SpendingTransactionEditor: View {
                             }
                         }
                         .frame(idealWidth:300,idealHeight:340)
+                        #if os(macOS)
+                        .sparedayPopoverSurface()
+                        #endif
                     }
                 }
                 Picker("Count as",selection:$draft.kind) {
