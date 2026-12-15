@@ -94,24 +94,50 @@ private enum MacSection: String, CaseIterable, Identifiable {
     var icon: String { switch self { case .week: return "calendar.badge.clock"; case .calendar: return "calendar"; case .spending: return "cart.fill"; case .debt: return "creditcard"; case .plan: return "leaf"; case .manage: return "slider.horizontal.3"; case .reports: return "chart.bar.xaxis"; case .settings: return "gearshape" } }
 }
 struct MacWorkspaceView: View {
+    @Environment(\.theme) private var theme
     @EnvironmentObject private var store: BillsStore
     @ObservedObject private var route = NotificationRoute.shared
     @State private var section: MacSection? = .week
     @State private var newItem: AddItemKind?
+    private func destination(_ item: MacSection) -> some View {
+        Label {
+            Text(item.title).font(.body.weight(section == item ? .semibold : .regular)).foregroundStyle(theme.paper)
+        } icon: {
+            Image(systemName: item.icon).foregroundStyle(theme.highlight)
+        }
+        .padding(.vertical, 6).tag(item)
+    }
+
     var body: some View {
         NavigationSplitView {
             List(selection:$section) {
                 Section {
-                    HStack(spacing:10) {
-                        Image(nsImage:NSApplication.shared.applicationIconImage).resizable().frame(width:38,height:38)
-                        VStack(alignment:.leading,spacing:3) { Text("Spareday").font(.system(.title2,design:.serif,weight:.semibold)); Text("See what’s due and what’s left.").font(.caption).foregroundStyle(.secondary) }
-                    }.padding(.vertical,14)
+                    ForEach(MacSection.allCases.filter { $0 != .settings }) { item in
+                        destination(item)
+                    }
+                } header: { Text("Your household").foregroundStyle(theme.highlight) }
+                Section { destination(.settings) }
+                if store.demo { Text("Sample data").font(.caption).foregroundStyle(theme.highlight) }
+                else if store.snapshot?.viewOnly == true { Label("View only",systemImage:"eye").font(.caption).foregroundStyle(theme.highlight) }
+            }
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                HStack(spacing: 12) {
+                    Image("SparedayMark").resizable().frame(width: 44, height: 44)
+                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .accessibilityHidden(true)
+                    Text("Spareday").font(.system(size: 26, weight: .medium, design: .serif))
+                        .foregroundStyle(theme.paper)
                 }
-                Section("Your household") { ForEach(MacSection.allCases.filter { $0 != .settings }) { item in Label(item.title,systemImage:item.icon).tag(item) } }
-                Section { Label(MacSection.settings.title,systemImage:MacSection.settings.icon).tag(MacSection.settings) }
-                if store.demo { Text("Sample data").font(.caption).foregroundStyle(.secondary) }
-                else if store.snapshot?.viewOnly == true { Label("View only",systemImage:"eye").font(.caption) }
-            }.listStyle(.sidebar).navigationSplitViewColumnWidth(min:220,ideal:235,max:280)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 18).padding(.vertical, 20)
+                .overlay(alignment: .bottom) { Divider().padding(.horizontal, 16) }
+            }
+            .background(theme.cover.ignoresSafeArea())
+            .environment(\.colorScheme, .dark)
+            .tint(theme.highlight)
+            .navigationSplitViewColumnWidth(min:220,ideal:240,max:280)
         } detail: {
             Group {
                 switch section ?? .week {

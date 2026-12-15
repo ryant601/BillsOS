@@ -1,5 +1,6 @@
 """Mac CI: verify both targets inherit local signing, and absence remains valid."""
 import json
+import sys
 import plistlib
 from pathlib import Path
 import subprocess
@@ -37,3 +38,6 @@ try:
 finally:
     local.unlink(missing_ok=True)
 print("App/widget signing inheritance and optional local configuration passed.")
+
+# Check the shipped artwork as part of every native signing check.
+subprocess.run([sys.executable, str(root/"scripts/check_brand.py")], check=True)

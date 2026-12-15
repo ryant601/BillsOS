@@ -188,7 +188,10 @@ struct MacCalendarView: View {
         return VStack(alignment: .leading, spacing: 2) {
             Button { openedDay = day } label: {
                 HStack(spacing: 3) {
-                    Text(String(number)).font(.headline)
+                    Text(String(number)).font(.system(.headline, design: .serif, weight: .bold))
+                        .frame(minWidth: 21, minHeight: 21)
+                        .foregroundStyle(today ? theme.paper : Color.primary)
+                        .background(today ? theme.ink : Color.clear, in: Circle())
                     if today { Text("Today").font(.caption2.bold()).foregroundStyle(theme.accent) }
                     Spacer(minLength: 0)
                     if negative { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.coral) }
@@ -228,6 +231,7 @@ struct MacCalendarView: View {
         }
         .buttonStyle(.plain)
         .padding(8).frame(maxWidth: .infinity).frame(height: height)
+        .background(today ? theme.accent.opacity(0.09) : Color.clear, in: shape)
         .background(theme.panel, in: shape)
         .background(negative ? Theme.coral.opacity(0.12) : Color.clear, in: shape)
         .overlay(shape.strokeBorder(today || openedDay?.date == day.date ? theme.accent : negative ? Theme.coral : theme.border, lineWidth: today ? 2 : 1).allowsHitTesting(false))
@@ -375,8 +379,8 @@ struct MacCalendarView: View {
         return Button { showBank.toggle() } label: {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Image(systemName: "building.columns").foregroundStyle(theme.accent)
-                    Text("Bills ••••6189").font(.headline)
+                    Image(systemName: "building.columns").foregroundStyle(theme.highlight)
+                    Text("Bills ••••6189").font(.system(.headline, design: .serif))
                     Spacer(minLength: 2)
                     if loadingBank { ProgressView().controlSize(.mini) }
                     Image(systemName: "chevron.down").font(.caption).foregroundStyle(.secondary)
@@ -386,7 +390,7 @@ struct MacCalendarView: View {
                         .font(.caption).foregroundStyle(.secondary)
                     Text((amount.number / 100).dollars)
                         .font(.title3.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
-                        .foregroundStyle(amount.number < 0 ? Theme.coral : theme.accent)
+                        .foregroundStyle(amount.number < 0 ? Theme.coral : theme.highlight)
                 } else {
                     Text(loadingBank ? "Loading balance…" : "Balance unavailable").font(.subheadline)
                 }
@@ -398,9 +402,11 @@ struct MacCalendarView: View {
                     } else { Text("Account details") }
                 }.font(.caption).foregroundStyle(.secondary)
             }
-            .frame(width: 166, alignment: .leading).padding(12)
-            .background(theme.panel, in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.accent.opacity(0.32)))
+            .frame(width: 186, alignment: .leading).padding(12)
+            .foregroundStyle(theme.paper)
+            .background(theme.cover, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(theme.highlight.opacity(0.32)))
+            .environment(\.colorScheme, .dark)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -447,7 +453,7 @@ struct MacCalendarView: View {
             }
         }
         .padding(12)
-        .background(theme.panel,in:RoundedRectangle(cornerRadius:10))
+        .background(theme.panel,in:RoundedRectangle(cornerRadius:16))
     }
 
     private var billsAccountCard: some View {
