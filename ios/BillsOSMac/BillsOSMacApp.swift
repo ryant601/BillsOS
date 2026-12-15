@@ -101,7 +101,7 @@ struct MacWorkspaceView: View {
     @State private var newItem: AddItemKind?
     private func destination(_ item: MacSection) -> some View {
         Label {
-            Text(item.title).font(.body.weight(section == item ? .semibold : .regular))
+            Text(item.title).font(.body.weight(section == item ? .semibold : .regular)).foregroundStyle(theme.paper)
         } icon: {
             Image(systemName: item.icon).foregroundStyle(theme.highlight)
         }
@@ -111,14 +111,14 @@ struct MacWorkspaceView: View {
     var body: some View {
         NavigationSplitView {
             List(selection:$section) {
-                Section("Your household") {
+                Section {
                     ForEach(MacSection.allCases.filter { $0 != .settings }) { item in
                         destination(item)
                     }
-                }
+                } header: { Text("Your household").foregroundStyle(theme.highlight) }
                 Section { destination(.settings) }
-                if store.demo { Text("Sample data").font(.caption).foregroundStyle(.secondary) }
-                else if store.snapshot?.viewOnly == true { Label("View only",systemImage:"eye").font(.caption) }
+                if store.demo { Text("Sample data").font(.caption).foregroundStyle(theme.highlight) }
+                else if store.snapshot?.viewOnly == true { Label("View only",systemImage:"eye").font(.caption).foregroundStyle(theme.highlight) }
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
