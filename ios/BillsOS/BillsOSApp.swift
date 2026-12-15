@@ -8,12 +8,6 @@ import UIKit
     @StateObject private var store = BillsStore()
     @Environment(\.scenePhase) private var phase
 
-    init() {
-        if UIDevice.current.userInterfaceIdiom == .phone {
-            UITabBar.appearance().itemPositioning = .fill
-        }
-    }
-
     var body: some Scene {
         WindowGroup {
             Group {
@@ -137,15 +131,45 @@ struct LoginView: View {
     }
 }
 #if os(iOS)
+// Read the enclosing native bar after layout, including on rotation and tab changes.
+private struct PhoneTabSpacing: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Controller {
+        let controller = Controller()
+        controller.view.backgroundColor = .clear
+        controller.view.isUserInteractionEnabled = false
+        return controller
+    }
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+
+    final class Controller: UIViewController {
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            guard traitCollection.userInterfaceIdiom == .phone,
+                  let bar = tabBarController?.tabBar,
+                  let count = bar.items?.count, count == AppTab.allCases.count else { return }
+
+            // Reserve the floating bar's outer margins symmetrically. Center the
+            // five equal slots as a group so rounding stays at the two edges.
+            let available = bar.bounds.width - bar.safeAreaInsets.left - bar.safeAreaInsets.right
+            let gap: CGFloat = 1
+            let width = floor((available - 40 - gap * CGFloat(count - 1)) / CGFloat(count))
+            guard width >= 44 else { return }
+            if bar.itemPositioning != .centered { bar.itemPositioning = .centered }
+            if bar.itemWidth != width { bar.itemWidth = width }
+            if bar.itemSpacing != gap { bar.itemSpacing = gap }
+        }
+    }
+}
+
 struct WorkspaceView: View {
     @ObservedObject private var route = NotificationRoute.shared
     var body: some View {
         TabView(selection:$route.tab) {
-            DashboardView().tabItem { Label("This Week",systemImage:"calendar.badge.clock") }.tag(AppTab.thisWeek)
-            PaymentCalendarView().tabItem { Label("Bills Calendar",systemImage:"calendar") }.tag(AppTab.calendar)
-            NavigationStack { SpendingView() }.tabItem { Label("Spending",systemImage:"cart.fill") }.tag(AppTab.spending)
-            DebtWorkspaceView().tabItem { Label("Debt",systemImage:"creditcard") }.tag(AppTab.debt)
-            NavigationStack { ControlCenterView() }.tabItem { Label("Manage",systemImage:"slider.horizontal.3") }.tag(AppTab.manage)
+            DashboardView().background { PhoneTabSpacing() }.tabItem { Label("This Week",systemImage:"calendar.badge.clock") }.tag(AppTab.thisWeek)
+            PaymentCalendarView().background { PhoneTabSpacing() }.tabItem { Label("Bills Calendar",systemImage:"calendar") }.tag(AppTab.calendar)
+            NavigationStack { SpendingView() }.background { PhoneTabSpacing() }.tabItem { Label("Spending",systemImage:"cart.fill") }.tag(AppTab.spending)
+            DebtWorkspaceView().background { PhoneTabSpacing() }.tabItem { Label("Debt",systemImage:"creditcard") }.tag(AppTab.debt)
+            NavigationStack { ControlCenterView() }.background { PhoneTabSpacing() }.tabItem { Label("Manage",systemImage:"slider.horizontal.3") }.tag(AppTab.manage)
         }
     }
 }
