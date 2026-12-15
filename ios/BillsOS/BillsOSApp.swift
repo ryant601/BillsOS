@@ -88,7 +88,7 @@ struct LoginView: View {
                     Text("Spareday").font(.system(size:44,weight:.semibold,design:.serif))
                     Text("See what’s due and what’s left.").font(.title3).foregroundStyle(.secondary)
                     Panel {
-                        Text("Sign in").font(.system(.title2,design:.serif,weight:.semibold))
+                        Text("Sign in").font(.sparedayHeading(.title2))
                         #if os(macOS)
                         if savedLogin {
                             Button("Sign in with Touch ID or Mac password", systemImage: "touchid") {
@@ -201,7 +201,7 @@ struct DashboardView: View {
                                 }.buttonStyle(.plain).accessibilityHint("Shows the activity leading to this low balance.")
                             }
                             CashChart(days:weekDays,floor:store.workspace["floor"] == .null ? 950 : store.workspace["floor"].number)
-                            Text("This week’s items").font(.system(.title2,design:.serif,weight:.semibold))
+                            Text("This week’s items").font(.sparedayHeading(.title2))
                             if weekItems.isEmpty { Text("No calendar items this week.").foregroundStyle(.secondary) }
                             ForEach(weekItems) { day in
                                 Panel {
@@ -297,7 +297,7 @@ struct PaymentCalendarView: View {
                         if months.contains(month) {
                             Picker("Month", selection: $month) {
                                 ForEach(months, id: \.self) { Text(Dates.monthLabel($0)).tag($0) }
-                            }.pickerStyle(.menu).font(.system(.title3,design:.serif,weight:.semibold))
+                            }.pickerStyle(.menu).font(.sparedayHeading(.title3))
                         }
                         if search.isEmpty {
                             if let low = monthDays.min(by: { $0.ending < $1.ending }) {
@@ -331,7 +331,7 @@ struct PaymentCalendarView: View {
                             let day = row.day
                             VStack(alignment:.leading, spacing:8) {
                                 SparedayValueRow {
-                                    Text(Dates.label(day.date)).font(.system(.headline,design:.serif,weight:.semibold))
+                                    Text(Dates.label(day.date)).font(.sparedayHeading(.headline))
                                 } value: {
                                     Button { editingBalance = day } label: {
                                         HStack(spacing: 6) {

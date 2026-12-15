@@ -92,19 +92,25 @@ struct MacCalendarView: View {
 
     private var calendarContent: some View {
             VStack(spacing:0) {
-                HStack(alignment: .top, spacing: 12) {
-                    if canViewBank { accountSummary }
-                    if let low = days.min(by: { $0.ending < $1.ending }) {
+                if let low = days.min(by: { $0.ending < $1.ending }) {
+                    HStack(spacing: 16) {
+                        if canViewBank { accountSummary }
                         forecast(low: low)
                     }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .foregroundStyle(theme.paper)
+                    .background(theme.cover, in: RoundedRectangle(cornerRadius: 15))
+                    .environment(\.colorScheme, .dark)
+                    .padding(.horizontal, 14).padding(.top, 6)
+                } else if canViewBank {
+                    accountSummary.padding(10).background(theme.cover, in: RoundedRectangle(cornerRadius: 15))
                 }
-                .padding(.horizontal, 20).padding(.top, 8)
                 HStack(spacing:12) {
                     monthButton(offset:-1, label:"Previous month", icon:"chevron.left")
                     if months.contains(month) {
                         Picker("Month", selection: $month) {
                             ForEach(months, id: \.self) { Text(Dates.monthLabel($0)).tag($0) }
-                        }.labelsHidden().fixedSize()
+                        }.labelsHidden().font(.spareday(18)).fixedSize()
                     }
                     monthButton(offset:1, label:"Next month", icon:"chevron.right")
                     if gridMode && search.isEmpty {
@@ -145,18 +151,30 @@ struct MacCalendarView: View {
         let weeks = (offset + count + 6) / 7
         let byDate = Dictionary(grouping: days, by: \.date)
         let today = Dates.today
-        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 10), count: 7)
+        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 6), count: 7)
+        // Let the busiest day determine its week's height. Spare space goes to all weeks.
+        var required = Array(repeating: 0, count: weeks)
+        for day in days {
+            guard let number = Int(day.date.suffix(2)), (1...count).contains(number) else { continue }
+            let week = (offset + number - 1) / 7
+            let rows = visiblePayments(day).count
+            required[week] = max(required[week], rows)
+        }
+        let rowCounts = required
         return GeometryReader { area in
-            let height = max(112, floor((area.size.height - 25 - CGFloat(weeks) * 10) / CGFloat(weeks)))
+            let compact = area.size.width < 1015
+            let heights = rowCounts.map { max(CGFloat(104), 68 + CGFloat($0) * (compact ? 39 : 24)) }
+            let extra = max(0, area.size.height - 25 - CGFloat(weeks) * 6 - heights.reduce(0,+))
             ScrollView([.vertical, .horizontal]) {
-                LazyVGrid(columns: columns, spacing: 10, pinnedViews: [.sectionHeaders]) {
+                LazyVGrid(columns: columns, spacing: 6, pinnedViews: [.sectionHeaders]) {
                     Section {
                         ForEach(0..<(weeks * 7), id: \.self) { slot in
                             let number = slot - offset + 1
+                            let height = heights[slot / 7] + floor(extra / CGFloat(weeks))
                             if (1...count).contains(number) {
                                 let date = month + String(format: "-%02d", number)
                                 if let day = byDate[date]?.first {
-                                    dayTile(day, number: number, height: height, today: date == today, showAmounts: area.size.width >= 1150)
+                                    dayTile(day, number: number, height: height, today: date == today, compact: compact)
                                 } else {
                                     Text(String(number)).foregroundStyle(.secondary)
                                         .padding(8).frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
@@ -167,31 +185,41 @@ struct MacCalendarView: View {
                             }
                         }
                     } header: {
-                        HStack(spacing: 10) {
+                        HStack(spacing: 6) {
                             ForEach(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], id: \.self) { name in
-                                Text(name).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                Text(name.uppercased()).font(.spareday(12)).tracking(1).foregroundStyle(.secondary)
                                     .frame(maxWidth: .infinity)
                             }
                         }
                         .frame(height: 25).background(.regularMaterial)
                     }
-                }.frame(width: max(740, area.size.width))
+                }.frame(width: max(735, area.size.width))
             }
             .id(month)
         }
-        .padding(.horizontal, 20).padding(.bottom, 18)
+        .padding(.horizontal, 14).padding(.bottom, 10)
     }
 
-    private func dayTile(_ day: CashDay, number: Int, height: CGFloat, today: Bool, showAmounts: Bool) -> some View {
-        let items = day.items.filter { !unpaidOnly || (!$0.completed && !$0.isReconciliation) }
-        let capacity = max(2, Int((height - 64) / 24))
-        let visible = items.count > capacity ? capacity - 1 : items.count
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+    private func visiblePayments(_ day: CashDay) -> [Payment] {
+        day.items.filter { !unpaidOnly || (!$0.completed && !$0.isReconciliation) }
+    }
+
+    private func compactAmount(_ value: Double) -> String {
+        let amount = abs(value)
+        let formatted = amount.rounded() == amount
+            ? amount.formatted(.currency(code: "USD").precision(.fractionLength(0)))
+            : amount.dollars
+        return (value > 0 ? "+" : value < 0 ? "−" : "") + formatted
+    }
+
+    private func dayTile(_ day: CashDay, number: Int, height: CGFloat, today: Bool, compact: Bool) -> some View {
+        let items = visiblePayments(day)
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         let negative = day.ending < 0
         return VStack(alignment: .leading, spacing: 2) {
             Button { openedDay = day } label: {
                 HStack(spacing: 3) {
-                    Text(String(number)).font(.system(.headline, design: .serif, weight: .bold))
+                    Text(String(number)).font(.spareday(17))
                         .frame(minWidth: 21, minHeight: 21)
                         .foregroundStyle(today ? theme.paper : Color.primary)
                         .background(today ? theme.ink : Color.clear, in: Circle())
@@ -201,37 +229,38 @@ struct MacCalendarView: View {
                 }.frame(height: 20).contentShape(Rectangle())
             }
             .accessibilityLabel(Dates.label(day.date) + ", \(items.count) items")
-            ForEach(items.prefix(visible)) { item in
+            ForEach(items) { item in
                 HStack(spacing: 2) {
-                    if item.canComplete { completionButton(item, size: 22) }
+                    if item.canComplete { completionButton(item, size: 19) }
                     Button { dayEditor = item } label: {
-                        HStack(spacing: 3) {
+                        let layout = compact ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 3))
+                        layout {
                             Text(item.name).lineLimit(1).strikethrough(item.completed)
-                            Spacer(minLength: 0)
-                            if showAmounts {
-                                Text(abs(item.amount).dollars).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1)
-                            }
+                            if !compact { Spacer(minLength: 0) }
+                            Text(compactAmount(item.amount)).monospacedDigit()
+                                .lineLimit(1).minimumScaleFactor(0.85).layoutPriority(1)
                         }
-                        .font(.caption)
+                        .font(.spareday(13))
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .foregroundStyle(item.completed ? Color.secondary : item.amount > 0 ? Theme.positive : Color.primary)
-                        .frame(height: 22).contentShape(Rectangle())
+                        .frame(height: compact ? 37 : 22).contentShape(Rectangle())
                     }
                     .help("Edit " + item.name + " · " + item.amount.dollars)
                     .disabled(store.demo || store.snapshot?.viewOnly != false)
                 }
             }
-            if items.count > visible {
-                Button("+\(items.count - visible) more") { openedDay = day }
-                    .font(.caption.bold()).foregroundStyle(theme.accent).frame(height: 22)
-            }
             Spacer(minLength: 0)
+            Divider()
             Button {
                 if canViewBank { balanceDay = day } else { openedDay = day }
             } label: {
-                Text(day.ending.dollars).font(.subheadline.weight(.semibold)).monospacedDigit()
-                    .lineLimit(1).minimumScaleFactor(0.65)
-                    .foregroundStyle(negative ? Theme.coral : Color.primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 3) {
+                    if !compact { Text("End").font(.spareday(11)).foregroundStyle(.secondary) }
+                    Spacer(minLength: 0)
+                    Text(day.ending.dollars).font(.spareday(14)).monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.85)
+                        .foregroundStyle(negative ? Theme.coral : Color.primary)
+                }.frame(height: 21).contentShape(Rectangle())
             }.help(canViewBank ? "Edit starting or ending balance" : "Projected ending · " + SpendingFunding.postedDate(day.date))
         }
         .buttonStyle(.plain)
@@ -247,7 +276,7 @@ struct MacCalendarView: View {
         let items = day.items.filter { !unpaidOnly || (!$0.completed && !$0.isReconciliation) }
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text(SpendingFunding.postedDate(day.date)).font(.system(.title2,design:.serif,weight:.semibold))
+                Text(SpendingFunding.postedDate(day.date)).font(.sparedayHeading(.title2))
                 Spacer()
                 Button("Done") { openedDay = nil }.keyboardShortcut(.cancelAction)
             }
@@ -393,7 +422,7 @@ struct MacCalendarView: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Image(systemName: "building.columns").foregroundStyle(theme.highlight)
-                    Text("Bills ••••6189").font(.system(.headline, design: .serif))
+                    Text("Bills ••••6189").font(.spareday(13))
                     Spacer(minLength: 2)
                     if loadingBank { ProgressView().controlSize(.mini) }
                     Image(systemName: "chevron.down").font(.caption).foregroundStyle(.secondary)
@@ -402,7 +431,7 @@ struct MacCalendarView: View {
                     Text(current == .null ? "Available balance" : "Current balance")
                         .font(.caption).foregroundStyle(.secondary)
                     Text((amount.number / 100).dollars)
-                        .font(.title3.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                        .font(.spareday(23)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
                         .foregroundStyle(amount.number < 0 ? Theme.coral : theme.highlight)
                 } else {
                     Text(loadingBank ? "Loading balance…" : "Balance unavailable").font(.subheadline)
@@ -415,10 +444,8 @@ struct MacCalendarView: View {
                     } else { Text("Account details") }
                 }.font(.caption).foregroundStyle(.secondary)
             }
-            .frame(width: 186, alignment: .leading).padding(12)
+            .frame(width: 174, alignment: .leading)
             .foregroundStyle(theme.paper)
-            .background(theme.cover, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(theme.highlight.opacity(0.32)))
             .environment(\.colorScheme, .dark)
             .contentShape(Rectangle())
         }
@@ -431,11 +458,18 @@ struct MacCalendarView: View {
         VStack(alignment:.leading,spacing:8) {
             HStack(spacing:16) {
                 VStack(alignment:.leading,spacing:3) {
-                    Text("Cash outlook").font(.system(.title3,design:.serif,weight:.semibold))
-                    Text("Lowest projected balance").font(.caption).foregroundStyle(.secondary)
-                    Text(low.ending.dollars).font(.title3.bold()).monospacedDigit()
+                    Text("Lowest projected").font(.spareday(13)).foregroundStyle(.secondary)
+                    Text(low.ending.dollars).font(.spareday(23)).monospacedDigit()
                         .foregroundStyle(low.ending < 0 ? Theme.coral : .primary)
                     Text(Dates.label(low.date)).font(.caption).foregroundStyle(.secondary)
+                }
+                if let last = days.last {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Month-end forecast").font(.spareday(13)).foregroundStyle(.secondary)
+                        Text(last.ending.dollars).font(.spareday(23)).monospacedDigit()
+                            .foregroundStyle(last.ending < 0 ? Theme.coral : theme.paper)
+                        Text(Dates.label(last.date)).font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 Chart {
                     ForEach(days) { day in
@@ -451,7 +485,8 @@ struct MacCalendarView: View {
                         AxisValueLabel(format:.dateTime.month(.abbreviated).day())
                     }
                 }
-                .frame(height:forecastExpanded ? 168 : 68)
+                .chartYAxis(forecastExpanded ? .automatic : .hidden)
+                .frame(height:forecastExpanded ? 155 : 58)
                 Button {
                     forecastExpanded.toggle()
                 } label: {
@@ -460,13 +495,11 @@ struct MacCalendarView: View {
                 .help(forecastExpanded ? "Collapse cash outlook" : "Expand cash outlook")
             }
             if forecastExpanded {
-                if let last = days.last { MetricLine(label:"Month-end forecast",value:last.ending) }
                 Text("The dashed line marks your cash cushion. The forecast includes all scheduled items, including paid items.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
-        .padding(12)
-        .background(theme.panel,in:RoundedRectangle(cornerRadius:16))
+        .lineLimit(2)
     }
 
     private var billsAccountCard: some View {
@@ -488,7 +521,7 @@ struct MacCalendarView: View {
                 let available = billsAccount["availableCents"]
                 if current != .null || available != .null {
                     Text(((current == .null ? available : current).number / 100).dollars)
-                        .font(.title3.bold()).monospacedDigit()
+                        .font(.spareday(23)).monospacedDigit()
                     Text(current == .null ? "Available bank balance" : "Current bank balance")
                         .font(.caption).foregroundStyle(.secondary)
                 } else {

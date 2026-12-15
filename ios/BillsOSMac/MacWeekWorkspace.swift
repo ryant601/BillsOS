@@ -215,7 +215,7 @@ struct MacWeekWorkspace: View {
             SparedayValueRow {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(activePreview == nil ? "Weekly cash outlook" : "Payment date preview")
-                        .font(.system(.title2, design: .serif, weight: .semibold))
+                        .font(.sparedayHeading(.title2))
                     if let first = points.first, let last = points.last {
                         Text("\(Dates.label(first.date)) – \(Dates.label(last.date))")
                             .font(.caption)
@@ -229,7 +229,7 @@ struct MacWeekWorkspace: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Text((last.proposed ?? last.current).dollars)
-                            .font(.system(.title, design: .serif, weight: .semibold)).monospacedDigit()
+                            .font(.sparedayHeading(.title)).monospacedDigit()
                             .foregroundStyle((last.proposed ?? last.current) < 0 ? Theme.coral : theme.paper)
                     }
                 }
@@ -323,7 +323,7 @@ struct MacWeekWorkspace: View {
         let rows = self.rows
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(focusedDay.map { Dates.label($0) } ?? "This week’s items").font(.system(.title3,design:.serif,weight:.semibold))
+                Text(focusedDay.map { Dates.label($0) } ?? "This week’s items").font(.sparedayHeading(.title3))
                 Spacer()
                 if focusedDay != nil {
                     Button("Show week") { focusedDay = nil }.controlSize(.small)
