@@ -90,4 +90,4 @@ For architecture, data flow, fragile areas and open work, also read `docs/HANDOF
 
 ## Spareday branding
 
-Keep the approved ivory and evergreen Sp monogram consistent across iPhone, Mac, Xcode target icons, and in-app marks. When artwork changes, review both 1024 px masters together, retaining Mac optical margins. Run `python3 ios/scripts/check_brand.py --generate` with ImageMagick, inspect small sizes and commit the entire catalog and brand hashes together. Run `python3 ios/scripts/check_brand.py` before handoff. Preserve user-selected palettes.
+Keep the approved Option B ivory and evergreen Sp monogram (two short dollar strokes on the S, open counters) consistent across iPhone, Mac, Xcode target icons, and in-app marks. When artwork changes, review both 1024 px masters together, retaining Mac optical margins. Run `python3 ios/scripts/check_brand.py --generate` with ImageMagick, inspect small sizes and commit the entire catalog and brand hashes together. Run `python3 ios/scripts/check_brand.py` before handoff. Preserve user-selected palettes.

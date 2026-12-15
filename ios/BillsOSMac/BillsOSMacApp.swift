@@ -56,6 +56,11 @@ import UserNotifications
         .windowResizability(MacPreview.bonusWidth == nil ? .automatic : .contentSize)
         .defaultSize(width: MacPreview.bonusWidth ?? 1400, height: MacPreview.bonusWidth == nil ? 920 : 680)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Show Running App in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                }
+            }
             CommandGroup(replacing:.newItem) {
                 Button("New one-time expense…") { NotificationCenter.default.post(name:.init("BillsOS.newExpense"),object:nil) }.keyboardShortcut("n").disabled(!store.signedIn || store.demo || store.snapshot?.viewOnly != false)
             }
@@ -80,7 +85,15 @@ import UserNotifications
     }
 }
 final class MacNotificationDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
-    func applicationDidFinishLaunching(_ notification: Notification) { UNUserNotificationCenter.current().delegate = self; if MacPreview.enabled { NSApplication.shared.activate() } }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = self
+        // Load the running bundle’s icon directly when switching between Xcode products.
+        if let url = Bundle.main.url(forResource: "MacAppIcon", withExtension: "icns"),
+           let icon = NSImage(contentsOf: url) {
+            NSApplication.shared.applicationIconImage = icon
+        }
+        if MacPreview.enabled { NSApplication.shared.activate() }
+    }
     func userNotificationCenter(_ center: UNUserNotificationCenter,willPresent notification: UNNotification,withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions)->Void) { completionHandler([.banner,.sound,.list]) }
     func userNotificationCenter(_ center: UNUserNotificationCenter,didReceive response: UNNotificationResponse,withCompletionHandler completionHandler: @escaping ()->Void) {
         let info = response.notification.request.content.userInfo
