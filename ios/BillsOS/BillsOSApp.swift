@@ -130,13 +130,101 @@ struct LoginView: View {
 #if os(iOS)
 struct WorkspaceView: View {
     @ObservedObject private var route = NotificationRoute.shared
+    @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    // Keep the system tabs on iPad and at accessibility text sizes.
+    private var equalTabs: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone && !typeSize.isAccessibilitySize
+    }
+
     var body: some View {
-        TabView(selection:$route.tab) {
-            DashboardView().tabItem { Label("This Week",systemImage:"calendar.badge.clock") }.tag(AppTab.thisWeek)
-            PaymentCalendarView().tabItem { Label("Bills Calendar",systemImage:"calendar") }.tag(AppTab.calendar)
-            NavigationStack { SpendingView() }.tabItem { Label("Spending",systemImage:"cart.fill") }.tag(AppTab.spending)
-            DebtWorkspaceView().tabItem { Label("Debt",systemImage:"creditcard") }.tag(AppTab.debt)
-            NavigationStack { ControlCenterView() }.tabItem { Label("Manage",systemImage:"slider.horizontal.3") }.tag(AppTab.manage)
+        TabView(selection: $route.tab) {
+            ForEach(AppTab.allCases, id: \.self) { tab in
+                destination(tab)
+                    .toolbar(equalTabs ? .hidden : .automatic, for: .tabBar)
+                    .tabItem { Label(tab.title, systemImage: tab.symbol) }
+                    .tag(tab)
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if equalTabs {
+                HStack(spacing: 0) {
+                    ForEach(AppTab.allCases, id: \.self) { tab in
+                        tabButton(tab)
+                    }
+                }
+                .padding(4)
+                .background(.regularMaterial, in: Capsule())
+                .overlay { Capsule().strokeBorder(theme.border).allowsHitTesting(false) }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 4)
+                .accessibilityElement(children: .contain)
+            }
+        }
+    }
+
+    @ViewBuilder private func destination(_ tab: AppTab) -> some View {
+        switch tab {
+        case .thisWeek: DashboardView()
+        case .calendar: PaymentCalendarView()
+        case .spending: NavigationStack { SpendingView() }
+        case .debt: DebtWorkspaceView()
+        case .manage: NavigationStack { ControlCenterView() }
+        }
+    }
+
+    private func tabButton(_ tab: AppTab) -> some View {
+        let selected = route.tab == tab
+        return Button {
+            route.tab = tab
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: tab.symbol)
+                    .font(.system(size: 21, weight: .medium))
+                    .frame(height: 24)
+                // Measure the longest title in every slot so a wrap moves all icons together.
+                Text(AppTab.calendar.title)
+                    .hidden()
+                    .frame(minWidth: 0, maxWidth: .infinity)
+                    .overlay {
+                        Text(tab.title)
+                            .minimumScaleFactor(0.75)
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+            }
+            .padding(.vertical, 6)
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 44)
+            .foregroundStyle(selected ? theme.accent : Color.primary)
+            .background(theme.accent.opacity(selected ? 0.13 : 0), in: Capsule())
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(tab.title))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private extension AppTab {
+    var title: String {
+        switch self {
+        case .thisWeek: "This Week"
+        case .calendar: "Bills Calendar"
+        case .spending: "Spending"
+        case .debt: "Debt"
+        case .manage: "Manage"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .thisWeek: "calendar.badge.clock"
+        case .calendar: "calendar"
+        case .spending: "cart.fill"
+        case .debt: "creditcard"
+        case .manage: "slider.horizontal.3"
         }
     }
 }
