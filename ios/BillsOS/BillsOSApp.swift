@@ -131,45 +131,38 @@ struct LoginView: View {
     }
 }
 #if os(iOS)
-// Read the enclosing native bar after layout, including on rotation and tab changes.
-private struct PhoneTabSpacing: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> Controller {
-        let controller = Controller()
-        controller.view.backgroundColor = .clear
-        controller.view.isUserInteractionEnabled = false
-        return controller
-    }
-    func updateUIViewController(_ controller: Controller, context: Context) {}
-
-    final class Controller: UIViewController {
-        override func viewDidLayoutSubviews() {
-            super.viewDidLayoutSubviews()
-            guard traitCollection.userInterfaceIdiom == .phone,
-                  let bar = tabBarController?.tabBar,
-                  let count = bar.items?.count, count == AppTab.allCases.count else { return }
-
-            // Reserve the floating bar's outer margins symmetrically. Center the
-            // five equal slots as a group so rounding stays at the two edges.
-            let available = bar.bounds.width - bar.safeAreaInsets.left - bar.safeAreaInsets.right
-            let gap: CGFloat = 1
-            let width = floor((available - 40 - gap * CGFloat(count - 1)) / CGFloat(count))
-            guard width >= 44 else { return }
-            if bar.itemPositioning != .centered { bar.itemPositioning = .centered }
-            if bar.itemWidth != width { bar.itemWidth = width }
-            if bar.itemSpacing != gap { bar.itemSpacing = gap }
-        }
-    }
-}
-
 struct WorkspaceView: View {
     @ObservedObject private var route = NotificationRoute.shared
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    // The floating tab bar sizes items from their titles. Match opposite pairs
+    // so the two sides of Spending have the same intrinsic width.
+    private func tabTitle(_ title: String, matching opposite: String) -> String {
+        guard #available(iOS 26.0, *), UIDevice.current.userInterfaceIdiom == .phone,
+              !typeSize.isAccessibilitySize else { return title }
+        let font = UIFont.systemFont(ofSize: 10, weight: .medium)
+        func width(_ text: String) -> CGFloat {
+            (text as NSString).size(withAttributes: [.font: font]).width
+        }
+        let inset = (width(opposite) - width(title)) / 2
+        guard inset > 0 else { return title }
+        // Use symmetric typographic spaces, keeping the visible title centered.
+        let space = "\u{00A0}"
+        let count = Int(inset / max(1, width(space)))
+        let remainder = inset - CGFloat(count) * width(space)
+        let fine = Int((remainder / max(0.5, width("\u{200A}"))).rounded())
+        let outer = String(repeating: space, count: count)
+        let inner = String(repeating: "\u{200A}", count: fine)
+        return outer + inner + title + inner + outer
+    }
+
     var body: some View {
         TabView(selection:$route.tab) {
-            DashboardView().background { PhoneTabSpacing() }.tabItem { Label("This Week",systemImage:"calendar.badge.clock") }.tag(AppTab.thisWeek)
-            PaymentCalendarView().background { PhoneTabSpacing() }.tabItem { Label("Bills Calendar",systemImage:"calendar") }.tag(AppTab.calendar)
-            NavigationStack { SpendingView() }.background { PhoneTabSpacing() }.tabItem { Label("Spending",systemImage:"cart.fill") }.tag(AppTab.spending)
-            DebtWorkspaceView().background { PhoneTabSpacing() }.tabItem { Label("Debt",systemImage:"creditcard") }.tag(AppTab.debt)
-            NavigationStack { ControlCenterView() }.background { PhoneTabSpacing() }.tabItem { Label("Manage",systemImage:"slider.horizontal.3") }.tag(AppTab.manage)
+            DashboardView().tabItem { Label("This Week",systemImage:"calendar.badge.clock") }.tag(AppTab.thisWeek)
+            PaymentCalendarView().tabItem { Label("Bills Calendar",systemImage:"calendar") }.tag(AppTab.calendar)
+            NavigationStack { SpendingView() }.tabItem { Label("Spending",systemImage:"cart.fill") }.tag(AppTab.spending)
+            DebtWorkspaceView().tabItem { Label(tabTitle("Debt", matching: "Bills Calendar"), systemImage: "creditcard").accessibilityLabel("Debt") }.tag(AppTab.debt)
+            NavigationStack { ControlCenterView() }.tabItem { Label(tabTitle("Manage", matching: "This Week"), systemImage: "slider.horizontal.3").accessibilityLabel("Manage") }.tag(AppTab.manage)
         }
     }
 }
