@@ -10,8 +10,8 @@ enum SparedayLayout {
     static let compact: CGFloat = 8
     static let gap: CGFloat = 12
     static let section: CGFloat = 16
-    static let panelInset: CGFloat = 20
-    static let panelRadius: CGFloat = 24
+    static let panelInset: CGFloat = 16
+    static let panelRadius: CGFloat = 17
     static let fieldRadius: CGFloat = 12
     static let highlightRadius: CGFloat = 16
 }
@@ -53,12 +53,12 @@ enum AppPalette: String, CaseIterable, Identifiable {
     case midnight, coastal, plum, sepia
 
     var id: String { rawValue }
-    var title: String { rawValue.capitalized }
+    var title: String { self == .midnight ? "Evergreen" : rawValue.capitalized }
 
     func colors(for scheme: ColorScheme) -> PaletteColors {
         switch (self, scheme) {
-        case (.midnight, .dark): PaletteColors(start: 0x09131F, end: 0x063B36, accent: 0x6EE3B8, surface: 0xFFFFFF)
-        case (.midnight, _):     PaletteColors(start: 0xF7FAF9, end: 0xE3F2EC, accent: 0x045E4D, surface: 0xFFFFFF)
+        case (.midnight, .dark): PaletteColors(start: 0x081A15, end: 0x102B22, accent: 0xA9DFBE, surface: 0xFFF3DB)
+        case (.midnight, _):     PaletteColors(start: 0xFFFBF4, end: 0xF5EFE4, accent: 0x104533, surface: 0xFFFCF7)
         case (.coastal, .dark):  PaletteColors(start: 0x0D182A, end: 0x193654, accent: 0x94CAFF, surface: 0xCBEDFF)
         case (.coastal, _):      PaletteColors(start: 0xF6FAFF, end: 0xDFECFC, accent: 0x21568E, surface: 0xF9FCFF)
         case (.plum, .dark):     PaletteColors(start: 0x1D1427, end: 0x3C284C, accent: 0xDDB5FC, surface: 0xF4D6FF)
@@ -112,7 +112,7 @@ private extension Color {
 }
 
 struct Theme {
-    static let positive = Color.adaptive(light: 0x045E4D, dark: 0x6EE3B8)
+    static let positive = Color.adaptive(light: 0x07663D, dark: 0x9DE1B4)
     static let coral = Color.adaptive(light: 0xA8381C, dark: 0xFF9B79)
 
     let palette: AppPalette
@@ -162,7 +162,7 @@ private struct EntryFieldSurface: ViewModifier {
         let colors = theme.palette.colors(for: scheme)
         let shape = RoundedRectangle(cornerRadius: SparedayLayout.fieldRadius, style: .continuous)
         let base = Color(rgb: scheme == .dark ? colors.end : colors.surface)
-        let apricot = Color(rgb: 0xFFBC94)
+        let apricot = Color(rgb: 0xD5B77C)
         content
             .textFieldStyle(.plain)
             .focused($focused)
@@ -189,7 +189,7 @@ extension View {
 }
 
 struct AppAppearanceStyle: ViewModifier {
-    @AppStorage(AppAppearance.storageKey) private var appearance = AppAppearance.dark
+    @AppStorage(AppAppearance.storageKey) private var appearance = AppAppearance.system
     @AppStorage(AppPalette.storageKey) private var palette = AppPalette.midnight
 
     func body(content: Content) -> some View {
@@ -224,7 +224,7 @@ struct MacLedgerRowStyle: ButtonStyle {
 #endif
 
 struct AppearancePicker: View {
-    @AppStorage(AppAppearance.storageKey) private var appearance = AppAppearance.dark
+    @AppStorage(AppAppearance.storageKey) private var appearance = AppAppearance.system
     @AppStorage(AppPalette.storageKey) private var palette = AppPalette.midnight
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -284,5 +284,35 @@ private struct PaletteSwatch: View {
             .overlay(Capsule().strokeBorder(Color(rgb: colors.accent, opacity: 0.3)))
             .frame(width: 30, height: 19)
             .accessibilityHidden(true)
+    }
+}
+
+struct SparedayBalance: View {
+    @Environment(\.theme) private var theme
+    let amount: Double
+    let date: String
+
+    var body: some View {
+        let dark = theme.palette.colors(for: .dark)
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Projected balance").font(.headline)
+            Text(amount.dollars)
+                .font(.system(.largeTitle, design: .serif, weight: .semibold))
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                .foregroundStyle(amount < 0 ? Color(rgb: 0xFFB59F) : Color(rgb: 0xFFF7E9))
+            Text("As of " + Dates.label(date)).font(.subheadline)
+        }
+        .foregroundStyle(Color(rgb: 0xFFF7E9))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(20)
+        .background(alignment: .trailing) {
+            Text("Sp").font(.system(size: 96, weight: .semibold, design: .serif))
+                .tracking(-8).foregroundStyle(Color.white.opacity(0.065))
+                .padding(.trailing, 22).accessibilityHidden(true)
+        }
+        .background(LinearGradient(colors: [Color(rgb: theme.palette == .midnight ? 0x124936 : dark.end),
+                                            Color(rgb: dark.start)], startPoint: .topLeading, endPoint: .bottomTrailing))
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }

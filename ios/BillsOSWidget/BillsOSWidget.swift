@@ -80,7 +80,7 @@ struct CalendarWidgetView: View {
     let entry: CalendarWidgetEntry
     var body: some View {
         VStack(alignment:.leading,spacing:8) {
-            Label("Spareday",systemImage:"calendar.badge.clock").font(.caption.bold()).foregroundStyle(.mint)
+            Text("Spareday").font(.system(.subheadline,design:.serif,weight:.bold)).foregroundStyle(Color(red:1,green:0.95,blue:0.83))
             if let summary = entry.summary {
                 if let next = summary.next {
                     Text(next.name).font(.headline).lineLimit(2)
@@ -92,7 +92,7 @@ struct CalendarWidgetView: View {
                 Text("Updated "+entry.date.formatted(date:.omitted,time:.shortened)).font(.caption2).foregroundStyle(.secondary)
             } else { Text(entry.message).font(.subheadline) }
         }.frame(maxWidth:.infinity,alignment:.leading).foregroundStyle(.white).privacySensitive()
-        .containerBackground(for:.widget) { LinearGradient(colors:[Color(red:0.035,green:0.075,blue:0.12),Color(red:0.025,green:0.23,blue:0.21)],startPoint:.topLeading,endPoint:.bottomTrailing) }
+        .containerBackground(for:.widget) { LinearGradient(colors:[Color(red:0.07,green:0.27,blue:0.2),Color(red:0.03,green:0.1,blue:0.08)],startPoint:.topLeading,endPoint:.bottomTrailing) }
         .widgetURL(URL(string:"billsos://calendar"))
     }
 }

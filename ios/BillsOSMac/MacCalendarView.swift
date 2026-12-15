@@ -238,7 +238,7 @@ struct MacCalendarView: View {
         let items = day.items.filter { !unpaidOnly || !$0.completed }
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text(SpendingFunding.postedDate(day.date)).font(.title2.bold())
+                Text(SpendingFunding.postedDate(day.date)).font(.system(.title2,design:.serif,weight:.semibold))
                 Spacer()
                 Button("Done") { openedDay = nil }.keyboardShortcut(.cancelAction)
             }
@@ -412,7 +412,7 @@ struct MacCalendarView: View {
         VStack(alignment:.leading,spacing:8) {
             HStack(spacing:16) {
                 VStack(alignment:.leading,spacing:3) {
-                    Text("Cash outlook").font(.headline)
+                    Text("Cash outlook").font(.system(.title3,design:.serif,weight:.semibold))
                     Text("Lowest projected balance").font(.caption).foregroundStyle(.secondary)
                     Text(low.ending.dollars).font(.title3.bold()).monospacedDigit()
                         .foregroundStyle(low.ending < 0 ? Theme.coral : .primary)

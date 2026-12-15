@@ -17,8 +17,8 @@ struct AppLockView<Content: View>: View {
                 ZStack {
                     AppBackground().ignoresSafeArea()
                     VStack(spacing:24) {
-                        Image(systemName:"lock.shield").font(.system(size:48)).foregroundStyle(theme.accent)
-                        Text("Spareday is locked").font(.title.bold())
+                        Image("SparedayMark").resizable().frame(width:82,height:82).clipShape(RoundedRectangle(cornerRadius:18,style:.continuous)).accessibilityHidden(true)
+                        Text("Spareday is locked").font(.system(.title,design:.serif,weight:.semibold))
                         Button("Unlock",systemImage:PlatformPrivacy.unlockIcon) { Task { await unlock() } }.buttonStyle(.borderedProminent).disabled(busy)
                         if let message { Text(message).font(.footnote).multilineTextAlignment(.center) }
                         Button("Sign out") { Task { await store.logout() } }

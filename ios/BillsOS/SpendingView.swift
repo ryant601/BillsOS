@@ -176,7 +176,7 @@ struct SpendingView: View {
     private var welcome: some View {
         Panel {
             Image(systemName:"cart.fill").font(.system(size:36)).foregroundStyle(theme.accent)
-            Text("Everyday money, in focus.").font(.title.bold())
+            Text("Everyday money, in focus.").font(.system(.title,design:.serif,weight:.semibold))
             Text(owner ? "See your spending between transfers, the places you visit, and what’s available for the days ahead." : "Sign in with the owner account to see your connected spending account.").foregroundStyle(.secondary)
             if owner { Button("Choose or connect an account",systemImage:"building.columns") { bankSettings = true }.buttonStyle(.borderedProminent) }
         }
@@ -340,7 +340,7 @@ struct SpendingView: View {
     }
     private var categoriesCard: some View {
         Panel {
-            Text("Where it went").font(.title3.bold())
+            Text("Where it went").font(.system(.title3,design:.serif,weight:.semibold))
             Text("Posted purchases · tap a category to explore").font(.caption).foregroundStyle(.secondary)
             Chart(Array(data["categories"].list.enumerated()),id:\.offset) { i,c in
                 SectorMark(angle:.value("Spent",dollars(c["amountCents"])),innerRadius:.ratio(0.68),angularInset:2).cornerRadius(4).foregroundStyle(SpendingStyle.color(i))
@@ -369,7 +369,7 @@ struct SpendingView: View {
     }
     private var merchantsCard: some View {
         Panel {
-            Text("Your top places").font(.title3.bold())
+            Text("Your top places").font(.system(.title3,design:.serif,weight:.semibold))
             ForEach(Array(data["merchants"].list.prefix(3).enumerated()),id:\.offset) { i,m in
                 Button { showActivity(SpendingDrill(title:m["name"].text,filter:"purchases",merchant:m["name"].text)) } label: {
                     HStack(spacing:12) {
@@ -383,7 +383,7 @@ struct SpendingView: View {
     }
     private var recentCard: some View {
         Panel {
-            HStack { Text("Latest activity").font(.title3.bold()); Spacer(); Button("See all") { showActivity(SpendingDrill(title:"All activity")) }.font(.footnote.bold()) }
+            HStack { Text("Latest activity").font(.system(.title3,design:.serif,weight:.semibold)); Spacer(); Button("See all") { showActivity(SpendingDrill(title:"All activity")) }.font(.footnote.bold()) }
             Text("Tap a transaction to change its category.").font(.caption).foregroundStyle(.secondary)
             ForEach(Array(data["transactions"].list.prefix(5).enumerated()),id:\.offset) { _,t in
                 Button { selected = SourceSelection(value:t) } label: { SpendingTransactionRow(value:t) }.buttonStyle(.plain)

@@ -84,11 +84,11 @@ struct LoginView: View {
             AppBackground()
             ScrollView {
                 VStack(alignment:.leading,spacing:28) {
-                    Image(systemName:"calendar.badge.clock").font(.system(size:42)).foregroundStyle(theme.accent)
-                    Text("Spareday").font(.system(size:44,weight:.bold))
+                    Image("SparedayMark").resizable().frame(width:76,height:76).clipShape(RoundedRectangle(cornerRadius:17,style:.continuous)).accessibilityHidden(true)
+                    Text("Spareday").font(.system(size:44,weight:.semibold,design:.serif))
                     Text("See what’s due and what’s left.").font(.title3).foregroundStyle(.secondary)
                     Panel {
-                        Text("Sign in").font(.title2.bold())
+                        Text("Sign in").font(.system(.title2,design:.serif,weight:.semibold))
                         #if os(macOS)
                         if savedLogin {
                             Button("Sign in with Touch ID or Mac password", systemImage: "touchid") {
@@ -184,7 +184,7 @@ struct DashboardView: View {
                                 Text(week.label).font(.subheadline).foregroundStyle(.secondary)
                                 Button { detail = CashDetailSelection(title:"Week-end cash",start:week.start,end:day.date,kind:.balance) } label: {
                                     HStack(spacing:12) {
-                                        Text(day.ending.dollars).font(.system(size:42,weight:.bold)).minimumScaleFactor(0.5).lineLimit(1)
+                                        Text(day.ending.dollars).font(.system(size:42,weight:.semibold,design:.serif)).minimumScaleFactor(0.5).lineLimit(1)
                                         Image(systemName:"chevron.right").font(.subheadline.bold()).foregroundStyle(.secondary)
                                     }.contentShape(Rectangle())
                                 }.buttonStyle(.plain).accessibilityHint("Shows how this week’s projected ending cash is built.")
@@ -201,7 +201,7 @@ struct DashboardView: View {
                                 }.buttonStyle(.plain).accessibilityHint("Shows the activity leading to this low balance.")
                             }
                             CashChart(days:weekDays,floor:store.workspace["floor"] == .null ? 950 : store.workspace["floor"].number)
-                            Text("This week’s items").font(.title2.bold())
+                            Text("This week’s items").font(.system(.title2,design:.serif,weight:.semibold))
                             if weekItems.isEmpty { Text("No calendar items this week.").foregroundStyle(.secondary) }
                             ForEach(weekItems) { day in
                                 Panel {
@@ -242,7 +242,7 @@ struct PaymentRow: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             } value: {
-                Text(abs(payment.amount).dollars).font(.body.monospacedDigit())
+                Text((payment.amount > 0 ? "+" : payment.amount < 0 ? "−" : "") + abs(payment.amount).dollars).font(.body.monospacedDigit())
                     .foregroundStyle(payment.amount > 0 ? Theme.positive : .primary)
             }
         }.sheet(isPresented:$editing) { OccurrenceEditor(payment:payment).billsSheetSize() }
@@ -278,17 +278,20 @@ struct PaymentCalendarView: View {
             ZStack {
                 AppBackground()
                 ScrollView {
-                    LazyVStack(alignment:.leading,spacing:18) {
+                    LazyVStack(alignment:.leading,spacing:14) {
                         StatusBanner()
-                        Panel {
-                            PanelNavigationLink(title: "Find a payment day", systemImage: "calendar.badge.plus") { PaymentDayView() }
-                            PanelNavigationLink(title: "Plan ahead", systemImage: "arrow.triangle.branch") { SuggestionsView() }
+                        if search.isEmpty, let end = monthDays.last {
+                            Button {
+                                detail = CashDetailSelection(title:"Month-end cash",start:month+"-01",end:end.date,kind:.balance)
+                            } label: {
+                                SparedayBalance(amount:end.ending,date:end.date)
+                            }.buttonStyle(.plain)
                         }
                         Toggle("Unpaid only",isOn:$unpaidOnly)
                         if months.contains(month) {
                             Picker("Month", selection: $month) {
                                 ForEach(months, id: \.self) { Text(Dates.monthLabel($0)).tag($0) }
-                            }.pickerStyle(.menu)
+                            }.pickerStyle(.menu).font(.system(.title3,design:.serif,weight:.semibold))
                         }
                         if search.isEmpty {
                             if let low = monthDays.min(by: { $0.ending < $1.ending }) {
@@ -299,6 +302,10 @@ struct PaymentCalendarView: View {
                                 BillsCalendarAccountCard(refreshRevision:bankRefreshRevision)
                             }
                             #endif
+                        }
+                        Panel {
+                            PanelNavigationLink(title: "Find a payment day", systemImage: "calendar.badge.plus") { PaymentDayView() }
+                            PanelNavigationLink(title: "Plan ahead", systemImage: "arrow.triangle.branch") { SuggestionsView() }
                         }
                         if !search.isEmpty {
                             Text("Search results across all months").font(.headline)
@@ -316,9 +323,19 @@ struct PaymentCalendarView: View {
                         }
                         ForEach(visibleDays) { row in
                             let day = row.day
-                            Panel {
-                                HStack { Text(Dates.label(day.date)).font(.headline); Spacer(); Text(day.ending.dollars).font(.subheadline.monospacedDigit()).foregroundStyle(day.ending < 0 ? Theme.coral : Theme.positive) }
-                                ForEach(row.payments) { payment in PaymentRow(payment:payment) }
+                            VStack(alignment:.leading, spacing:8) {
+                                SparedayValueRow {
+                                    Text(Dates.label(day.date)).font(.system(.headline,design:.serif,weight:.semibold))
+                                } value: {
+                                    Text(day.ending.dollars).font(.subheadline.bold().monospacedDigit())
+                                        .foregroundStyle(day.ending < 0 ? Theme.coral : Theme.positive)
+                                }
+                                .padding(.horizontal,12).padding(.vertical,9)
+                                .background(.primary.opacity(0.055),in:RoundedRectangle(cornerRadius:10))
+                                ForEach(row.payments) { payment in
+                                    PaymentRow(payment:payment)
+                                    if payment.id != row.payments.last?.id { Divider().padding(.leading,52) }
+                                }
                             }
                         }
                     }.padding(20)

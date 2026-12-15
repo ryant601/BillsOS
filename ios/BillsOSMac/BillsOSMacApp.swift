@@ -104,7 +104,7 @@ struct MacWorkspaceView: View {
                 Section {
                     HStack(spacing:10) {
                         Image(nsImage:NSApplication.shared.applicationIconImage).resizable().frame(width:38,height:38)
-                        VStack(alignment:.leading,spacing:3) { Text("Spareday").font(.title2.bold()); Text("See what’s due and what’s left.").font(.caption).foregroundStyle(.secondary) }
+                        VStack(alignment:.leading,spacing:3) { Text("Spareday").font(.system(.title2,design:.serif,weight:.semibold)); Text("See what’s due and what’s left.").font(.caption).foregroundStyle(.secondary) }
                     }.padding(.vertical,14)
                 }
                 Section("Your household") { ForEach(MacSection.allCases.filter { $0 != .settings }) { item in Label(item.title,systemImage:item.icon).tag(item) } }

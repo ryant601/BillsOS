@@ -310,7 +310,7 @@ struct MacWeekWorkspace: View {
         let rows = self.rows
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(focusedDay.map { Dates.label($0) } ?? "This week’s items").font(.headline)
+                Text(focusedDay.map { Dates.label($0) } ?? "This week’s items").font(.system(.title3,design:.serif,weight:.semibold))
                 Spacer()
                 if focusedDay != nil {
                     Button("Show week") { focusedDay = nil }.controlSize(.small)
