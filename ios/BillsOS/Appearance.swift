@@ -205,6 +205,17 @@ struct AppAppearanceStyle: ViewModifier {
 }
 
 #if os(macOS)
+extension Theme {
+    // The toolbar, account and weekly summary use the same ink and paper pairing.
+    var paper: Color { Color(rgb: palette.colors(for: .dark).surface) }
+    var ink: Color { Color(rgb: palette.colors(for: .dark).end) }
+    var highlight: Color { Color(rgb: palette.colors(for: .dark).accent) }
+    var cover: LinearGradient {
+        LinearGradient(colors: [ink, Color(rgb: palette.colors(for: .dark).start)],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
 struct MacLedgerRowStyle: ButtonStyle {
     @Environment(\.theme) private var theme
     let selected: Bool

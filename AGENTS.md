@@ -87,3 +87,7 @@ These rules exist so future ChatGPT sessions handle this repository consistently
 
 If a future ChatGPT session starts work on this repo, read this file first and follow it before making changes.
 For architecture, data flow, fragile areas and open work, also read `docs/HANDOFF.md`.
+
+## Spareday branding
+
+Keep the approved ivory and evergreen Sp monogram consistent across iPhone, Mac, Xcode target icons, and in-app marks. When artwork changes, review both 1024 px masters together, retaining Mac optical margins. Run `python3 ios/scripts/check_brand.py --generate` with ImageMagick, inspect small sizes and commit the entire catalog and brand hashes together. Run `python3 ios/scripts/check_brand.py` before handoff. Preserve user-selected palettes.

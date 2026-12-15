@@ -210,25 +210,26 @@ struct MacWeekWorkspace: View {
     }
 
     private func forecastPanel(_ points: [ForecastPoint]) -> some View {
-        Panel {
-            HStack(alignment: .firstTextBaseline) {
+        VStack(alignment: .leading, spacing: 12) {
+            SparedayValueRow {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(activePreview == nil ? "Weekly cash outlook" : "Payment date preview")
-                        .font(.headline)
+                        .font(.system(.title2, design: .serif, weight: .semibold))
                     if let first = points.first, let last = points.last {
                         Text("\(Dates.label(first.date)) – \(Dates.label(last.date))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
-                Spacer()
+            } value: {
                 if let last = points.last {
                     VStack(alignment: .trailing, spacing: 4) {
                         Text(activePreview == nil ? "Projected week-end cash" : "Proposed ending cash")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Text((last.proposed ?? last.current).dollars)
-                            .font(.title2.bold().monospacedDigit())
+                            .font(.system(.title, design: .serif, weight: .semibold)).monospacedDigit()
+                            .foregroundStyle((last.proposed ?? last.current) < 0 ? Theme.coral : theme.paper)
                     }
                 }
             }
@@ -236,7 +237,7 @@ struct MacWeekWorkspace: View {
             if activePreview != nil {
                 HStack(spacing: 16) {
                     Label("Current", systemImage: "line.horizontal.3").foregroundStyle(.secondary)
-                    Label("Proposed", systemImage: "line.diagonal").foregroundStyle(theme.accent)
+                    Label("Proposed", systemImage: "line.diagonal").foregroundStyle(theme.highlight)
                     Label("Lower than current", systemImage: "circle.fill").foregroundStyle(Theme.coral)
                 }
                 .font(.caption)
@@ -248,7 +249,7 @@ struct MacWeekWorkspace: View {
                     Text(point.current.dollars).monospacedDigit()
                     if let proposed = point.proposed {
                         Text("→").foregroundStyle(.secondary)
-                        Text(proposed.dollars).monospacedDigit().foregroundStyle(theme.accent)
+                        Text(proposed.dollars).monospacedDigit().foregroundStyle(theme.highlight)
                     }
                 }
                 .font(.caption)
@@ -258,6 +259,12 @@ struct MacWeekWorkspace: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+        .foregroundStyle(theme.paper)
+        .background(theme.cover, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(theme.highlight.opacity(0.28)).allowsHitTesting(false))
+        .environment(\.colorScheme, .dark)
     }
 
     private func forecastChart(_ points: [ForecastPoint]) -> some View {
@@ -265,12 +272,17 @@ struct MacWeekWorkspace: View {
             ForEach(points) { point in
                 LineMark(x: .value("Day", point.day), y: .value("Cash", point.current),
                          series: .value("Series", "Current"))
-                    .foregroundStyle(activePreview == nil ? theme.accent : Color.secondary)
+                    .foregroundStyle(activePreview == nil ? theme.highlight : Color.secondary)
                     .lineStyle(StrokeStyle(lineWidth: 2, dash: activePreview == nil ? [] : [5, 4]))
+                if activePreview == nil {
+                    PointMark(x: .value("Day", point.day), y: .value("Cash", point.current))
+                        .foregroundStyle(point.current < 0 ? Theme.coral : theme.paper)
+                        .symbolSize(point.date == focusedDay ? 65 : 24)
+                }
                 if let proposed = point.proposed {
                     LineMark(x: .value("Day", point.day), y: .value("Cash", proposed),
                              series: .value("Series", "Proposed"))
-                        .foregroundStyle(theme.accent)
+                        .foregroundStyle(theme.highlight)
                         .lineStyle(StrokeStyle(lineWidth: 3))
                     if abs(proposed - point.current) >= 0.005 {
                         PointMark(x: .value("Day", point.day), y: .value("Cash", proposed))
@@ -330,6 +342,10 @@ struct MacWeekWorkspace: View {
                                 selectedID = row.id
                             } label: {
                                 HStack(spacing: 10) {
+                                    Image(systemName: row.payment.completed ? "checkmark" : row.amount > 0 ? "arrow.down.left" : "arrow.up.right")
+                                        .font(.caption.bold()).frame(width: 26, height: 26)
+                                        .foregroundStyle(row.amount > 0 ? Theme.positive : theme.accent)
+                                        .background(theme.accent.opacity(0.10), in: Circle()).accessibilityHidden(true)
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(row.name).font(.subheadline.weight(.medium))
                                         Text("\(Dates.label(row.date)) · \(row.status)")
