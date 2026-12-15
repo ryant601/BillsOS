@@ -97,14 +97,26 @@ import UserNotifications
     }
 }
 final class MacNotificationDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    private var appearance: NSKeyValueObservation?
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
-        // Load the running bundle’s icon directly when switching between Xcode products.
-        if let url = Bundle.main.url(forResource: "MacAppIcon", withExtension: "icns"),
-           let icon = NSImage(contentsOf: url) {
-            NSApplication.shared.applicationIconImage = icon
+        appearance = NSApp.observe(\.effectiveAppearance, options: [.initial, .new]) { _, _ in
+            Task { @MainActor in
+                if NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua,
+                   let icon = NSImage(named: "SparedayNight") {
+                    NSApp.applicationIconImage = icon
+                } else if let url = Bundle.main.url(forResource: "MacAppIcon", withExtension: "icns") {
+                    NSApp.applicationIconImage = NSImage(contentsOf: url)
+                } else { NSApp.applicationIconImage = nil }
+            }
         }
         if MacPreview.enabled { NSApplication.shared.activate() }
+    }
+    func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+        Task { @MainActor in await LiveAlerts.shared.received(token) }
+    }
+    func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        Task { @MainActor in LiveAlerts.shared.failed() }
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter,willPresent notification: UNNotification,withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions)->Void) { completionHandler([.banner,.sound,.list]) }
     func userNotificationCenter(_ center: UNUserNotificationCenter,didReceive response: UNNotificationResponse,withCompletionHandler completionHandler: @escaping ()->Void) {
@@ -178,7 +190,7 @@ struct MacWorkspaceView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .onChange(of:route.tab) { _, tab in if tab == .calendar { section = .calendar }; if tab == .spending { section = .spending } }
-        .onChange(of:route.requestID) { _, _ in section = .calendar }
+        .onChange(of:route.requestID) { _, _ in section = .calendar; Task { await store.refresh() } }
         .onReceive(NotificationCenter.default.publisher(for:.init("BillsOS.newExpense"))) { _ in if store.signedIn && store.snapshot?.viewOnly == false && !store.demo { newItem = .expense } }
         .sheet(item:$newItem) { AddItemForm(kind:$0).billsSheetSize() }
     }
@@ -190,7 +202,7 @@ struct MacSettingsView: View {
             Form {
                 AppearancePicker()
                 Section("Privacy") { AppLockSettings() }
-                Section("Notifications") { NavigationLink { NotificationSettingsView() } label: { Label("Calendar reminders",systemImage:"bell.badge") } }
+                Section("Notifications") { NavigationLink { NotificationSettingsView() } label: { Label("Notifications",systemImage:"bell.badge") } }
                 Section("Web workspace") {
                     Link("Open Spareday on the web",destination:BillsStore.base)
                     Text("Your Mac, iPhone and web app use the same saved plan. Bank connections and categories are shared; appearance and notification preferences are local to this device.").font(.caption).foregroundStyle(.secondary)

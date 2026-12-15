@@ -29,6 +29,9 @@ project = (root/"Spareday.xcodeproj/project.pbxproj").read_text()
 assert project.count("CODE_SIGN_ENTITLEMENTS = BillsOSMac/SignedMac.entitlements;") == 2
 signed = plistlib.loads((root/"BillsOSMac/SignedMac.entitlements").read_bytes())
 assert signed.pop("keychain-access-groups") == ["$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)"]
+assert signed.pop("com.apple.developer.aps-environment") == "development"
+assert project.count("CODE_SIGN_ENTITLEMENTS = BillsOS/BillsOS.entitlements;") == 2
+assert plistlib.loads((root/"BillsOS/BillsOS.entitlements").read_bytes())["aps-environment"] == "development"
 assert signed == plistlib.loads((root/"BillsOSMac/BillsOSMac.entitlements").read_bytes())
 
 check("com.billsos.personal")

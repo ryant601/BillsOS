@@ -490,6 +490,7 @@ enum APIError: LocalizedError {
             let workspace = try await json("api/mobile/workspace"), planning = try await json("api/planning")
             guard signedIn, !demo, !Task.isCancelled else { return }
             self.workspace = workspace; self.planning = planning
+            LiveAlerts.shared.restore(self)
             await PlanNotifications.refresh(snapshot:snapshot, floor:workspace["floor"].number)
         } catch {
             if !Task.isCancelled { self.error = error.localizedDescription }

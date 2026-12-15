@@ -14,6 +14,7 @@ const { cleanCalendarNotes } = require("./calendar-note-cleanup");
 const app = express();
 const access = createAccessControl(process.env);
 const DATA_DIR = process.env.BILLS_DATA_DIR || path.join(__dirname, "data");
+const pushAlerts = require("./mobile-push").create(DATA_DIR);
 const CHECKMARK_FILE = path.join(DATA_DIR, "checkmarks.json");
 const BILLS_FILE = path.join(DATA_DIR, "bills.json");
 
@@ -32,7 +33,7 @@ app.use((req, res, next) => {
   const file = req.path;
   if (/^\/(?:data|history|backups?|test|scripts|node_modules|docs|ios)(?:\/|$)/i.test(file) ||
       /(?:^|\/)\./.test(file) || /\.(?:json|jsonl|env|log|bak|sql|md|enc)$/i.test(file) ||
-      /^\/(?:server|bank-ledger|bank-plaid|mobile-api|calendar-suggestion-manager|mobile-workspace|planning-workspace|mobile-history|mobile-widget|payment-plan-migration|liability-manager|credit-card-manager|access-control|assistant-api|bills-data-integrity|calendar-note-cleanup|calendar-adjustment-recovery|html-hotfix-loader|[^/]*-preload)\.js$/i.test(file)) {
+      /^\/(?:server|bank-ledger|bank-plaid|mobile-push|mobile-api|calendar-suggestion-manager|mobile-workspace|planning-workspace|mobile-history|mobile-widget|payment-plan-migration|liability-manager|credit-card-manager|access-control|assistant-api|bills-data-integrity|calendar-note-cleanup|calendar-adjustment-recovery|html-hotfix-loader|[^/]*-preload)\.js$/i.test(file)) {
     res.setHeader("Cache-Control", "no-store");
     return res.status(404).end();
   }
@@ -118,7 +119,9 @@ function writeBillsData(data) {
   cleanCalendarNotes(clean);
   clean.updatedAt = new Date().toISOString();
   archiveBillsData();
-  return writeJsonFile(BILLS_FILE, clean);
+  const saved = writeJsonFile(BILLS_FILE, clean);
+  pushAlerts.changed();
+  return saved;
 }
 
 function archiveBillsData() {
@@ -300,6 +303,7 @@ app.post("/login", (req, res) => {
 });
 
 function logout(_req, res) {
+  pushAlerts.logout(_req);
   res.setHeader("Set-Cookie", `${access.COOKIE_NAME}=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0`);
   res.redirect("/login");
 }
@@ -372,6 +376,7 @@ function syncFixedPaymentPlans() {
   });
 }
 try { syncFixedPaymentPlans(); } catch (_err) { console.error('Payment plan migration could not complete; original tracker data is retained.'); }
+pushAlerts.register(app);
 require('./mobile-widget').registerOwner(app,widgetDependencies);
 require('./bank-plaid').register(app,{directory:DATA_DIR});
 require('./planning-workspace').register(app, {

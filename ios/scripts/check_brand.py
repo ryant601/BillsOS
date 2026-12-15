@@ -51,3 +51,11 @@ for sdk, name in [('iphoneos','AppIcon'), ('macosx','MacAppIcon')]:
     if sum(f'SDKROOT = {sdk};' in row and f'ASSETCATALOG_COMPILER_APPICON_NAME = {name};' in row for row in project.splitlines()) != 2:
         raise SystemExit(f'Check Debug and Release icon assignments for {sdk}')
 print('Spareday icons verified for both Xcode targets, ten Mac slots and two in-app marks.')
+
+dark = mobile.parent / 'Dark.png'
+verify_png(dark, 1024)
+verify_png(mac / 'SparedayNight.imageset/Mark.png', 1024)
+variants = json.loads((mobile.parent / 'Contents.json').read_text())['images']
+assert any(item.get('filename') == dark.name and
+           dict(appearance='luminosity', value='dark') in item.get('appearances', [])
+           for item in variants), 'Missing dark iPhone icon'

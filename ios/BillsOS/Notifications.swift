@@ -25,6 +25,12 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
         UNUserNotificationCenter.current().delegate = self
         return true
     }
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+        Task { @MainActor in await LiveAlerts.shared.received(token) }
+    }
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        Task { @MainActor in LiveAlerts.shared.failed() }
+    }
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .sound, .list])
     }
@@ -38,6 +44,89 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
 }
 
 #endif
+@MainActor final class LiveAlerts: ObservableObject {
+    static let shared = LiveAlerts()
+    private static let key = "spareday.liveAlerts"
+    @Published private(set) var enabled = UserDefaults.standard.bool(forKey: "spareday.liveAlerts")
+    @Published private(set) var busy = false
+    @Published private(set) var status = ""
+    private weak var store: BillsStore?
+    private var registered = false
+    private var attempt = 0
+
+    func restore(_ store: BillsStore) {
+        guard enabled, !registered, !busy, !store.demo, store.snapshot?.viewOnly == false else { return }
+        register(store)
+    }
+    func register(_ store: BillsStore) {
+        guard !busy, store.signedIn, !store.demo else { return }
+        self.store = store
+        busy = true
+        status = "Connecting to Apple…"
+        attempt += 1
+        let ticket = attempt
+        #if os(iOS)
+        UIApplication.shared.registerForRemoteNotifications()
+        #else
+        NSApplication.shared.registerForRemoteNotifications()
+        #endif
+        Task {
+            try? await Task.sleep(for: .seconds(30))
+            if ticket == attempt && busy { failed() }
+        }
+    }
+    func failed() {
+        guard busy else { return }
+        busy = false
+        status = "Couldn’t register with Apple. Check your connection and try again."
+    }
+    func received(_ data: Data) async {
+        guard let store, store.signedIn, !store.demo, enabled || busy else { return }
+        attempt += 1
+        let ticket = attempt
+        busy = true
+        defer { if ticket == attempt { busy = false } }
+        #if os(iOS)
+        let platform = "ios"
+        #else
+        let platform = "mac"
+        #endif
+        do {
+            let token = data.map { String(format:"%02x", $0) }.joined()
+            _ = try await store.json("api/mobile/push", body:["action":"enable","platform":platform,"token":token])
+            guard ticket == attempt, store.signedIn else { return }
+            registered = true
+            enabled = true
+            UserDefaults.standard.set(true,forKey:Self.key)
+            status = "Connected on this device."
+        } catch { status = error.localizedDescription }
+    }
+    func perform(_ action: String, store: BillsStore) async {
+        guard !busy, !store.demo else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await store.json("api/mobile/push", body:["action":action])
+            if action == "disable" { reset() }
+            else { status = "Apple accepted the test. Check Notification Center." }
+        } catch { status = error.localizedDescription }
+    }
+    func reset() {
+        attempt += 1
+        store = nil
+        busy = false
+        registered = false
+        enabled = false
+        status = ""
+        UserDefaults.standard.removeObject(forKey:Self.key)
+        #if os(iOS)
+        UIApplication.shared.unregisterForRemoteNotifications()
+        #else
+        NSApplication.shared.unregisterForRemoteNotifications()
+        #endif
+    }
+}
+
 enum NotificationSample: String, CaseIterable, Identifiable, Hashable {
     case today = "Today’s payments", tomorrow = "Tomorrow’s bills", cushion = "Cash cushion"
     var id: String { rawValue }
@@ -61,6 +150,13 @@ struct NotificationSettingsView: View {
     @EnvironmentObject private var store: BillsStore
     @Environment(\.scenePhase) private var phase
     @AppStorage(PlanNotifications.key) private var reminders = false
+    @ObservedObject private var live = LiveAlerts.shared
+    @AppStorage("spareday.evening") private var evening = true
+    @AppStorage("spareday.morning") private var morning = false
+    @AppStorage("spareday.cushion") private var cushion = true
+    @AppStorage("spareday.am") private var am = 8
+    @AppStorage("spareday.pm") private var pm = 18
+    @State private var upcoming = ""
     @State private var sample = NotificationSample.today
     @State private var permission = UNAuthorizationStatus.notDetermined
     @State private var sending = false
@@ -81,15 +177,37 @@ struct NotificationSettingsView: View {
         ZStack {
             AppBackground()
             Form {
+                if !store.demo && store.snapshot?.viewOnly == false {
+                    Section("Calendar changes") {
+                        Text("Get a push when your plan changes on another device. Names and amounts stay private.").font(.footnote).foregroundStyle(.secondary)
+                        if live.enabled {
+                            Button("Send a test push") { Task { await live.perform("test",store:store) } }
+                            Button("Turn off push",role:.destructive) { Task { await live.perform("disable",store:store) } }
+                        } else {
+                            Button("Enable push on this device") { Task { await enablePush() } }
+                        }
+                        if !live.status.isEmpty { Text(live.status).font(.footnote) }
+                    }.disabled(live.busy)
+                }
                 Section("Calendar reminders") {
                     Toggle("Remind me on this device",isOn:$reminders)
-                    Text("Schedules tomorrow’s outflows and a cash-cushion alert from your latest calendar. Open Spareday regularly: changes made elsewhere cannot update these reminders until this device refreshes. These are local reminders; live push is not connected yet.").font(.footnote).foregroundStyle(.secondary)
-                    if reminders { Text("A successful refresh replaces the next 14 days of reminders. Notification text omits account names and amounts.").font(.caption) }
-                }
-                Section {
-                    Label("Notification preview", systemImage:"bell.badge")
-                    Text("Try the banner, sound, and tap-to-open experience with sample alerts. These examples do not use or change your bills.")
-                    Text("Live push alerts are not connected yet. This preview schedules one alert on this device.").font(.footnote).foregroundStyle(.secondary)
+                    if reminders {
+                        Toggle("Tomorrow’s payments",isOn:$evening)
+                        if evening {
+                            Picker("Evening",selection:$pm) {
+                                ForEach(16...21,id:\.self) { Text("\($0-12) PM").tag($0) }
+                            }
+                        }
+                        Toggle("Payments due today",isOn:$morning)
+                        Toggle("Below cushion tomorrow",isOn:$cushion)
+                        if morning || cushion {
+                            Picker("Morning",selection:$am) {
+                                ForEach(6...11,id:\.self) { Text("\($0) AM").tag($0) }
+                            }
+                        }
+                        Text("Times are Eastern. Reminders use the next 14 days of your calendar and update when you refresh this device.").font(.footnote).foregroundStyle(.secondary)
+                        Text(upcoming).font(.footnote)
+                    }
                 }
                 Section("Preview an alert") {
                     Picker("Example", selection:$sample) {
@@ -120,9 +238,12 @@ struct NotificationSettingsView: View {
                     Text("Change permission in System Settings → Notifications → Spareday.").font(.footnote)
                     #endif
                 }
-            }.scrollContentBackground(.hidden)
+            }.formStyle(.grouped).scrollContentBackground(.hidden)
         }.navigationTitle("Notifications")
-        .task { await updatePermission() }
+        .task { await updatePermission(); await showUpcoming() }
+        .onChange(of:[am,pm,evening ? 1:0,morning ? 1:0,cushion ? 1:0]) { _, _ in
+            Task { await reschedule() }
+        }
         .onChange(of:reminders) { _, next in
             Task {
                 if next {
@@ -130,14 +251,37 @@ struct NotificationSettingsView: View {
                         if await center.notificationSettings().authorizationStatus == .notDetermined { _ = try await center.requestAuthorization(options:[.alert,.sound]) }
                         await updatePermission()
                         guard NotificationPermission.allowed(permission) else { reminders = false; message = "Allow notifications in system settings first."; return }
-                        await PlanNotifications.refresh(snapshot:store.snapshot,floor:store.workspace["floor"].number)
+                        await reschedule()
                     } catch { reminders = false; message = error.localizedDescription }
-                } else { PlanNotifications.clear() }
+                } else { await PlanNotifications.stopReminders() }
             }
         }
         .onChange(of:phase) { _, next in
-            if next == .active { Task { await updatePermission() } }
+            if next == .active { Task { await updatePermission(); await showUpcoming() } }
         }
+    }
+    private func enablePush() async {
+        do {
+            if await center.notificationSettings().authorizationStatus == .notDetermined {
+                _ = try await center.requestAuthorization(options:[.alert,.sound])
+            }
+            await updatePermission()
+            guard NotificationPermission.allowed(permission) else { message = "Allow notifications in system settings first."; return }
+            live.register(store)
+        } catch { message = error.localizedDescription }
+    }
+    private func reschedule() async {
+        guard !store.demo else { return }
+        await PlanNotifications.refresh(snapshot:store.snapshot,floor:store.workspace["floor"].number)
+        await showUpcoming()
+    }
+    private func showUpcoming() async {
+        let requests = await center.pendingNotificationRequests()
+        let dates = requests.filter { $0.identifier.hasPrefix("billsos-plan-") }
+            .compactMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() }
+        if let next = dates.min() {
+            upcoming = "\(dates.count) scheduled · Next \(next.formatted(date:.abbreviated,time:.shortened)) local time"
+        } else { upcoming = "No upcoming reminders scheduled." }
     }
     private func updatePermission() async {
         permission = await center.notificationSettings().authorizationStatus
@@ -173,7 +317,16 @@ struct NotificationSettingsView: View {
     static let key = "billsos-plan-reminders"
     private static var generation = 0
     private static var suspended = false
+    static func stopReminders() async {
+        generation += 1
+        let version = generation
+        let center = UNUserNotificationCenter.current()
+        let requests = await center.pendingNotificationRequests()
+        guard version == generation else { return }
+        center.removePendingNotificationRequests(withIdentifiers:requests.filter { $0.identifier.hasPrefix("billsos-plan-") }.map(\.identifier))
+    }
     static func clear() {
+        LiveAlerts.shared.reset()
         generation += 1; suspended = true
         let center = UNUserNotificationCenter.current()
         center.removeAllPendingNotificationRequests(); center.removeAllDeliveredNotifications()
@@ -189,22 +342,30 @@ struct NotificationSettingsView: View {
         center.removePendingNotificationRequests(withIdentifiers:requests.filter { $0.identifier.hasPrefix("billsos-plan-") }.map(\.identifier))
         var calendar = Calendar(identifier:.gregorian); calendar.timeZone = TimeZone(identifier:"America/New_York")!
         let now = Date(),end = calendar.date(byAdding:.day,value:14,to:now) ?? now
+        let prefs = UserDefaults.standard
+        let am = prefs.object(forKey:"spareday.am") as? Int ?? 8
+        let pm = prefs.object(forKey:"spareday.pm") as? Int ?? 18
         for day in snapshot.days {
             guard generation == version, !suspended else { return }
             let date = Dates.date(day.date)
             guard date >= calendar.startOfDay(for:now),date <= end else { continue }
             let unpaid = day.items.filter { $0.amount < 0 && !$0.completed }
             if !unpaid.isEmpty {
+                if prefs.bool(forKey:"spareday.morning"),
+                   let fire = calendar.date(bySettingHour:am,minute:0,second:0,of:date), fire > now {
+                    await add(id:"billsos-plan-today-"+day.date,title:"Today’s payments",body:"You have \(unpaid.count) scheduled payment\(unpaid.count == 1 ? "" : "s") to review today.",date:day.date,fire:fire,calendar:calendar,center:center,version:version)
+                }
+                guard generation == version, (prefs.object(forKey:"spareday.evening") as? Bool ?? true) else { continue }
                 let fireDay = calendar.date(byAdding:.day,value:-1,to:date) ?? date
-                if let fire = calendar.date(bySettingHour:18,minute:0,second:0,of:fireDay), fire > now {
+                if let fire = calendar.date(bySettingHour:pm,minute:0,second:0,of:fireDay), fire > now {
                     await add(id:"billsos-plan-bills-"+day.date,title:"Spareday · Upcoming payments",body:"You have \(unpaid.count) scheduled outflow\(unpaid.count == 1 ? "" : "s") tomorrow. Review your latest calendar before paying.",date:day.date,fire:fire,calendar:calendar,center:center,version:version)
                 }
             }
         }
         guard generation == version, !suspended else { return }
-        if let low = snapshot.days.first(where: { $0.date > Dates.today && Dates.date($0.date) <= end && $0.ending < floor }) {
+        if (prefs.object(forKey:"spareday.cushion") as? Bool ?? true), let low = snapshot.days.first(where: { $0.date > Dates.today && Dates.date($0.date) <= end && $0.ending < floor }) {
             let before = calendar.date(byAdding:.day,value:-1,to:Dates.date(low.date)) ?? now
-            let proposed = calendar.date(bySettingHour:9,minute:0,second:0,of:before) ?? now
+            let proposed = calendar.date(bySettingHour:am,minute:0,second:0,of:before) ?? now
             if proposed > now { await add(id:"billsos-plan-cushion",title:"Spareday · Review your cushion",body:"Your saved forecast has a day below your chosen cushion. Tap to review the outlook.",date:low.date,fire:proposed,calendar:calendar,center:center,version:version) }
         }
     }
