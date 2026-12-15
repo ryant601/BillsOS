@@ -56,7 +56,7 @@ function editOccurrence(data,input,legacy={}){
  }
  return next;
 }
-function sources(data){return ['bills','income','oneTimeEvents'].flatMap(collection=>(data[collection]||[]).filter(r=>!String(r.id).startsWith('__billsos_')&&r.type!=='balance-opening-adjustment').map(r=>({...r,collection,amount:Number(r.amount??r.value??0),...(collection==='income'?{startDate:r.startDate||r.start||r.anchorDate||''}:{}),...(collection==='oneTimeEvents'?{date:r.date||r.iso||r.startDate||r.effectiveDate||''}:{})})));}
+function sources(data){return ['bills','income','oneTimeEvents'].flatMap(collection=>(data[collection]||[]).filter(r=>!String(r.id).startsWith('__billsos_')&&r.type!=='balance-opening-adjustment'&&r.id!=='balance-ending-'+r.date).map(r=>({...r,collection,amount:Number(r.amount??r.value??0),...(collection==='income'?{startDate:r.startDate||r.start||r.anchorDate||''}:{}),...(collection==='oneTimeEvents'?{date:r.date||r.iso||r.startDate||r.effectiveDate||''}:{})})));}
 function editSource(data,input,legacy={}){
  const {collection,id}=input;if(!['bills','income','oneTimeEvents'].includes(collection)||String(id).startsWith('__billsos_'))throw Error('Choose an editable item.');
  const old=(data[collection]||[]).find(r=>r.id===id);if(!old)throw Error('Item no longer exists.');
@@ -145,6 +145,40 @@ function forecastReport(data,date=today()){
  const report=analyze({data,months:[...groups.values()]});
  return {...report,asOf:date,updatedAt:data.updatedAt||null,endings:scheduledEndings(data.bills||[],report.months[0]?.key||'',report.months.at(-1)?.key||'',date.slice(0,7)).map(b=>({id:b.id,name:b.name,amount:Math.abs(Number(b.amount)),endMonth:b.endMonth}))};
 }
+// Share the web calendar's per-day correction IDs. A beginning sets a new
+// baseline. An ending records only the missing cash movement for that day.
+function editBalance(data,input){
+ const date=validDate(input.date), {kind,targetCents,expectedCents}=input;
+ if(!['beginning','ending'].includes(kind)||!Number.isSafeInteger(targetCents)||Math.abs(targetCents)>100000000)
+  throw Error('Choose a starting or ending balance within $1,000,000.');
+ const before=projection(data),day=before.find(d=>d.date===date);
+ if(!day||cents(day[kind])!==expectedCents)throw Error('This balance changed. Refresh and review the day.');
+ if(targetCents===expectedCents)throw Error('Enter a different balance.');
+ const opening=kind==='beginning',id='balance-'+kind+'-'+date;
+ const rows=data.oneTimeEvents||[],matches=rows.filter(r=>r.id===id),old=matches[0];
+ const type=opening?'balance-opening-adjustment':'adjustment';
+ if(matches.length>1||(old&&(old.date!==date||old.type!==type)))throw Error('Review the existing correction before editing.');
+ const delta=targetCents-expectedCents;
+ const amount=(cents(old?.amount??0)+delta)/100;
+ const requested=(targetCents<0?'-':'')+'$'+(Math.abs(targetCents)/100).toFixed(2);
+ const nextRows=rows.filter(r=>r.id!==id);
+ if(opening||amount!==0)nextRows.push({...old,id,date,type,amount,
+  name:opening?'Beginning balance adjustment':'Ending balance reconciliation',
+  correctionDirection:amount<0?'subtract':'add',
+  notes:'Explicit '+kind+' balance adjustment. Requested balance '+requested+'.',
+  updatedAt:new Date().toISOString()});
+ const next={...data,oneTimeEvents:nextRows},after=projection(next);
+ // Reject ambiguous older overrides and never silently move a prior balance.
+ for(let i=0;i<before.length;i++){
+  const a=before[i],b=after[i];
+  if(a.date>date)break;
+  const onDay=a.date===date;
+  if(cents(b.beginning)!==cents(a.beginning)+(onDay&&opening?delta:0)||
+     cents(b.ending)!==cents(a.ending)+(onDay?delta:0))
+   throw Error('An existing override conflicts with this correction. Review the day before saving.');
+ }
+ return next;
+}
 function fingerprint(data){return crypto.createHash('sha256').update(JSON.stringify(data)).digest('hex');}
 function register(app,{readBills,readCompleted,writeBills,currentDate=today}){
  function route(path,fn,read=false){app[read?'get':'post']('/api/mobile/'+path,(req,res)=>{res.setHeader('Cache-Control','no-store');if(!read&&req.billsosSession.role!=='owner')return res.status(403).json({error:'View only access cannot make changes.'});try{const data=readBills(),legacy=readCompleted(),input=req.body||{};if(!read&&!['plan-expense'].includes(path)&&input.revision!==calendarState(data,legacy).revision)return res.status(409).json({error:'The calendar changed. Refresh and review before saving.'});if(!read&&!['plan-expense'].includes(path)&&input.sourceVersion!==(data.updatedAt||null))return res.status(409).json({error:'Schedules changed on another device. Refresh and review before saving.'});res.json(fn(data,legacy,input,req));}catch(e){res.status(400).json({error:e.message});}});}
@@ -160,6 +194,11 @@ function register(app,{readBills,readCompleted,writeBills,currentDate=today}){
   return save(data,next,label,legacy);});
  route('source',(data,legacy,input)=>save(data,editSource(data,input,legacy),'Updated '+((data[input.collection]||[]).find(r=>r.id===input.id)?.name||'schedule'),legacy));
  route('income',(data,legacy,input)=>{const name=String(input.name||'').trim(),requestId=String(input.requestId||'');if(!name||name.length>100||!/^[a-f0-9-]{36}$/i.test(requestId))throw Error('Enter an income name.');const date=validDate(input.date),amount=money(input.amount),id='mobile-income-'+requestId;const old=(data.oneTimeEvents||[]).find(r=>r.id===id);if(old){if(old.name!==name||old.date!==date||old.amount!==amount)throw Error('This submission already has different saved details.');return {...snapshot(data,legacy),viewOnly:false};}return save(data,{...data,oneTimeEvents:[...(data.oneTimeEvents||[]),{id,name,date,amount,type:'income',category:'Income',notes:String(input.notes||'').slice(0,1000)}]},'Added '+name,legacy);});
+ route('balance',(data,legacy,input)=>{
+  const next=editBalance(data,input);
+  const label=(input.kind==='beginning'?'Starting':'Ending')+' balance · '+input.date+' · '+[input.expectedCents,input.targetCents].map(n=>(n/100).toLocaleString('en-US',{style:'currency',currency:'USD'})).join(' → ');
+  return save(data,next,label,legacy);
+ });
  route('floor',(data,legacy,input)=>{const value=Number(input.floor);if(!Number.isFinite(value)||value<0||value>2000)throw Error('Choose a cushion from $0–$2,000.');return save(data,applyCalendarStatePatch(data,{baseRevision:input.revision,calendarState:{...calendarState(data,legacy),recommendationPreferences:{...calendarState(data,legacy).recommendationPreferences,mobileFloor:{value,updatedAt:new Date().toISOString()}}}}),'Changed cash cushion',legacy);});
  route('accept',(data,legacy,input)=>save(data,accept(data,{choice:input.choice},currentDate(),legacy).data,'Applied payment suggestion',legacy));
  route('undo',(data,legacy,input)=>({...snapshot(writeBills(history.undo(data,input.id)),legacy),viewOnly:false}));

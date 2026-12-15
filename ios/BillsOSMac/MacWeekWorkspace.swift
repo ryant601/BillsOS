@@ -9,6 +9,7 @@ private struct WeekPayment: Identifiable {
     var name: String { payment.name }
     var amount: Double { payment.amount }
     var status: String {
+        if payment.isReconciliation { return "Balance adjustment" }
         if payment.completed { return "Paid" }
         return amount > 0 ? "Income" : "Scheduled"
     }
@@ -407,7 +408,7 @@ struct MacWeekWorkspace: View {
                     }
                     Button("Edit occurrence…", systemImage: "pencil") { editing = row.payment }
                         .disabled(!canEdit)
-                    if row.amount < 0 && !row.payment.completed && snapshot?.viewOnly == false && !store.demo {
+                    if row.amount < 0 && !row.payment.isReconciliation && !row.payment.completed && snapshot?.viewOnly == false && !store.demo {
                         Divider()
                         dateEditor(for: row)
                     }

@@ -15,6 +15,7 @@ struct MacCalendarView: View {
     @AppStorage("billsCalendarForecastExpanded") private var forecastExpanded = false
     @AppStorage("macBillsMonthGrid") private var gridMode = false
     @State private var showBank = false
+    @State private var balanceDay: CashDay?
     @State private var openedDay: CashDay?
     @State private var dayEditor: Payment?
     @State private var bankData: JSONValue = .null
@@ -34,7 +35,7 @@ struct MacCalendarView: View {
         let scope = search.isEmpty ? days : store.snapshot?.days ?? []
         return scope.flatMap { day -> [MacCalendarRow] in
             if day.items.isEmpty { return search.isEmpty ? [MacCalendarRow(date:day.date,payment:nil,ending:day.ending)] : [] }
-            return day.items.filter { (!unpaidOnly || !$0.completed) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)) }.map { MacCalendarRow(date:day.date,payment:$0,ending:day.ending) }
+            return day.items.filter { (!unpaidOnly || (!$0.completed && !$0.isReconciliation)) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)) }.map { MacCalendarRow(date:day.date,payment:$0,ending:day.ending) }
         }
     }
     private var selection: MacCalendarRow? { rows.first { $0.id == selected } }
@@ -51,14 +52,16 @@ struct MacCalendarView: View {
     var body: some View {
         NavigationStack {
             GeometryReader { area in
-                let showingPanel = dayEditor != nil || openedDay != nil
+                let showingPanel = dayEditor != nil || openedDay != nil || balanceDay != nil
                 ZStack(alignment: .trailing) {
                     calendarContent
-                        .disabled(dayEditor != nil)
+                        .disabled(dayEditor != nil || balanceDay != nil)
                         .padding(.trailing, showingPanel && area.size.width >= 1120 ? 331 : 0)
                     if showingPanel {
                         Group {
-                            if let payment = dayEditor {
+                            if let day = balanceDay {
+                                CalendarBalanceEditor(day: day) { balanceDay = nil }.id(day.date)
+                            } else if let payment = dayEditor {
                                 OccurrenceEditor(payment: payment) { dayEditor = nil }
                                     .id(payment.id)
                             } else if let day = openedDay {
@@ -180,7 +183,7 @@ struct MacCalendarView: View {
     }
 
     private func dayTile(_ day: CashDay, number: Int, height: CGFloat, today: Bool, showAmounts: Bool) -> some View {
-        let items = day.items.filter { !unpaidOnly || !$0.completed }
+        let items = day.items.filter { !unpaidOnly || (!$0.completed && !$0.isReconciliation) }
         let capacity = max(2, Int((height - 64) / 24))
         let visible = items.count > capacity ? capacity - 1 : items.count
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -222,12 +225,14 @@ struct MacCalendarView: View {
                     .font(.caption.bold()).foregroundStyle(theme.accent).frame(height: 22)
             }
             Spacer(minLength: 0)
-            Button { openedDay = day } label: {
+            Button {
+                if canViewBank { balanceDay = day } else { openedDay = day }
+            } label: {
                 Text(day.ending.dollars).font(.subheadline.weight(.semibold)).monospacedDigit()
                     .lineLimit(1).minimumScaleFactor(0.65)
                     .foregroundStyle(negative ? Theme.coral : Color.primary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-            }.help("Projected ending · " + SpendingFunding.postedDate(day.date))
+            }.help(canViewBank ? "Edit starting or ending balance" : "Projected ending · " + SpendingFunding.postedDate(day.date))
         }
         .buttonStyle(.plain)
         .padding(8).frame(maxWidth: .infinity).frame(height: height)
@@ -239,14 +244,16 @@ struct MacCalendarView: View {
 
     private func dayDetails(_ original: CashDay) -> some View {
         let day = days.first { $0.date == original.date } ?? original
-        let items = day.items.filter { !unpaidOnly || !$0.completed }
+        let items = day.items.filter { !unpaidOnly || (!$0.completed && !$0.isReconciliation) }
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text(SpendingFunding.postedDate(day.date)).font(.system(.title2,design:.serif,weight:.semibold))
                 Spacer()
                 Button("Done") { openedDay = nil }.keyboardShortcut(.cancelAction)
             }
+            MetricLine(label: "Starting balance", value: day.beginning)
             MetricLine(label: "Projected ending", value: day.ending)
+            if canViewBank { Button("Edit balances", systemImage: "pencil") { balanceDay = day } }
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
@@ -274,11 +281,17 @@ struct MacCalendarView: View {
                                 Text(Dates.label(date)).font(.headline)
                                     .accessibilityAddTraits(.isHeader)
                             } value: {
-                                HStack {
-                                    Text("Projected ending").foregroundStyle(.secondary)
-                                    Text(first.ending.dollars).monospacedDigit()
-                                        .foregroundStyle(first.ending < 0 ? Theme.coral : .primary)
-                                }.accessibilityElement(children: .combine)
+                                Button {
+                                    balanceDay = store.snapshot?.days.first { $0.date == date }
+                                } label: {
+                                    HStack {
+                                        Text("Projected ending").foregroundStyle(.secondary)
+                                        Text(first.ending.dollars).monospacedDigit()
+                                            .foregroundStyle(first.ending < 0 ? Theme.coral : .primary)
+                                        if canViewBank { Image(systemName: "pencil") }
+                                    }
+                                }.buttonStyle(.plain).disabled(!canViewBank)
+                                .help("Edit starting or ending balance")
                             }
                             .font(.caption)
                             .padding(.horizontal, 4)

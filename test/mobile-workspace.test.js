@@ -134,3 +134,48 @@ test('editing the second biweekly paycheck preserves earlier deposits and balanc
  assert.throws(()=>api.editOccurrence(data,{...input,date:'2026-12-11'}),/already/);
  assert.throws(()=>api.editOccurrence(data,{...input,date:'2026-12-10'}),/confirm/i);
 });
+
+function balanceFixture(){
+ let data=fixture(),route;
+ api.register({get(){},post(path,fn){if(path==='/api/mobile/balance')route=fn;}},{
+  readBills:()=>data,readCompleted:()=>({}),writeBills:next=>data=next
+ });
+ function edit(body,role='owner'){
+  let code=200,result;
+  route({body:{revision:calendarState(data).revision,sourceVersion:data.updatedAt||null,...body},billsosSession:{role}},
+   {setHeader(){},status(n){code=n;return this;},json(v){result=v;}});
+  return {code,result};
+ }
+ return {edit,get data(){return data;}};
+}
+test('daily balance edits reconcile cents, keep earlier days and bills intact, carry across years and undo',()=>{
+ const f=balanceFixture(),date='2026-12-31',before=snapshot(f.data).days;
+ const i=before.findIndex(d=>d.date===date),end=Math.round(before[i].ending*100);
+ const request={date,kind:'ending',expectedCents:end,targetCents:end-327};
+ const first=f.edit(request);assert.equal(first.code,200);
+ assert.deepEqual(first.result.days.slice(0,i),before.slice(0,i));
+ assert.equal(first.result.days[i].beginning,before[i].beginning);
+ assert.equal(first.result.days[i].items.find(r=>r.sourceId==="balance-ending-"+date).canComplete,false);
+ assert.equal(Math.round(first.result.days[i+1].beginning*100),end-327);
+ assert.equal(f.edit(request).code,400);
+ assert.equal(f.edit({...request,expectedCents:end-327,targetCents:end+50}).code,200);
+ assert.deepEqual(f.data.oneTimeEvents.filter(r=>r.id==='balance-ending-'+date).map(r=>r.amount),[0.5]);
+ const restored=history.undo(f.data,history.entries(f.data).at(-1).id);
+ assert.equal(Math.round(snapshot(restored).days[i].ending*100),end-327);
+ assert.equal(f.edit({...request,expectedCents:end+50,targetCents:end}).code,200);
+ assert.deepEqual(snapshot(f.data).days,before);
+});
+test('starting balance resets before scheduled bills and protects earlier activity and later baselines',()=>{
+ const f=balanceFixture(),date='2026-12-10',before=snapshot(f.data).days,i=before.findIndex(d=>d.date===date);
+ const request={date,kind:'beginning',expectedCents:Math.round(before[i].beginning*100),targetCents:-125};
+ for(const bad of [{kind:'other'},{date:'2026-02-30'},{targetCents:0.2},{targetCents:null},{targetCents:100000001}])assert.equal(f.edit({...request,...bad}).code,400);
+ assert.equal(f.edit(request,'viewer').code,403);
+ assert.equal(f.edit({...request,revision:999}).code,409);
+ assert.equal(f.edit({...request,sourceVersion:'old'}).code,409);
+ assert.deepEqual(snapshot(f.data).days,before);
+ const result=f.edit(request).result.days;
+ assert.deepEqual(result.slice(0,i),before.slice(0,i));
+ assert.equal(result[i].beginning,-1.25);assert.equal(result[i].ending,-101.25);
+ assert.deepEqual(result[i].items,before[i].items);
+ assert.equal(f.edit({date:before[i-1].date,kind:'ending',expectedCents:Math.round(before[i-1].ending*100),targetCents:0}).result.days[i].beginning,-1.25);
+});
