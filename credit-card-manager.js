@@ -8,10 +8,10 @@ const cents = n => Math.round(Number(n) * 100);
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 const validDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
 function state(data) { try { const rules = JSON.parse((data.oneTimeEvents || []).find(x => x.id === '__billsos_system_rules__')?.notes || '{}'); return rules.calendarState || rules; } catch (_) { throw new Error('Calendar settings could not be read'); } }
-function matching(map, key) {
+function matching(map, key, uniqueInMonth) {
   if (map?.[key]) return map[key];
   // Monthly fallback would copy an edit onto every payday in the month.
-  if (Number(key.split("|").at(-1)) >= 0) return undefined;
+  if (!uniqueInMonth || Number(key.split("|").at(-1)) >= 0) return undefined;
   const identity = k => { const p = k.split('|'); return p.slice(1, -1).join('|') + '|' + Number(p.at(-1)); };
   const keys = Object.keys(map || {}).filter(k => identity(k) === identity(key) && String(map[k].originalDate || k).slice(0, 7) === key.slice(0, 7));
   keys.sort((a, b) => (Date.parse(map[b].updatedAt) || 0) - (Date.parse(map[a].updatedAt) || 0));
@@ -20,8 +20,20 @@ function matching(map, key) {
 function projection(data, extra) {
   const clean = { ...data, bills: (data.bills || []).filter(x => x.active !== false), income: (data.income || []).filter(x => x.active !== false) };
   const model = engine.build(clean, { floorNegative: false }), edits = state(data);
-  const rows = Object.values(model.months).flatMap(m => m.rows).map(row => {
-    const key = row.iso + '|' + row.name + '|' + row.amount, amount = matching(edits.amountAdjustments, key), date = matching(edits.dateAdjustments, key);
+  const scheduled = Object.values(model.months).flatMap(m => m.rows);
+  // Legacy edits can follow a changed due day only when there is one candidate.
+  // Count original dates before applying any moves or amount changes.
+  const group = row => row.iso.slice(0, 7) + '|' + row.name + '|' + row.amount;
+  const counts = new Map();
+  for (const row of scheduled) {
+    const id = group(row);
+    counts.set(id, (counts.get(id) || 0) + 1);
+  }
+  const rows = scheduled.map(row => {
+    const key = row.iso + '|' + row.name + '|' + row.amount;
+    const unique = counts.get(group(row)) === 1;
+    const amount = matching(edits.amountAdjustments, key, unique);
+    const date = matching(edits.dateAdjustments, key, unique);
     const r = { ...row, originalKey: key };
     if (amount && Number.isFinite(Number(amount.amount))) r.amount = (r.amount < 0 ? -1 : 1) * Math.abs(Number(amount.amount));
     if (date && /^\d{4}-\d{2}-\d{2}$/.test(date.date)) { r.iso = date.date; r.day = Number(date.date.slice(8)); }
