@@ -35,8 +35,60 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
  function route(method,endpoint,fn){app[method]('/api/bank/'+endpoint,async(req,res)=>{res.setHeader('Cache-Control','no-store');if(req.billsosSession?.role!=='owner')return res.status(403).json({error:'Use the owner account to manage bank connections.'});if(method!=='get'&&busy)return res.status(409).json({error:'A bank update is already running. Please wait.'});if(method!=='get')busy=true;try{if(['select','transaction','sync','disconnect'].includes(endpoint))present(read(),req.body||{});const answer=await fn(req);const scopeLinks=value=>{if(Array.isArray(value?.pendingLinks)){const ownedIds=new Set(read().sessions.filter(s=>s.owner===owner(req)&&s.binding===binding(req)).map(s=>s.id));value.pendingLinks=value.pendingLinks.filter(s=>ownedIds.has(s.id)).reverse();}};scopeLinks(answer);scopeLinks(answer?.overview);res.json(answer);}catch(e){const known=e instanceof BankError;res.status(e.code==='STALE'?409:e.code==='SETUP_REQUIRED'?503:400).json({error:known?e.message:'Bank data could not be updated. Refresh and try again.',code:known?e.code:'BANK_ERROR'});}finally{if(method!=='get')busy=false;}});}
  function requireConfig(){if(!config().configured)throw new BankError('SETUP_REQUIRED','Bank linking needs a one-time server setup.');}
  function current(input){const data=read();if(!Number.isInteger(input.revision)||input.revision!==data.revision)throw new BankError('STALE','Bank settings changed. Refresh and review before saving.');return data;}
+ // Resolve both roles from one verified response. Do not merge account IDs,
+ // transaction cursors or categories across separately authorized Items.
+ function sharedChecking(data){
+  const env=config().environment;
+  const prior=data.accounts.find(a=>a.id===data.selectedAccountId);
+  if(prior?.mask!=='3829')return null;
+  const original=data.connections.find(c=>c.id===prior.connectionId && c.environment===env);
+  if(!original || original.disconnected || !/^TD\b/i.test(original.institution))return null;
+  const candidates=[];
+  for(const c of data.connections){
+   if(c.environment!==env || c.disconnected || c.institution!==original.institution ||
+      !['connected','awaiting_sync','refresh_failed'].includes(c.status))continue;
+   const rows=data.accounts.filter(a=>a.connectionId===c.id && a.authorized);
+   const pair=['3829','6189'].map(mask=>rows.filter(a=>a.mask===mask));
+   if(pair.some(group=>group.length!==1))continue;
+   const spending=pair[0][0], bills=pair[1][0];
+   if(!spending.verifiedAt || spending.verifiedAt!==bills.verifiedAt ||
+      spending.balanceError || bills.balanceError)continue;
+   if(spending.id!==prior.id && (prior.name!==spending.name ||
+      (prior.authorized && original.status!=='reconnect_required')))continue;
+   candidates.push({spending,bills});
+  }
+  return candidates.length===1?candidates[0]:null;
+ }
  const present=(data,query={})=>{
-  const view=ledger.present(data,config(),query,now());
+  const pair=sharedChecking(data);
+  const view=ledger.present(pair?{...data,selectedAccountId:pair.spending.id}:data,config(),query,now());
+  if(pair){
+   const sharedId=pair.spending.connectionId;
+   view.sharedChecking=true;
+   for(const a of view.accounts){
+    const current=a.mask==='3829'?pair.spending:a.mask==='6189'?pair.bills:null;
+    if(!current || a.connectionId===sharedId || a.id===query.accountId || a.manualCents!=null)continue;
+    if(a.institution===current.institution && a.name===current.name){
+     a.authorized=false;
+     a.previousConnection=true;
+    }
+   }
+   for(const c of view.connections){
+    const rows=view.accounts.filter(a=>a.connectionId===c.id);
+    if(rows.some(a=>a.previousConnection) && !rows.some(a=>a.authorized)){
+     c.status='previous_connection';
+     c.lastError='Both checking balances are on the shared connection. Leave this earlier connection in place.';
+    }
+   }
+   return view;
+  }
+  for(const bank of view.connections){
+   const source=data.connections.find(c=>c.id===bank.id);
+   if(source?.singleChecking && !bank.lastError){
+    const masks=view.accounts.filter(a=>a.authorized && a.connectionId===bank.id).map(a=>'••••'+a.mask);
+    bank.lastError='Plaid returned '+masks.join(', ')+' on this connection. Both checking accounts were not confirmed together.';
+   }
+  }
   // The existing calendar requires a unique active match. Prefer a verified
   // shared connection over a stale duplicate only for the bills card.
   // Never change saved permissions, move history, or change Spending selection.
@@ -172,13 +224,32 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
    if(automatic)return {changed:false};
    throw new BankError('WAIT','Please wait a minute between live balance checks.');
   }
-  const rows=data.accounts.filter(a=>a.connectionId===c.id && a.authorized);
+  let rows=data.accounts.filter(a=>a.connectionId===c.id && a.authorized);
   if(!rows.length || !c.accessToken)throw new BankError('NOT_FOUND','No authorized checking account.');
   c.balanceAttemptAt=now().toISOString();
   save(data);
   try{
-   const result=await call('/accounts/balance/get',{access_token:c.accessToken,options:{account_ids:rows.map(a=>a.providerId)}});
+   // An old per-account filter can exclude a newly shared checking account.
+   // Rediscover the pair on the same Item when a live request is due.
+   const discover=/^TD\b/i.test(c.institution) && rows.some(a=>['3829','6189'].includes(a.mask)) &&
+    !['3829','6189'].every(mask=>rows.some(a=>a.mask===mask));
+   const input={access_token:c.accessToken};
+   if(!discover)input.options={account_ids:rows.map(a=>a.providerId)};
+   const result=await call('/accounts/balance/get',input);
    if(result.item?.item_id!==c.itemId || !Array.isArray(result.accounts))throw new BankError('INVALID_RESPONSE','Could not verify the bank response.');
+   if(discover){
+    const checking=result.accounts.filter(a=>(['3829','6189'].includes(a.mask)||rows.some(r=>r.providerId===a.account_id)) && a.type==='depository' && a.subtype==='checking' && a.balances?.iso_currency_code==='USD');
+    const complete=['3829','6189'].every(mask=>checking.filter(a=>a.mask===mask).length===1);
+    if(complete && rows.every(r=>checking.some(a=>a.account_id===r.providerId)) &&
+       checking.every(a=>a.account_id && !data.accounts.some(r=>r.connectionId!==c.id && r.providerId===a.account_id)) &&
+       new Set(checking.map(a=>a.account_id)).size===checking.length){
+     const snapshot=ledger.applySync(data,c,{added:[],modified:[],removed:[],cursor:c.cursor,updateStatus:c.updateStatus},checking,now().toISOString());
+     // Only import the account inventory. Activity belongs to the separate sync.
+     data.accounts=snapshot.accounts;
+     rows=data.accounts.filter(a=>a.connectionId===c.id && a.authorized);
+    }
+    c.singleChecking=!complete;
+   }else c.singleChecking=false;
    const checked=now().toISOString();
    const changes=rows.map(row=>{
     const matches=result.accounts.filter(a=>a.account_id===row.providerId && a.type==='depository' && a.subtype==='checking' && a.balances?.iso_currency_code==='USD');
@@ -232,7 +303,7 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
  route('post','sync-on-login',async ()=>{
   if (!config().configured) return { changed: false };
   const data = read();
-  const selected = data.accounts.find(account => account.id === data.selectedAccountId && account.authorized);
+  const selected = sharedChecking(data)?.spending ?? data.accounts.find(account => account.id === data.selectedAccountId && account.authorized);
   const connection = selected && data.connections.find(row => row.id === selected.connectionId &&
    row.environment === config().environment && !row.disconnected);
   if (!connection?.accessToken || !['connected','awaiting_sync','refresh_failed'].includes(connection.status)) {

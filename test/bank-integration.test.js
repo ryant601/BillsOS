@@ -443,3 +443,55 @@ test('one verified shared bills account wins over a stale duplicate without merg
  d.accounts.find(a=>a.providerId==='old').institution='Unrelated bank';
  assert.equal((await matches(harness(link,d))).length,2);
 });
+
+function splitTD(){
+ const old={...connection,institution:'TD Bank'};
+ const second={...old,id:'second',itemId:'new-item',accessToken:'second-token',cursor:'second-cursor'};
+ const spending={...account,mask:'3829'};
+ const d=ledger.applySync({...ledger.empty(),connections:[old,second]},old,update([tx('original')]),[spending],'2026-12-04T12:00:00Z');
+ d.connections[0].status='reconnect_required';
+ const data=ledger.applySync(d,second,update(),[billsChecking],'2026-12-04T12:00:00Z');
+ return {data,shared:[{...spending,account_id:'new-spending'},billsChecking]};
+}
+test('bills-side live response repairs both views and login sync while preserving old history',async()=>{
+ const {data,shared}=splitTD();
+ const h=harness((p,b)=>{
+  assert.equal(b.access_token,'second-token');
+  if(p==='/accounts/balance/get')assert.equal(b.options,undefined);
+  if(p==='/transactions/sync')return {added:[tx('fresh',8,{account_id:'new-spending'})],modified:[],removed:[],has_more:false,next_cursor:'updated'};
+  return {item:{item_id:'new-item'},accounts:shared};
+ },data);
+ assert.equal((await h.request('balance',{connectionId:'second'})).code,200);
+ const overview=(await h.request('overview')).value;
+ assert.equal(overview.sharedChecking,true);
+ assert.equal(overview.selectedAccountId,ledger.accountKey('sandbox','new-spending'));
+ assert.deepEqual(overview.accounts.filter(a=>a.authorized).map(a=>a.mask).sort(),['3829','6189']);
+ assert.deepEqual(h.read().transactions,data.transactions);
+ assert.equal(h.read().connections[1].cursor,data.connections[1].cursor);
+ assert.equal((await h.request('sync-on-login',{})).value.changed,true);
+ assert.equal((await h.request('overview')).value.transactions.length,1);
+ assert.equal(h.read().transactions.length,2);
+ assert.equal(h.read().connections[0].cursor,data.connections[0].cursor);
+});
+test('one-account and ambiguous responses do not prove shared access',async()=>{
+ for(const count of [0,2]){
+  const {data,shared}=splitTD();
+  const h=harness(()=>({item:{item_id:'new-item'},accounts:[billsChecking,...Array(count).fill(shared[0])]}),data);
+  await h.request('balance',{connectionId:'second'});
+  const o=(await h.request('overview')).value;
+  assert.equal(o.selectedAccountId,data.selectedAccountId);
+  assert.equal(o.sharedChecking,undefined);
+  assert.match(o.connections[1].lastError,/not confirmed together/);
+  assert.equal(o.connections[0].status,'reconnect_required');
+ }
+});
+test('a different institution or an active spending selection is not replaced',async()=>{
+ for(const mode of ['other','healthy']){
+  const {data,shared}=splitTD();
+  if(mode==='other')data.connections[0].institution='Different bank';
+  else data.connections[0].status='connected';
+  const h=harness(()=>({item:{item_id:'new-item'},accounts:shared}),data);
+  await h.request('balance',{connectionId:'second'});
+  assert.equal((await h.request('overview')).value.selectedAccountId,data.selectedAccountId);
+ }
+});
