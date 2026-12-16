@@ -47,9 +47,11 @@
     var n=Math.round(Math.abs(Number(amountValue||0))*100)/100,orig=originalDate(key),base=Math.abs(amountFromKey(key));
     if(!isFinite(n))return {ok:false,message:'Enter a valid amount.'};
     if(!validDate(dateValue)||!validDate(orig))return {ok:false,message:'Choose a valid date.'};
+    var sources=window.calendarOccurrenceSources,sourceId=sources&&sources.get(key);
+    if(sources&&sourceId==null)return {ok:false,message:'Cannot identify a single payment. Refresh the calendar or give identical items distinct names.'};
     var beforeAmount=read(AMOUNT_KEY),beforeDate=read(DATE_KEY),nextAmount=cloneMap(beforeAmount),nextDate=cloneMap(beforeDate),stamp=new Date().toISOString();
-    nextAmount[key]={amount:n,updatedAt:stamp};
-    if(dateValue===orig)nextDate[key]={deleted:true,originalDate:orig,updatedAt:stamp};else nextDate[key]={date:dateValue,originalDate:orig,status:'moved',updatedAt:stamp};
+    nextAmount[key]={sourceId:sourceId,amount:n,updatedAt:stamp};
+    if(dateValue===orig)nextDate[key]={deleted:true,originalDate:orig,updatedAt:stamp};else nextDate[key]={sourceId:sourceId,date:dateValue,originalDate:orig,status:'moved',updatedAt:stamp};
     if(!write(AMOUNT_KEY,nextAmount))return {ok:false,message:'This browser could not save the amount locally.'};
     if(!write(DATE_KEY,nextDate)){
       write(AMOUNT_KEY,beforeAmount);

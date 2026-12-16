@@ -25,6 +25,7 @@ function accept(data, request, date = today(), completed = {}) {
   const matches = rows.filter(r=>r.name===fresh.name && r.iso===fresh.from && cents(r.amount)===-cents(fresh.originalAmount));
   if (matches.length!==1) throw Error('The payment could not be identified uniquely. Review it in the calendar.');
   const row=matches[0], key=row.originalKey;
+  if (rows.filter(item=>item.originalKey===key).length!==1) throw Error('This occurrence is no longer unique. Refresh the calendar.');
   if (completed[key] || state.completed?.[key]) throw Error('This payment is marked paid. Review it in the calendar.');
   const now=new Date().toISOString();
   let parts;
@@ -32,7 +33,7 @@ function accept(data, request, date = today(), completed = {}) {
   else if (fresh.kind==='split') parts=[{date:fresh.from,amount:(cents(fresh.originalAmount)-cents(fresh.amount))/100},{date:fresh.to,amount:fresh.amount}];
   else parts=[{date:fresh.to,amount:fresh.amount}];
   if (parts.reduce((n,p)=>n+cents(p.amount),0)!==cents(fresh.originalAmount)) throw Error('The suggested amounts no longer match the payment.');
-  const first=parts[0], patch={dateAdjustments:{[key]:{date:first.date,originalDate:key.slice(0,10),status:'moved',updatedAt:now}},amountAdjustments:{[key]:{amount:first.amount,updatedAt:now}}};
+  const first=parts[0], patch={dateAdjustments:{[key]:{sourceId:row.sourceId,date:first.date,originalDate:key.slice(0,10),status:'moved',updatedAt:now}},amountAdjustments:{[key]:{sourceId:row.sourceId,amount:first.amount,updatedAt:now}}};
   const next=applyCalendarStatePatch(data,{baseRevision:-1,calendarState:patch});
   if (parts.length>1) {
     const source=(data.oneTimeEvents||[]).find(e=>e.id===row.sourceId)||(data.bills||[]).find(b=>b.id===row.sourceId)||{};

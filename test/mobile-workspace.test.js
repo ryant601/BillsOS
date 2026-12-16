@@ -193,3 +193,31 @@ test('moving one Pay in 4 installment leaves its same-month sibling and balances
  const edited=api.editOccurrence(moved,{id,date:'2026-12-15',amount:70});
  assert.deepEqual(installments(snapshot(edited).days),[['2026-12-15',-70],['2026-12-29',-72.01]]);
 });
+
+test('an orphaned move cannot follow a different payment, even with the same original date',()=>{
+ const data=fixture();
+ const moved=api.editOccurrence(data,{id,date:'2026-12-16',amount:75});
+ for(const dueDay of [10,20]){
+  const replacement={...moved,bills:[{...data.bills[0],id:'other',dueDay}]};
+  const days=snapshot(replacement).days;
+  const rows=days.flatMap(d=>d.items.filter(r=>r.sourceId==='other'&&d.date.startsWith('2026-12')).map(r=>[d.date,r.amount]));
+  assert.deepEqual(rows,[['2026-12-'+dueDay,-100]]);
+ }
+});
+test('ambiguous original keys block a move and never multiply a saved override',()=>{
+ const data=fixture(), duplicate={...data.bills[0],id:'other'};
+ const moved=api.editOccurrence(data,{id,date:'2026-12-16',amount:75});
+ moved.bills.push(duplicate);
+ assert.throws(()=>api.editOccurrence(moved,{id,date:'2026-12-17',amount:75}),/unique/);
+ assert.deepEqual(snapshot(moved).days.find(d=>d.date==='2026-12-10').items.map(r=>r.amount),[-100,-100]);
+});
+test('web calendar applies moves only to a unique original key and matching source',()=>{
+ const html=require('node:fs').readFileSync(require.resolve('../generated-v5.html'),'utf8');
+ const code=html.split('\n').filter(line=>/^function (rowKey|validIso|matchingOverride|applyCardEdits)\(/.test(line)).join('\n');
+ const row={iso:'2026-12-10',name:'Citi',amount:-100,sourceId:'card'};
+ const apply=require('node:vm').runInNewContext(code+'\napplyCardEdits',{AMOUNT_KEY:0,DATE_KEY:1,projectionAdjustments:k=>k?{[id]:{date:'2026-12-16',sourceId:'card'}}:{}});
+ const dates=rows=>Array.from(apply(rows,12,2026),r=>r.iso);
+ assert.deepEqual(dates([row,{...row,iso:'2026-12-20'}]),['2026-12-16','2026-12-20']);
+ assert.deepEqual(dates([{...row,sourceId:'other'}]),['2026-12-10']);
+ assert.deepEqual(dates([row,row]),['2026-12-10','2026-12-10']);
+});

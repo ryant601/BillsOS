@@ -44,8 +44,8 @@ function editOccurrence(data,input,legacy={}){
    throw Error(row.name+' is already scheduled on '+date+'. Choose a different date.');
   if(input.moveFrom!==row.iso)throw Error('Confirm the paycheck date change in the updated app before saving.');
  }
- const patch={...s,amountAdjustments:{...s.amountAdjustments,[key]:{amount,updatedAt:now}},notesAdjustments:{...s.notesAdjustments,[key]:{notes,updatedAt:now}}};
- if(moving)patch.dateAdjustments={...s.dateAdjustments,[key]:{date,originalDate:key.slice(0,10),status:'moved',updatedAt:now}};
+ const patch={...s,amountAdjustments:{...s.amountAdjustments,[key]:{amount,sourceId:row.sourceId,updatedAt:now}},notesAdjustments:{...s.notesAdjustments,[key]:{notes,updatedAt:now}}};
+ if(moving)patch.dateAdjustments={...s.dateAdjustments,[key]:{date,sourceId:row.sourceId,originalDate:key.slice(0,10),status:'moved',updatedAt:now}};
  let next=applyCalendarStatePatch(data,{baseRevision:s.revision,calendarState:patch});
  if(input.split){
   if(row.amount>=0||s.completed[key])throw Error('Only unpaid outflows can be split.');
@@ -102,7 +102,7 @@ function editSource(data,input,legacy={}){
    if(renamed)parts.splice(1,parts.length-2,row.name);
    parts[parts.length-1]=String((Number(parts.at(-1))<0?-1:1)*Math.abs(row.amount));
    const key=parts.join('|');
-   if(renamed && otherKeys.has(key))throw Error('Another payment has that name, amount and date. Choose a distinct bill name.');
+   if(key!==item.originalKey && (otherKeys.has(key) || otherKeys.has(item.originalKey)))throw Error('Another payment has that name, amount and date. Choose a distinct bill name.');
    changedKeys.set(item.originalKey,key);
    for(const field of ['dateAdjustments','amountAdjustments','notesAdjustments','completed']){
     const map=state[field];
