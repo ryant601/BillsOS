@@ -333,15 +333,20 @@ struct PaymentCalendarView: View {
                 ScrollView {
                     LazyVStack(alignment:.leading,spacing:14, pinnedViews: [.sectionHeaders]) {
                         StatusBanner()
-                        if search.isEmpty, let end = monthDays.last {
-                            Button {
+                        if search.isEmpty, let end = monthDays.last,
+                           let low = monthDays.min(by: { $0.ending < $1.ending }) {
+                            SparedayBalance(amount: end.ending, date: end.date, low: low,
+                                            expanded: forecastExpanded, showDetails: {
                                 detail = CashDetailSelection(title:"Month-end cash",start:month+"-01",end:end.date,kind:.balance)
-                            } label: {
-                                SparedayBalance(amount:end.ending,date:end.date)
-                            }.buttonStyle(.plain)
-                        }
-                        if canEditBalance, let day = monthDays.first(where: { $0.date == Dates.today }) ?? monthDays.first {
-                            Button("Edit daily balance", systemImage: "pencil") { editingBalance = BalanceSelection(day: day, opening: false) }
+                            }, toggleChart: {
+                                forecastExpanded.toggle()
+                            })
+                            if forecastExpanded {
+                                Panel {
+                                    Text("Cash outlook").font(.headline)
+                                    CashChart(days: monthDays, floor: store.workspace["floor"] == .null ? 950 : store.workspace["floor"].number)
+                                }
+                            }
                         }
                         Toggle("Unpaid only",isOn:$unpaidOnly)
                         if months.contains(month) {
@@ -350,9 +355,6 @@ struct PaymentCalendarView: View {
                             }.pickerStyle(.menu).font(.sparedayHeading(.title3))
                         }
                         if search.isEmpty {
-                            if let low = monthDays.min(by: { $0.ending < $1.ending }) {
-                                forecast(days:monthDays,low:low)
-                            }
                             #if os(iOS)
                             if store.signedIn && !store.demo && store.snapshot?.viewOnly == false {
                                 BillsCalendarAccountCard(refreshRevision:bankRefreshRevision)
@@ -367,6 +369,10 @@ struct PaymentCalendarView: View {
                             Text("Search results across all months").font(.headline)
                         }
                         if visibleDays.isEmpty, store.snapshot != nil {
+                            if search.isEmpty, canEditBalance,
+                               let day = monthDays.first(where: { $0.date == Dates.today }) ?? monthDays.first {
+                                dayHeader(day)
+                            }
                             if !search.isEmpty {
                                 ContentUnavailableView.search(text: search)
                             } else if unpaidOnly {
@@ -456,32 +462,6 @@ struct PaymentCalendarView: View {
         .accessibilityLabel("\(title) balance, \(Dates.label(day.date))")
         .accessibilityValue(value.dollars)
         .accessibilityHint(canEditBalance ? "Edit this balance" : "")
-    }
-
-    private func forecast(days: [CashDay], low: CashDay) -> some View {
-        Panel {
-            DisclosureGroup(isExpanded:$forecastExpanded) {
-                CashChart(days:days,floor:store.workspace["floor"] == .null ? 950 : store.workspace["floor"].number)
-                if let end = days.last {
-                    Button {
-                        detail = CashDetailSelection(title:"Month-end cash",start:month+"-01",end:end.date,kind:.balance)
-                    } label: {
-                        LabeledContent("Month-end forecast") {
-                            Text(end.ending.dollars).monospacedDigit()
-                            Image(systemName:"chevron.right").font(.caption)
-                        }
-                    }.accessibilityHint("Shows this month’s income, outflows, and projected ending cash.")
-                }
-            } label: {
-                VStack(alignment:.leading,spacing:4) {
-                    Text("Cash outlook").font(.headline).foregroundStyle(Color.primary)
-                    Text("Month’s lowest projected balance").font(.caption).foregroundStyle(Color.secondary)
-                    Text(low.ending.dollars).font(.title3.bold()).monospacedDigit()
-                        .foregroundStyle(low.ending < 0 ? Theme.coral : .primary)
-                    Text(Dates.label(low.date)).font(.caption).foregroundStyle(Color.secondary)
-                }
-            }
-        }
     }
 
     @MainActor private func refreshCalendar() async {
