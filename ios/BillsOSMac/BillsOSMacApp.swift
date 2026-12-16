@@ -125,16 +125,16 @@ final class MacNotificationDelegate: NSObject, NSApplicationDelegate, UNUserNoti
     }
 }
 private enum MacSection: String, CaseIterable, Identifiable {
-    case week, calendar, spending, debt, plan, manage, reports, settings
+    case today, week, calendar, spending, debt, plan, manage, reports, settings
     var id: String { rawValue }
-    var title: String { switch self { case .week: return "This Week"; case .calendar: return "Bills Calendar"; case .spending: return "Spending"; case .debt: return "Debt"; case .plan: return "Your plan"; case .manage: return "Manage"; case .reports: return "Reports"; case .settings: return "Settings" } }
-    var icon: String { switch self { case .week: return "calendar.badge.clock"; case .calendar: return "calendar"; case .spending: return "cart.fill"; case .debt: return "creditcard"; case .plan: return "leaf"; case .manage: return "slider.horizontal.3"; case .reports: return "chart.bar.xaxis"; case .settings: return "gearshape" } }
+    var title: String { switch self { case .today: return "Today"; case .week: return "This Week"; case .calendar: return "Bills Calendar"; case .spending: return "Spending"; case .debt: return "Debt"; case .plan: return "Your plan"; case .manage: return "Manage"; case .reports: return "Reports"; case .settings: return "Settings" } }
+    var icon: String { switch self { case .today: return "sun.max.fill"; case .week: return "calendar.badge.clock"; case .calendar: return "calendar"; case .spending: return "cart.fill"; case .debt: return "creditcard"; case .plan: return "leaf"; case .manage: return "slider.horizontal.3"; case .reports: return "chart.bar.xaxis"; case .settings: return "gearshape" } }
 }
 struct MacWorkspaceView: View {
     @Environment(\.theme) private var theme
     @EnvironmentObject private var store: BillsStore
     @ObservedObject private var route = NotificationRoute.shared
-    @State private var section: MacSection? = .week
+    @State private var section: MacSection? = .today
     @State private var newItem: AddItemKind?
     private func destination(_ item: MacSection) -> some View {
         Label {
@@ -176,7 +176,8 @@ struct MacWorkspaceView: View {
             .navigationSplitViewColumnWidth(min:205,ideal:216,max:280)
         } detail: {
             Group {
-                switch section ?? .week {
+                switch section ?? .today {
+                case .today: TodayHome()
                 case .week: MacWeekWorkspace()
                 case .calendar: MacCalendarView()
                 case .spending: NavigationStack { SpendingView() }

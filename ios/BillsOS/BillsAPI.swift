@@ -437,6 +437,8 @@ enum APIError: LocalizedError {
             }
             guard !Task.isCancelled, signedIn, !demo else { return }
             _ = try? await json("api/bank/sync-on-login", body: [:])
+            guard signedIn, !demo, !Task.isCancelled else { return }
+            _ = try? await json("api/bank/sync-on-login", body: ["role":"bills"])
         }
     }
 

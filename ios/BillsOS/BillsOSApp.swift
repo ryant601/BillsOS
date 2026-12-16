@@ -167,11 +167,11 @@ struct WorkspaceView: View {
 
     var body: some View {
         TabView(selection:$route.tab) {
-            DashboardView().tabItem { Label("This Week",systemImage:"calendar.badge.clock") }.tag(AppTab.thisWeek)
+            TodayHome().tabItem { Label(tabTitle("Today", matching:"Manage"),systemImage:"sun.max.fill").accessibilityLabel("Today") }.tag(AppTab.thisWeek)
             PaymentCalendarView().tabItem { Label("Bills Calendar",systemImage:"calendar") }.tag(AppTab.calendar)
             NavigationStack { SpendingView() }.tabItem { Label("Spending",systemImage:"cart.fill") }.tag(AppTab.spending)
             DebtWorkspaceView().tabItem { Label(tabTitle("Debt", matching: "Bills Calendar"), systemImage: "creditcard").accessibilityLabel("Debt") }.tag(AppTab.debt)
-            NavigationStack { ControlCenterView() }.tabItem { Label(tabTitle("Manage", matching: "This Week"), systemImage: "slider.horizontal.3").accessibilityLabel("Manage") }.tag(AppTab.manage)
+            NavigationStack { ControlCenterView() }.tabItem { Label(tabTitle("Manage", matching: "Today"), systemImage: "slider.horizontal.3").accessibilityLabel("Manage") }.tag(AppTab.manage)
         }
     }
 }
@@ -191,6 +191,259 @@ struct StatusBanner: View {
         if store.snapshot?.viewOnly == true && !store.demo { Label("View only",systemImage:"eye").font(.footnote) }
     }
 }
+struct TodayHome: View {
+    @EnvironmentObject private var store: BillsStore
+    @Environment(\.theme) private var theme
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("spending-cushion") private var cushion = 0.0
+    @AppStorage("today-large-transaction") private var threshold = 50
+    @State private var report: JSONValue = .null
+    @State private var failed = false
+    @State private var request = 0
+    @State private var expanded = false
+    @State private var week = false
+    @State private var refreshing = false
+    private var owner: Bool { store.signedIn && !store.demo && store.snapshot?.viewOnly == false }
+
+    var body: some View {
+        NavigationStack {
+            TimelineView(.everyMinute) { tick in
+                let date = store.demo ? "2027-03-10" : Dates.iso(tick.date)
+                GeometryReader { bounds in
+                    ScrollView {
+                        VStack(alignment:.leading,spacing:16) {
+                            StatusBanner()
+                            if bounds.size.width >= 800 && owner {
+                                HStack(alignment:.top,spacing:20) {
+                                    calendar(date).frame(maxWidth:.infinity)
+                                    banking(date,tick.date).frame(maxWidth:.infinity)
+                                }
+                            } else {
+                                calendar(date)
+                                if owner { banking(date,tick.date) }
+                            }
+                            #if os(iOS)
+                            Button { week = true } label: {
+                                Label("View this week",systemImage:"calendar.badge.clock")
+                            }.buttonStyle(.borderless)
+                            #endif
+                        }.padding(18).frame(maxWidth:1080).frame(maxWidth:.infinity)
+                    }.refreshable { await refresh() }
+                }
+                .task(id:date + (owner ? "-owner" : "-limited")) { await load() }
+            }
+            .background(AppBackground())
+            .navigationTitle("Today")
+            .toolbar {
+                ToolbarItemGroup(placement:.billsTrailing) {
+                    Button { Task { await refresh() } } label: {
+                        Label("Refresh today",systemImage:"arrow.clockwise")
+                    }.disabled(refreshing || store.spendingSyncInProgress || store.demo)
+                    AddItemMenu()
+                }
+            }
+            .sheet(isPresented:$week) { DashboardView().billsSheetSize() }
+            .onChange(of:phase) { _, value in if value == .active { Task { await load() } } }
+            .onChange(of:store.spendingSyncInProgress) { _, busy in if !busy { Task { await load() } } }
+            .onChange(of:store.bankLinkRevision) { _, _ in Task { await load() } }
+        }
+    }
+
+    @ViewBuilder private func calendar(_ date: String) -> some View {
+        if let day = store.snapshot?.days.first(where:{ $0.date == date }) {
+            let bills = day.items.filter { !$0.isReconciliation && $0.amount < 0 }
+            let due = bills.filter { !$0.completed }
+            let paid = bills.filter { $0.completed }
+            let income = day.items.filter { !$0.isReconciliation && $0.amount > 0 }
+            VStack(alignment:.leading,spacing:14) {
+                VStack(alignment:.leading,spacing:8) {
+                    HStack {
+                        Text("DUE TODAY").tracking(1.4)
+                        Spacer()
+                        Text(Dates.label(date))
+                    }.font(.caption.bold()).opacity(0.9)
+                    Text(due.reduce(0.0) { $0 - $1.amount }.dollars)
+                        .font(.system(size:38,weight:.semibold,design:.rounded))
+                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
+                    Label(due.isEmpty ? (paid.isEmpty ? "No bills due today" : "All bills marked paid") :
+                          (due.count == 1 ? "1 bill left to pay" : "\(due.count) bills left to pay"),
+                          systemImage:due.isEmpty ? "checkmark.circle.fill" : "clock")
+                        .font(.subheadline.weight(.medium))
+                    if !bills.isEmpty {
+                        ProgressView(value:Double(paid.count),total:Double(bills.count))
+                            .tint(.white).accessibilityLabel("Bills marked paid")
+                    }
+                }.padding(20).foregroundStyle(.white)
+                    .background(LinearGradient(colors:[Color(red:0.05,green:0.19,blue:0.26),Color(red:0.04,green:0.35,blue:0.31)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:22,style:.continuous))
+                if !due.isEmpty || !paid.isEmpty || !income.isEmpty {
+                    Panel {
+                        ForEach(due) { payment in PaymentRow(payment:payment) }
+                        if !paid.isEmpty {
+                            DisclosureGroup("Marked paid (\(paid.count))") {
+                                ForEach(paid) { payment in PaymentRow(payment:payment) }
+                            }.font(.subheadline)
+                        }
+                        if !income.isEmpty {
+                            Text("Income on the calendar").font(.headline)
+                            ForEach(income) { payment in PaymentRow(payment:payment) }
+                        }
+                    }
+                }
+            }
+        } else if store.snapshot == nil {
+            ProgressView("Loading today…")
+        } else {
+            Panel { Text("No calendar data for \(Dates.label(date))").foregroundStyle(.secondary) }
+        }
+    }
+
+    @ViewBuilder private func banking(_ date:String,_ now:Date) -> some View {
+        VStack(alignment:.leading,spacing:14) {
+            if report["today"].text == date {
+                spending(date,now)
+                postings
+                if store.spendingSyncInProgress || refreshing { ProgressView("Updating accounts…") }
+            } else if failed {
+                Panel { Label("Bank summary unavailable. Refresh to retry.",systemImage:"exclamationmark.circle") }
+            } else { ProgressView("Loading accounts…") }
+        }
+    }
+
+    private func spending(_ date:String,_ now:Date) -> some View {
+        let a = report["spending"]
+        let funding = SpendingFunding.next(in:store.snapshot?.days ?? [],after:date)
+        let balance = a["availableCents"]
+        let checked = Dates.timestamp(a["checkedAt"].text)
+        let age = checked.map { now.timeIntervalSince($0) } ?? Double.infinity
+        let synced = report["accounts"].list.first { $0["role"].text == "Spending" }
+        let syncAge = Dates.timestamp(synced?["syncedAt"].text ?? "").map { now.timeIntervalSince($0) } ?? Double.infinity
+        let ready = a["eligible"].flag && balance != .null && age >= 0 && age < 7200 && syncAge >= 0 && syncAge < 7200
+        return Panel {
+            HStack {
+                Label("Spending",systemImage:"cart.fill").font(.headline)
+                Spacer()
+                if a != .null { Text("••••" + (synced?["mask"].text ?? "")).font(.caption.monospaced()).foregroundStyle(.secondary) }
+            }
+            if balance != .null {
+                SparedayValueRow {
+                    Text("Available").foregroundStyle(.secondary)
+                } value: {
+                    Text((balance.number/100).dollars).font(.title3.bold()).monospacedDigit()
+                }
+            }
+            if ready, let next = funding, a["fundedCents"].number > 0,
+               a["fundedOn"].text <= date, !a["fundedOn"].text.isEmpty,
+               SpendingFunding.days(from:a["fundedOn"].text,to:next.date) > 0,
+               SpendingFunding.days(from:a["fundedOn"].text,to:next.date) <= 14 {
+                pace(a,next,date)
+            } else {
+                Text(a == .null ? "Choose an account in Spending." : ready ? "Pace needs a recent transfer and the next funding date." : "Pace unavailable until balance and activity are up to date.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            if let checked { Text("Plaid checked \(checked.formatted(date:.abbreviated,time:.shortened))").font(.caption).foregroundStyle(.secondary) }
+        }
+    }
+
+    private func pace(_ a:JSONValue,_ next:SpendingFunding,_ date:String) -> some View {
+        let days = SpendingFunding.days(from:a["fundedOn"].text,to:next.date)
+        let remaining = max(0,SpendingFunding.days(from:date,to:next.date)-1)
+        let reserve = max(0,(cushion*100).rounded())
+        let budget = max(0,a["fundedCents"].number-reserve)
+        let target = reserve + (budget * Double(remaining) / Double(days)).rounded()
+        let delta = a["availableCents"].number-target
+        let color = delta >= 0 ? Theme.positive : Theme.coral
+        return VStack(alignment:.leading,spacing:6) {
+            Label(delta >= 0 ? "On track" : "Off track",systemImage:delta >= 0 ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .font(.headline).foregroundStyle(color)
+            Text("\((abs(delta)/100).dollars) \(delta >= 0 ? "above" : "below") today’s closing target of \((target/100).dollars).")
+            Text("Based on the last transfer, your cushion and equal daily spending until \(Dates.label(next.date)).")
+                .font(.caption).foregroundStyle(.secondary)
+        }.font(.subheadline)
+    }
+
+    private var postings: some View {
+        let rows = report["posted"].list.filter { abs($0["amountCents"].number) >= Double(threshold)*100 }
+        let sources = report["accounts"].list
+        return Panel {
+            HStack {
+                Text("Posted today").font(.headline)
+                Spacer()
+                Menu {
+                    Picker("Minimum amount",selection:$threshold) {
+                        ForEach([50,100,250,500],id:\.self) { amount in Text("$\(amount)+").tag(amount) }
+                    }
+                } label: { Text("$\(threshold)+").font(.subheadline.bold()) }
+                .fixedSize().accessibilityLabel("Minimum transaction amount, \(threshold) dollars")
+            }
+            if rows.isEmpty {
+                Text(sources.isEmpty ? "No linked accounts available." : "No matching transactions in the latest sync.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            ForEach(0..<(expanded ? rows.count : min(3,rows.count)),id:\.self) { i in
+                posting(rows[i])
+            }
+            if rows.count > 3 {
+                Button(expanded ? "Show less" : "Show all \(rows.count)") { expanded.toggle() }.buttonStyle(.borderless)
+            }
+            Divider()
+            ForEach(["Bills","Spending"],id:\.self) { role in
+                if let source = sources.first(where:{ $0["role"].text == role }),
+                   let stamp = Dates.timestamp(source["syncedAt"].text) {
+                    Text("\(role) · \(source["activityOK"].flag ? "Synced" : "Last saved") \(stamp.formatted(date:.abbreviated,time:.shortened))")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("\(role) · Activity unavailable").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func posting(_ row:JSONValue) -> some View {
+        let cents = row["amountCents"].number
+        return SparedayValueRow {
+            VStack(alignment:.leading,spacing:3) {
+                Text(row["merchant"].text).font(.subheadline.weight(.medium)).lineLimit(2)
+                Text(row["role"].text + " ••••" + row["mask"].text).font(.caption).foregroundStyle(.secondary)
+            }
+        } value: {
+            Text((cents < 0 ? "+" : "−") + (abs(cents)/100).dollars)
+                .font(.body.monospacedDigit()).foregroundStyle(cents < 0 ? Theme.positive : Color.primary)
+        }
+    }
+
+    @MainActor private func load() async {
+        request += 1
+        let version = request
+        guard owner else { report = .null; return }
+        do {
+            let result = try await store.json("api/bank/today")
+            guard version == request, owner else { return }
+            report = result
+            failed = result["today"].text.isEmpty
+        } catch {
+            if version == request { report = .null; failed = true }
+        }
+    }
+    @MainActor private func refresh() async {
+        guard !refreshing else { return }
+        refreshing = true
+        defer { refreshing = false }
+        await store.refresh()
+        if owner && !store.spendingSyncInProgress {
+            let id = report["spending"]["connectionId"].text
+            if !id.isEmpty {
+                _ = try? await store.json("api/bank/balance",body:["connectionId":id])
+            }
+            for role in ["spending","bills"] {
+                guard owner, !Task.isCancelled else { return }
+                _ = try? await store.json("api/bank/sync-on-login",body:["role":role,"manual":true])
+            }
+            store.bankLinkRevision += 1
+        }
+        await load()
+    }
+}
+
 struct DashboardView: View {
     @Environment(\.theme) private var theme
     @State private var detail: CashDetailSelection?

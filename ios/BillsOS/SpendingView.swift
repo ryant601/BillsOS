@@ -445,7 +445,7 @@ struct SpendingView: View {
                 if busy { ProgressView("Working…") }
                 Section("Daily guide") {
                     Picker("Keep a cushion",selection:$cushion) { ForEach([0.0,100,250,500,1000],id:\.self) { Text($0.dollars).tag($0) } }
-                    Text("This reduces the daily guide only. It does not move money, change your bank balance, or change the bills-calendar cushion.").font(.caption).foregroundStyle(.secondary)
+                    Text("This sets aside money in the daily guide and Today’s spending target. It does not move money, change your bank balance, or change the bills-calendar cushion.").font(.caption).foregroundStyle(.secondary)
                 }
                 connectionSection
                 if !data["accounts"].list.isEmpty { accountSection }

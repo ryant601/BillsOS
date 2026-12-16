@@ -300,16 +300,50 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
   }
   return present(await syncConnection(data, connection), req.body);
  });
- route('post','sync-on-login',async ()=>{
+ function todayAccounts(data){
+  const view=present(data,{period:'cycle'});
+  const bills=view.accounts.filter(a=>a.authorized && a.mask==='6189');
+  const spending=view.accounts.find(a=>a.authorized && a.id===view.selectedAccountId && a.mask!=='6189');
+  return {view,spending,bills:bills.length===1?bills[0]:null};
+ }
+ route('get','today',()=>{
+  const data=read(), {view,spending,bills}=todayAccounts(data);
+  const accounts=[], posted=[];
+  for(const [role,a] of [['Spending',spending],['Bills',bills]]){
+   if(!a)continue;
+   const c=view.connections.find(x=>x.id===a.connectionId);
+   if(!c || c.status==='disconnected')continue;
+   const activityOK=c.status==='connected' && !!c.lastSyncedAt && c.updateStatus!=='NOT_READY';
+   accounts.push({role,mask:a.mask,activityOK,syncedAt:c.lastSyncedAt||null});
+   for(const t of data.transactions){
+    if(t.accountId!==a.id || t.connectionId!==a.connectionId || t.active===false ||
+       t.pending || t.date!==view.today || Math.abs(t.amountCents)<5000)continue;
+    posted.push({role,mask:a.mask,merchant:t.merchant||t.description||'Transaction',amountCents:t.amountCents});
+   }
+  }
+  posted.sort((a,b)=>Math.abs(b.amountCents)-Math.abs(a.amountCents));
+  const funding=view.latestFunding;
+  const recent=value=>{
+   const age=now().getTime()-Date.parse(value);
+   return age>=0 && age<7200000;
+  };
+  const eligible=spending && spending.availableCents!=null && !spending.balanceError && recent(spending.verifiedAt) &&
+   accounts.some(a=>a.role==='Spending' && a.activityOK && recent(a.syncedAt));
+  return {today:view.today,accounts,posted,spending:spending?{
+   connectionId:spending.connectionId,availableCents:spending.availableCents,checkedAt:spending.verifiedAt||null,
+   eligible:!!eligible,fundedOn:funding?.date||null,fundedCents:funding?.totalCents||0
+  }:null};
+ });
+ route('post','sync-on-login',async req=>{
   if (!config().configured) return { changed: false };
   const data = read();
-  const selected = sharedChecking(data)?.spending ?? data.accounts.find(account => account.id === data.selectedAccountId && account.authorized);
+  const selected = req.body.role==='bills' ? todayAccounts(data).bills : sharedChecking(data)?.spending ?? data.accounts.find(account => account.id === data.selectedAccountId && account.authorized);
   const connection = selected && data.connections.find(row => row.id === selected.connectionId &&
    row.environment === config().environment && !row.disconnected);
   if (!connection?.accessToken || !['connected','awaiting_sync','refresh_failed'].includes(connection.status)) {
    return { changed: false };
   }
-  const cooldown = 2 * 60 * 60 * 1000;
+  const cooldown = req.body.manual===true ? 60000 : 2 * 60 * 60 * 1000;
   const lastActivity = Math.max(Date.parse(connection.lastSyncedAt) || 0, Date.parse(connection.lastAttemptAt) || 0);
   if (now().getTime() - lastActivity < cooldown) return { changed: false };
 

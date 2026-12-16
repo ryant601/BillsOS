@@ -495,3 +495,59 @@ test('a different institution or an active spending selection is not replaced',a
   assert.equal((await h.request('overview')).value.selectedAccountId,data.selectedAccountId);
  }
 });
+
+test('Today shows only posted activity for both accounts, sorted by absolute amount, with no bank requests',async()=>{
+ const rows=[tx('small',49.99),tx('exact',50),tx('pending',500,{pending:true}),tx('older',400,{date:'2026-12-03'}),
+  tx('income',-2000,{account_id:'bills'}),tx('funding',-1400,{personal_finance_category:{primary:'TRANSFER_IN'}}),
+  tx('charge',100,{account_id:'bills'}),tx('unrelated',750,{account_id:'extra'})];
+ const d=ledger.applySync(fixture(),connection,update(rows),[account,billsChecking,{...account,account_id:'extra'}],'2026-12-04T14:00:00Z');
+ d.selectedAccountId=d.accounts[0].id;
+ d.accounts[0].verifiedAt='2026-12-04T14:50:00Z';
+ const h=harness(link,d);
+ assert.equal((await h.request('today',null,{role:'viewer'})).code,403);
+ const result=(await h.request('today')).value;
+ assert.deepEqual(result.posted.map(t=>[t.role,t.amountCents]),[['Bills',-200000],['Spending',-140000],['Bills',10000],['Spending',5000]]);
+ assert.equal(result.spending.fundedCents,140000);
+ assert.equal(result.spending.eligible,true);
+ assert.equal(JSON.stringify(result).includes(connection.accessToken),false);
+ assert.equal(h.calls.length,0);
+ assert.deepEqual(h.read(),d);
+});
+test('Today withholds pace on stale balances, stale sync or bank errors and uses Eastern posting date',async()=>{
+ const d=liveData();
+ const fetch=async()=> (await harness(link,d).request('today')).value;
+ d.accounts[0].verifiedAt='2026-12-04T14:50:00Z';
+ assert.equal((await fetch()).spending.eligible,false);
+ d.connections[0].lastSyncedAt='2026-12-04T14:58:00Z';
+ assert.equal((await fetch()).spending.eligible,true);
+ d.accounts[0].verifiedAt='2026-12-04T12:00:00Z';
+ assert.equal((await fetch()).spending.eligible,false);
+ d.accounts[0].verifiedAt='2026-12-04T14:50:00Z';
+ d.connections[0].status='reconnect_required';
+ assert.equal((await fetch()).spending.eligible,false);
+ const late=harness(link,d,{now:()=>new Date('2026-12-05T04:59:00Z')});
+ assert.equal((await late.request('today')).value.today,'2026-12-04');
+});
+test('Today omits ambiguous bills matches and never counts the bills account twice',async()=>{
+ const d=ledger.applySync(fixture(),connection,update([tx('bill',300,{account_id:'bills'})]),[billsChecking],'2026-12-04T14:00:00Z');
+ const v=(await harness(link,d).request('today')).value;
+ assert.equal(v.spending,null);
+ assert.equal(v.posted.length,1);
+ d.accounts.push({...d.accounts[0],id:'ambiguous'});
+ assert.deepEqual((await harness(link,d).request('today')).value.posted,[]);
+});
+test('Today syncs a separate bills connection but respects a shared connection cooldown',async()=>{
+ const {data}=splitTD();
+ const h=harness((p,b)=>{
+  assert.equal(b.access_token,'second-token');
+  if(p==='/accounts/get')return {item:{item_id:'new-item'},accounts:[billsChecking]};
+  if(p==='/transactions/sync')return {added:[tx('paid',50,{account_id:'bills'})],modified:[],removed:[],has_more:false,next_cursor:'updated'};
+  throw Error('Unexpected endpoint');
+ },data);
+ assert.equal((await h.request('sync-on-login',{role:'bills'})).value.changed,true);
+ assert.equal((await h.request('today')).value.posted[0].amountCents,5000);
+ const shared=ledger.applySync(liveData(),connection,update(),[account,billsChecking],'2026-12-04T14:59:59Z');
+ const s=harness(link,shared);
+ assert.equal((await s.request('sync-on-login',{role:'bills',manual:true})).value.changed,false);
+ assert.equal(s.calls.length,0);
+});
