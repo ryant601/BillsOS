@@ -260,26 +260,36 @@ struct PaymentRow: View {
     let payment: Payment
     @State private var editing = false
     var body: some View {
-        HStack(spacing:14) {
+        HStack(spacing:0) {
             if payment.canComplete {
                 Button { Task { await store.toggle(payment) } } label: {
-                    if store.saving == payment.id { ProgressView().frame(width:28,height:28) }
+                    if store.saving == payment.id { ProgressView().frame(width:44,height:44) }
                     else { Image(systemName:payment.completed ? "checkmark.circle.fill" : "circle").font(.title2).frame(width:44,height:44) }
                 }.buttonStyle(.plain).disabled(store.demo || store.snapshot?.viewOnly != false || store.saving != nil)
                 .accessibilityLabel("\(payment.completed ? "Mark unpaid" : "Mark paid"): \(payment.name)")
-            } else { Image(systemName:payment.amount > 0 ? "arrow.down.circle" : "arrow.up.circle").foregroundStyle(.secondary).frame(width:44) }
-            SparedayValueRow {
-                VStack(alignment: .leading, spacing: SparedayLayout.tight) {
-                    Button { editing = true } label: { Text(payment.name).font(.body.weight(.medium)).multilineTextAlignment(.leading) }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Edit \(payment.name)")
-                    Text(payment.isReconciliation ? "Balance adjustment" : payment.completed ? "Marked paid" : payment.amount > 0 ? "Expected income" : "Scheduled payment")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            } value: {
-                Text((payment.amount > 0 ? "+" : payment.amount < 0 ? "−" : "") + abs(payment.amount).dollars).font(.body.monospacedDigit())
-                    .foregroundStyle(payment.amount > 0 ? Theme.positive : .primary)
             }
+            Button { editing = true } label: {
+                HStack(spacing: 0) {
+                    if !payment.canComplete {
+                        Image(systemName:payment.amount > 0 ? "arrow.down.circle" : "arrow.up.circle").foregroundStyle(.secondary).frame(width:44)
+                    }
+                    SparedayValueRow {
+                        VStack(alignment: .leading, spacing: SparedayLayout.tight) {
+                            Text(payment.name).font(.body.weight(.medium)).multilineTextAlignment(.leading)
+                            Text(payment.isReconciliation ? "Balance adjustment" : payment.completed ? "Marked paid" : payment.amount > 0 ? "Expected income" : "Scheduled payment")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    } value: {
+                        Text((payment.amount > 0 ? "+" : payment.amount < 0 ? "−" : "") + abs(payment.amount).dollars).font(.body.monospacedDigit())
+                            .foregroundStyle(payment.amount > 0 ? Theme.positive : .primary)
+                    }
+                    .padding(.leading, 14)
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens this calendar item for editing")
         }.sheet(isPresented:$editing) { OccurrenceEditor(payment:payment).billsSheetSize() }
     }
 }
