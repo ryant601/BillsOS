@@ -86,6 +86,7 @@ struct MacCalendarView: View {
             }
             .onAppear { selectMonth(); openRoute() }
             .onChange(of:months) { selectMonth(); openRoute() }
+            .sheet(item:$route.review) { AlertReviewSheet(alert:$0) }
             .onChange(of:route.requestID) { openRoute() }
         }
     }

@@ -396,6 +396,7 @@ struct PaymentCalendarView: View {
             }
             .onAppear { selectMonth(from:months); openNotificationMonth(from:months) }
             .onChange(of:months) { _, updated in selectMonth(from:updated); openNotificationMonth(from:updated) }
+            .sheet(item:$route.review) { AlertReviewSheet(alert:$0) }
             .onChange(of:route.requestID) { openNotificationMonth(from:months) }
             .sheet(item: $editingBalance) { day in
                 CalendarBalanceEditor(day: day) { editingBalance = nil }

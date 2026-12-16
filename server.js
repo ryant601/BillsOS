@@ -33,7 +33,7 @@ app.use((req, res, next) => {
   const file = req.path;
   if (/^\/(?:data|history|backups?|test|scripts|node_modules|docs|ios)(?:\/|$)/i.test(file) ||
       /(?:^|\/)\./.test(file) || /\.(?:json|jsonl|env|log|bak|sql|md|enc)$/i.test(file) ||
-      /^\/(?:server|bank-ledger|bank-plaid|mobile-push|mobile-api|calendar-suggestion-manager|mobile-workspace|planning-workspace|mobile-history|mobile-widget|payment-plan-migration|liability-manager|credit-card-manager|access-control|assistant-api|bills-data-integrity|calendar-note-cleanup|calendar-adjustment-recovery|html-hotfix-loader|[^/]*-preload)\.js$/i.test(file)) {
+      /^\/(?:server|bank-ledger|bank-plaid|calendar-alerts|mobile-push|mobile-api|calendar-suggestion-manager|mobile-workspace|planning-workspace|mobile-history|mobile-widget|payment-plan-migration|liability-manager|credit-card-manager|access-control|assistant-api|bills-data-integrity|calendar-note-cleanup|calendar-adjustment-recovery|html-hotfix-loader|[^/]*-preload)\.js$/i.test(file)) {
     res.setHeader("Cache-Control", "no-store");
     return res.status(404).end();
   }
@@ -119,8 +119,10 @@ function writeBillsData(data) {
   cleanCalendarNotes(clean);
   clean.updatedAt = new Date().toISOString();
   archiveBillsData();
+  const before = readBillsData();
   const saved = writeJsonFile(BILLS_FILE, clean);
-  pushAlerts.changed();
+  try { pushAlerts.changed(before,saved,readJsonFile(CHECKMARK_FILE,{}).completed || {}); }
+  catch { console.warn('Calendar alert skipped after save.'); }
   return saved;
 }
 
@@ -543,5 +545,9 @@ if (process.env.BILLS_ADJUSTMENT_RECOVERY_JSON) {
 
 const port = process.env.PORT || 3000;
 app.listen(port, () => {
+  pushAlerts.start(()=>({
+    data:JSON.parse(fs.readFileSync(BILLS_FILE,'utf8')),
+    legacy:readJsonFile(CHECKMARK_FILE,{}).completed || {}
+  }));
   console.log(`BillsOS running on port ${port}`);
 });

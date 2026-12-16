@@ -617,31 +617,36 @@ struct RecentChangesView: View {
     }
 }
 struct SuggestionsView: View {
+    var reliefOnly = false
     @EnvironmentObject private var store: BillsStore
     @State private var choices: [JSONValue] = []
     @State private var floor = 950.0
     @State private var message: String?
     var body: some View {
         List {
-            Section("Cash cushion") {
-                Slider(value:$floor,in:0...2000,step:25)
-                Text(floor.dollars).bold()
-                AsyncAction(title:"Save cushion & find suggestions",disabled:store.demo || store.snapshot?.viewOnly != false) {
-                    try await store.mutate("floor",values:["floor":floor])
-                    let result = try await store.json("api/mobile/suggestions?floor=\(Int(floor))")
-                    choices = result["choices"].list
-                    message = choices.isEmpty ? "No eligible payment changes improve the forecast at this cushion." : nil
+            if reliefOnly {
+                Text("Based on your planned calendar. Confirm the biller allows this timing before changing your plan. Applying a suggestion only updates Spareday.").font(.callout)
+            } else {
+                Section("Cash cushion") {
+                    Slider(value:$floor,in:0...2000,step:25)
+                    Text(floor.dollars).bold()
+                    AsyncAction(title:"Save cushion & find suggestions",disabled:store.demo || store.snapshot?.viewOnly != false) {
+                        try await store.mutate("floor",values:["floor":floor])
+                        let result = try await store.json("api/mobile/suggestions?floor=\(Int(floor))")
+                        choices = result["choices"].list
+                        message = choices.isEmpty ? "No eligible payment changes improve the forecast at this cushion." : nil
+                    }
+                    Text("Mortgage and Jeep deadlines stay protected. Spending-account funding is never a suggested timing lever.").font(.footnote).foregroundStyle(.secondary)
                 }
-                Text("Mortgage and Jeep deadlines stay protected. Spending-account funding is never a suggested timing lever.").font(.footnote).foregroundStyle(.secondary)
             }
             if let message { Text(message) }
-            ForEach(choices.indices,id:\.self) { i in SuggestionCard(choice:choices[i]) { choices = []; message = "Suggestion applied. Find suggestions again to review the updated calendar." } }
+            ForEach(choices.indices,id:\.self) { i in SuggestionCard(choice:choices[i]) { choices = []; message = reliefOnly ? "Calendar updated." : "Suggestion applied. Find suggestions again to review the updated calendar." } }
         }.navigationTitle("Plan ahead")
         .task {
             await store.refresh()
             floor = store.workspace["floor"] == .null ? 950 : store.workspace["floor"].number
             if !store.demo {
-                do { let result = try await store.json("api/mobile/suggestions?floor=\(Int(floor))"); choices = result["choices"].list; if choices.isEmpty { message = "No eligible payment changes improve the forecast at this cushion." } }
+                do { let result = try await store.json(reliefOnly ? "api/mobile/relief" : "api/mobile/suggestions?floor=\(Int(floor))"); choices = result["choices"].list; if choices.isEmpty { message = "No eligible payment changes improve the forecast at this cushion." } }
                 catch { message = error.localizedDescription }
             }
         }
@@ -654,6 +659,10 @@ struct SuggestionCard: View {
     var body: some View {
         Section(choice["name"].text) {
             Text(choice["kind"].text.capitalized).font(.headline)
+            if choice["lowestAfter"].number > choice["lowestBefore"].number {
+                Text("Projected low improves by \((choice["lowestAfter"].number - choice["lowestBefore"].number).dollars)")
+                    .foregroundStyle(Theme.positive)
+            }
             if !choice["firstDate"].text.isEmpty {
                 Text("\(choice["firstAmount"].number.dollars) on \(Dates.label(choice["firstDate"].text))")
                 Text("\(choice["secondAmount"].number.dollars) on \(Dates.label(choice["secondDate"].text))")

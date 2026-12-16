@@ -1,4 +1,5 @@
 'use strict';
+const alerts = require('./calendar-alerts');
 const crypto = require('node:crypto');
 const http2 = require('node:http2');
 const fs = require('node:fs');
@@ -13,7 +14,7 @@ function provider(env) {
   const privateKey = crypto.createPrivateKey(key);
   if (privateKey.asymmetricKeyDetails?.namedCurve !== 'prime256v1') throw Error('Invalid APNs key');
   let issued = 0, jwt;
-  return function send(device, test) {
+  return function send(device, test, event) {
     const now = Math.floor(Date.now()/1000);
     if (!jwt || now-issued >= 2400) {
       const data = encode({alg:'ES256',kid:env.APNS_KEY_ID})+'.'+encode({iss:env.APNS_TEAM_ID,iat:now});
@@ -28,13 +29,13 @@ function provider(env) {
       const req = client.request({':method':'POST',':path':'/3/device/'+device.token,
         authorization:'bearer '+jwt,'apns-topic':topics[device.platform],
         'apns-push-type':'alert','apns-expiration':String(now+300),
-        'apns-collapse-id':test?'test':'calendar'});
+        'apns-collapse-id':event?.kind==='paid'?crypto.randomUUID():event?.kind||(test?'test':'calendar')});
       req.on('error',fail);
       req.on('response', headers => { resolve(headers[':status']); client.close(); });
       req.resume();
-      const alert = test ? {title:'Spareday push test',body:'Push alerts are working on this device.'}
-        : {title:'Calendar updated',body:'Your plan changed on another device. Open Spareday to review.'};
-      req.end(JSON.stringify({aps:{alert,sound:'default'},destination:'calendar'}));
+      const alert = event?.alert || (test ? {title:'Spareday push test',body:'Push alerts are working on this device.'}
+        : {title:'Calendar updated',body:'Your plan changed on another device. Open Spareday to review.'});
+      req.end(JSON.stringify({aps:{alert,sound:'default'},destination:event?.destination||'calendar',date:event?.date,kind:event?.kind}));
     });
   };
 }
@@ -70,16 +71,52 @@ function create(directory, env=process.env, transport) {
   function logout(req) {
     try { remove(session(req)); } catch { console.warn('Could not clear push registration.'); }
   }
-  async function deliver(d,test) {
+  async function deliver(d,test,event) {
     try {
-      const status = await send(d,test);
+      const status = await send(d,test,event);
       if (status===410 && devices.includes(d)) remove(d.id);
       return status===200;
     } catch { return false; }
   }
-  function changed() {
+  let checking = false;
+  async function tick(read, now=new Date()) {
+    const slot=alerts.slot(now);
+    if (!slot.kind || checking) return;
+    checking=true;
+    try {
+      const eligible=d=>d.expires>now.getTime() && d[slot.kind]!==false && d.sent?.[slot.kind]!==slot.date;
+      if (!devices.some(eligible)) return;
+      const {data,legacy}=read();
+      const event=alerts.prepare(data,legacy,slot);
+      if (!event) return;
+      const signature=event.signature && crypto.createHash('sha256').update(event.signature).digest('hex');
+      await Promise.all(devices.filter(eligible).map(async d=>{
+        if (signature && d.lastIdea===signature) return;
+        if (!await deliver(d,false,alerts.payload(event,d.names))) return;
+        const current=devices.find(x=>x.token===d.token);
+        if (!current) return;
+        current.sent={...current.sent,[slot.kind]:slot.date};
+        if (signature) current.lastIdea=signature;
+        save(devices);
+      }));
+    } finally { checking=false; }
+  }
+  function start(read) {
+    const run=()=>tick(read).catch(()=>console.warn('Calendar alert check failed.'));
+    setInterval(run,60000).unref();
+    run();
+  }
+  function changed(before,after,legacy) {
     const source = context.getStore();
     if (!source || !devices.length) return;
+    if (before && after) {
+      const event=alerts.completion(before,after,legacy);
+      if (event) {
+        for (const d of devices) if (d.expires>Date.now() && d.paid!==false)
+          void deliver(d,false,alerts.payload(event,d.names));
+        return;
+      }
+    }
     clearTimeout(timer);
     timer = setTimeout(() => {
       for (const d of devices) if (d.id!==source && d.expires>Date.now()) void deliver(d,false);
@@ -93,15 +130,25 @@ function create(directory, env=process.env, transport) {
       if (req.billsosSession?.role!=='owner') return res.status(403).json({error:'Owner access required.'});
       const id = session(req);
       const {action,platform,token} = req.body || {};
+      const prefs={};
+      for (const k of ['weekly','daily','paid','relief','names']) {
+        if (typeof req.body?.[k]==='boolean') prefs[k]=req.body[k];
+      }
       try {
         if (action==='disable') { remove(id); return res.json({ok:true}); }
         if (!send) return res.status(503).json({error:'Push needs an Apple key on the server. Local reminders still work.'});
         if (action==='enable' && Object.hasOwn(topics,platform) && typeof token==='string' && /^(?:[a-f0-9]{2}){16,128}$/.test(token)) {
           const rows = devices.filter(d=>d.id!==id && d.token!==token && d.expires>Date.now());
-          save([...rows.slice(-19),{id,platform,token,expires:req.billsosSession.expiresAt}]);
+          const previous=devices.find(d=>d.token===token);
+          save([...rows.slice(-19),{sent:previous?.sent,lastIdea:previous?.lastIdea,
+            ...prefs,id,platform,token,expires:req.billsosSession.expiresAt}]);
           return res.json({ok:true});
         }
         const device = devices.find(d=>d.id===id && d.expires>Date.now());
+        if (action==='preferences' && device) {
+          save(devices.map(d=>d===device?{...d,...prefs}:d));
+          return res.json({ok:true});
+        }
         if (action!=='test' || !device) return res.status(400).json({error:'Enable push on this device first.'});
         const now=Date.now();
         for (const [k,v] of tests) if (v<=now) tests.delete(k);
@@ -112,6 +159,6 @@ function create(directory, env=process.env, transport) {
       } catch { return res.status(503).json({error:'Could not update this device. Try again.'}); }
     });
   }
-  return {register,logout,changed};
+  return {register,logout,changed,start,tick};
 }
 module.exports = {create,provider};

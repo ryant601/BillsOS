@@ -6,13 +6,25 @@ import AppKit
 import UIKit
 #endif
 
+struct AlertReview: Identifiable {
+    let id = UUID()
+    let kind: String
+    let date: String
+}
+
 @MainActor final class NotificationRoute: ObservableObject {
     static let shared = NotificationRoute()
     @Published var tab = AppTab.thisWeek
     @Published var date: String?
+    @Published var review: AlertReview?
     @Published var requestID: String?
     func open(_ info: [AnyHashable: Any]) {
-        guard info["destination"] as? String == "calendar" else { return }
+        guard let destination = info["destination"] as? String, ["calendar","suggestions"].contains(destination) else { return }
+        let kind = info["kind"] as? String ?? ""
+        review = nil
+        if ["daily","weekly","relief"].contains(kind), let day = info["date"] as? String {
+            review = AlertReview(kind:kind,date:day)
+        }
         date = info["date"] as? String
         requestID = UUID().uuidString
         tab = .calendar
@@ -50,6 +62,19 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
     @Published private(set) var enabled = UserDefaults.standard.bool(forKey: "spareday.liveAlerts")
     @Published private(set) var busy = false
     @Published private(set) var status = ""
+    @Published private(set) var options = UserDefaults.standard.dictionary(forKey:"spareday.pushOptions") as? [String:Bool] ?? [:]
+    func update(_ name: String, value: Bool, store: BillsStore) async {
+        guard enabled, !busy, !store.demo else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await store.json("api/mobile/push",body:["action":"preferences",name:value])
+            guard enabled, store.signedIn else { return }
+            options[name] = value
+            UserDefaults.standard.set(options,forKey:"spareday.pushOptions")
+            status = "Saved on this device."
+        } catch { status = error.localizedDescription }
+    }
     private weak var store: BillsStore?
     private var registered = false
     private var attempt = 0
@@ -93,7 +118,9 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
         #endif
         do {
             let token = data.map { String(format:"%02x", $0) }.joined()
-            _ = try await store.json("api/mobile/push", body:["action":"enable","platform":platform,"token":token])
+            var registration: [String:Any] = ["action":"enable","platform":platform,"token":token]
+            for (name,value) in options { registration[name] = value }
+            _ = try await store.json("api/mobile/push",body:registration)
             guard ticket == attempt, store.signedIn else { return }
             registered = true
             enabled = true
@@ -118,12 +145,59 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
         registered = false
         enabled = false
         status = ""
+        options = [:]
+        UserDefaults.standard.removeObject(forKey:"spareday.pushOptions")
         UserDefaults.standard.removeObject(forKey:Self.key)
         #if os(iOS)
         UIApplication.shared.unregisterForRemoteNotifications()
         #else
         NSApplication.shared.unregisterForRemoteNotifications()
         #endif
+    }
+}
+
+struct AlertReviewSheet: View {
+    let alert: AlertReview
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var store: BillsStore
+    private var days: [CashDay] {
+        guard let days = store.snapshot?.days, let start = days.firstIndex(where:{ $0.date == alert.date }) else { return [] }
+        return Array(days.dropFirst(start).prefix(alert.kind == "weekly" ? 7 : 1))
+    }
+    private func outstanding(_ day: CashDay) -> [Payment] {
+        day.items.filter { item in
+            item.canComplete && item.amount < 0 && item.incomeSource != true && !item.completed &&
+            item.name.range(of: #"transfer|fund(ing)? (the )?(everyday )?spending|sweep|reconciliation|balance adjustment"#,
+                            options:[.regularExpression,.caseInsensitive]) == nil
+        }
+    }
+    var body: some View {
+        NavigationStack {
+            Group {
+                if alert.kind == "relief" {
+                    SuggestionsView(reliefOnly:true)
+                } else {
+                    List {
+                        if days.isEmpty {
+                            Text("Calendar unavailable for this date.")
+                        } else if days.allSatisfy({ outstanding($0).isEmpty }) {
+                            Label("You’re all caught up for this period.",systemImage:"checkmark.circle")
+                        }
+                        ForEach(days) { day in
+                            let items = outstanding(day)
+                            if !items.isEmpty {
+                                Section(Dates.label(day.date)) {
+                                    ForEach(items) { payment in PaymentRow(payment:payment) }
+                                }
+                            }
+                        }
+                    }
+                    .navigationTitle(alert.kind == "weekly" ? "Bills for the week" : "Bills due")
+                    .task { await store.refresh() }
+                }
+            }
+            .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Done") { dismiss() } } }
+        }.billsSheetSize()
     }
 }
 
@@ -177,18 +251,7 @@ struct NotificationSettingsView: View {
         ZStack {
             AppBackground()
             Form {
-                if !store.demo && store.snapshot?.viewOnly == false {
-                    Section("Calendar changes") {
-                        Text("Get a push when your plan changes on another device. Names and amounts stay private.").font(.footnote).foregroundStyle(.secondary)
-                        if live.enabled {
-                            Button("Send a test push") { Task { await live.perform("test",store:store) } }
-                            Button("Turn off push",role:.destructive) { Task { await live.perform("disable",store:store) } }
-                        } else {
-                            Button("Enable push on this device") { Task { await enablePush() } }
-                        }
-                        if !live.status.isEmpty { Text(live.status).font(.footnote) }
-                    }.disabled(live.busy)
-                }
+                if !store.demo && store.snapshot?.viewOnly == false { pushSection }
                 Section("Calendar reminders") {
                     Toggle("Remind me on this device",isOn:$reminders)
                     if reminders {
@@ -198,9 +261,9 @@ struct NotificationSettingsView: View {
                                 ForEach(16...21,id:\.self) { Text("\($0-12) PM").tag($0) }
                             }
                         }
-                        Toggle("Payments due today",isOn:$morning)
+                        if !live.enabled { Toggle("Payments due today",isOn:$morning) }
                         Toggle("Below cushion tomorrow",isOn:$cushion)
-                        if morning || cushion {
+                        if (morning && !live.enabled) || cushion {
                             Picker("Morning",selection:$am) {
                                 ForEach(6...11,id:\.self) { Text("\($0) AM").tag($0) }
                             }
@@ -241,6 +304,7 @@ struct NotificationSettingsView: View {
             }.formStyle(.grouped).scrollContentBackground(.hidden)
         }.navigationTitle("Notifications")
         .task { await updatePermission(); await showUpcoming() }
+        .onChange(of:live.enabled) { _, _ in if reminders { Task { await reschedule() } } }
         .onChange(of:[am,pm,evening ? 1:0,morning ? 1:0,cushion ? 1:0]) { _, _ in
             Task { await reschedule() }
         }
@@ -259,6 +323,30 @@ struct NotificationSettingsView: View {
         .onChange(of:phase) { _, next in
             if next == .active { Task { await updatePermission(); await showUpcoming() } }
         }
+    }
+    private func pushOption(_ title: String, _ key: String) -> some View {
+        Toggle(title, isOn:Binding(get:{ live.options[key] ?? (key != "names") }, set:{ value in
+            Task { await live.update(key,value:value,store:store) }
+        }))
+    }
+    private var pushSection: some View {
+        Section("Calendar push alerts") {
+            Text("Uses your saved calendar. Times are Eastern.").font(.footnote).foregroundStyle(.secondary)
+            if live.enabled {
+                pushOption("Monday outlook · 7 AM","weekly")
+                pushOption("Today’s bills · 7:30 AM","daily")
+                pushOption("Celebrate bills marked paid","paid")
+                pushOption("Cash flow ideas · 8 AM","relief")
+                pushOption("Show bill names on the lock screen","names")
+                Text("Ideas open Plan ahead for review. Marking a bill paid records a checkmark and never sends money.").font(.footnote).foregroundStyle(.secondary)
+                Button("Send a test push") { Task { await live.perform("test",store:store) } }
+                Button("Turn off push",role:.destructive) { Task { await live.perform("disable",store:store) } }
+            } else {
+                Text("Get weekly and daily bill summaries, paid confirmations, cash flow ideas and calendar changes.").font(.footnote)
+                Button("Enable push on this device") { Task { await enablePush() } }
+            }
+            if !live.status.isEmpty { Text(live.status).font(.footnote) }
+        }.disabled(live.busy)
     }
     private func enablePush() async {
         do {
@@ -351,7 +439,7 @@ struct NotificationSettingsView: View {
             guard date >= calendar.startOfDay(for:now),date <= end else { continue }
             let unpaid = day.items.filter { $0.amount < 0 && !$0.completed }
             if !unpaid.isEmpty {
-                if prefs.bool(forKey:"spareday.morning"),
+                if !LiveAlerts.shared.enabled, prefs.bool(forKey:"spareday.morning"),
                    let fire = calendar.date(bySettingHour:am,minute:0,second:0,of:date), fire > now {
                     await add(id:"billsos-plan-today-"+day.date,title:"Today’s payments",body:"You have \(unpaid.count) scheduled payment\(unpaid.count == 1 ? "" : "s") to review today.",date:day.date,fire:fire,calendar:calendar,center:center,version:version)
                 }

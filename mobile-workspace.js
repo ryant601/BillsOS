@@ -185,6 +185,7 @@ function register(app,{readBills,readCompleted,writeBills,currentDate=today}){
  function save(data,next,label,legacy){const bumped=calendarState(next).revision===calendarState(data).revision?applyCalendarStatePatch(next,{baseRevision:calendarState(data).revision,calendarState:calendarState(next,legacy)}):next;return {...snapshot(writeBills(history.record(data,bumped,label,legacy)),legacy),viewOnly:false};}
  route('reports',(data)=>forecastReport(data,currentDate()),true);
  route('workspace',(data,legacy,_,req)=>({...workspace(data,legacy,currentDate()),viewOnly:req.billsosSession.role!=='owner'}),true);
+ route('relief',(data,legacy)=>({choices:require('./calendar-alerts').prepare(data,legacy,{kind:'relief',date:currentDate()})?.rows || []}),true);
  route('suggestions',(data,_,__,req)=>({choices:suggestions(data,currentDate(),Math.min(2000,Math.max(0,(req.query.floor==null?950:Number(req.query.floor)))))}),true);
  route('occurrence-preview',(data,legacy,input)=>occurrencePreview(data,legacy,input,currentDate()));
  route('occurrence',(data,legacy,input)=>{if(input.fingerprint!==fingerprint(data))throw Error('Preview the current calendar impact again before saving.');const row=rowFor(data,input.id);
