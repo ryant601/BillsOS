@@ -179,3 +179,17 @@ test('starting balance resets before scheduled bills and protects earlier activi
  assert.deepEqual(result[i].items,before[i].items);
  assert.equal(f.edit({date:before[i-1].date,kind:'ending',expectedCents:Math.round(before[i-1].ending*100),targetCents:0}).result.days[i].beginning,-1.25);
 });
+
+test('moving one Pay in 4 installment leaves its same-month sibling and balances intact',()=>{
+ const data=fixture();
+ for(const day of ['15','29'])data.oneTimeEvents.push({id:'pay4-'+day,name:'Pay in 4',date:'2026-12-'+day,amount:-72.01,type:'expense'});
+ const id='2026-12-15|Pay in 4|-72.01';
+ const before=snapshot(data).days;
+ const moved=api.editOccurrence(data,{id,date:'2026-12-16',amount:72.01});
+ const after=snapshot(moved).days;
+ const installments=days=>days.flatMap(d=>d.items.filter(i=>i.name==='Pay in 4').map(i=>[d.date,i.amount]));
+ assert.deepEqual(installments(after),[['2026-12-16',-72.01],['2026-12-29',-72.01]]);
+ for(const [i,d] of before.entries())assert.equal(Math.round(after[i].ending*100),Math.round(d.ending*100)+(d.date==='2026-12-15'?7201:0),d.date);
+ const edited=api.editOccurrence(moved,{id,date:'2026-12-15',amount:70});
+ assert.deepEqual(installments(snapshot(edited).days),[['2026-12-15',-70],['2026-12-29',-72.01]]);
+});
