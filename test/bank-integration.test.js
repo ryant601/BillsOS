@@ -171,7 +171,7 @@ test('login refresh preserves stored activity and backs off after a bank error',
  assert.equal(h.read().connections[0].status, 'reconnect_required');
  clock += 3 * 60 * 60 * 1000;
  assert.equal((await h.request('sync-on-login', {})).value.changed, false);
- assert.equal(h.calls.length, 2);
+ assert.equal(h.calls.length, 3); // Includes an Item status check.
 
  const transient = structuredClone(data);
  transient.connections[0].status = 'refresh_failed';
@@ -396,4 +396,50 @@ test('a live-only login challenge with a healthy Item keeps activity available',
  assert.equal(h.read().connections[0].status,'connected');
  assert.equal(h.read().accounts[0].currentCents,100025);
  assert.ok(h.read().accounts[0].balanceError);
+});
+
+const billsChecking={...account,account_id:'bills',mask:'6189',name:'Bills checking'};
+test('reconnect requests checking account selection on the existing Item and refreshes both balances',async()=>{
+ const data=needsLogin();
+ const h=harness((p,b)=>{
+  if(p==='/accounts/get')return {item:{item_id:'item'},accounts:[account,billsChecking]};
+  if(p==='/accounts/balance/get')return {...liveResponse(),accounts:[...liveResponse().accounts,billsChecking]};
+  return link(p,b);
+ },data);
+ const start=await h.request('link/start',{...balanceRequest,launchMode:'external_browser'});
+ assert.equal(h.calls[0].b.update.account_selection_enabled,true);
+ assert.equal(h.calls[0].b.access_token,connection.accessToken);
+ assert.equal((await h.request('link/finish',{sessionId:start.value.sessionId})).value.state,'connected');
+ assert.equal((await h.request('balance',balanceRequest)).code,200);
+ assert.deepEqual(h.calls.at(-1).b.options.account_ids,['checking','bills']);
+ assert.equal(h.read().selectedAccountId,data.selectedAccountId);
+ assert.equal(h.read().accounts.length,2);
+ assert.ok(h.read().accounts.every(a=>a.authorized && a.verifiedAt));
+});
+test('transaction-only challenge does not undo verified balances on a healthy shared connection',async()=>{
+ const d=liveData();
+ const h=harness((p,b)=>{
+  if(p==='/item/get')return {item:{item_id:'item',error:null}};
+  if(p==='/transactions/sync')throw new BankError('ITEM_LOGIN_REQUIRED','Challenge');
+  if(p==='/accounts/balance/get')return liveResponse();
+  return link(p,b);
+ },d);
+ await h.request('balance',balanceRequest);
+ assert.equal((await h.request('sync',balanceRequest)).value.code,'ACTIVITY_UNAVAILABLE');
+ assert.equal(h.read().connections[0].status,'refresh_failed');
+ assert.equal(h.read().accounts[0].currentCents,12345);
+});
+test('one verified shared bills account wins over a stale duplicate without merging history or hiding other banks',async()=>{
+ let d=ledger.applySync(liveData(),connection,update(),[account,billsChecking],'2026-12-04T13:00:00Z');
+ const other={...connection,id:'other',itemId:'second'};
+ d.connections.push(other);
+ d=ledger.applySync(d,other,update(),[{...billsChecking,account_id:'old'}],'2026-12-04T12:00:00Z');
+ d.connections[1].status='reconnect_required';
+ d.accounts.find(a=>a.providerId==='bills').verifiedAt='2026-12-04T14:00:00Z';
+ const h=harness(link,d);
+ const matches=async h=>(await h.request('overview')).value.accounts.filter(a=>a.mask==='6189'&&a.authorized).map(a=>a.providerId);
+ assert.deepEqual(await matches(h),['bills']);
+ assert.deepEqual(h.read(),d);
+ d.accounts.find(a=>a.providerId==='old').institution='Unrelated bank';
+ assert.equal((await matches(harness(link,d))).length,2);
 });

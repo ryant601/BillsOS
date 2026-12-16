@@ -489,6 +489,8 @@ struct SpendingView: View {
             ForEach(data["connections"].list.indices,id:\.self) { i in
                 let c = data["connections"].list[i]
                 DisclosureGroup(c["institution"].text) {
+                    let masks = data["accounts"].list.filter { $0["connectionId"] == c["id"] && $0["authorized"].flag }.map { "••••" + $0["mask"].text }
+                    if !masks.isEmpty { Text(masks.joined(separator:" · ")).font(.caption.monospaced()) }
                     Text(c["status"].text.replacingOccurrences(of:"_",with:" ").capitalized).font(.footnote)
                     if let date = Dates.timestamp(c["lastSyncedAt"].text) { Text("Retrieved \(date.formatted(date:.abbreviated,time:.shortened))").font(.caption) }
                     if c["updateStatus"].text == "NOT_READY" { Text("Initial transaction history is still being prepared. Sync again in a moment.").font(.caption) }
@@ -566,8 +568,17 @@ struct SpendingView: View {
                     for bank in result["overview"]["connections"].list where bank["status"].text == "awaiting_sync" {
                         _ = try? await store.json("api/bank/balance",body:["connectionId":bank["id"].text,"automatic":true])
                     }
-                    await reload(); message = "Bank connected. Choose your spending account in Accounts, then sync its activity."; bankSettings = account == .null; return }
-                if result["state"].text == "no_supported_accounts" { await reload(); message = "No USD checking accounts were shared. Reconnect and select your everyday checking account."; bankSettings = true; return }
+                    await reload()
+                    store.bankLinkRevision += 1
+                    if account["authorized"].flag && connection["status"].text != "reconnect_required" {
+                        message = "Bank connected. Sync activity for the latest transactions."
+                    } else {
+                        message = "Review the accounts shared with Spareday in Accounts."
+                        bankSettings = true
+                    }
+                    return
+                }
+                if result["state"].text == "no_supported_accounts" { store.bankLinkRevision += 1; await reload(); message = "No USD checking accounts were shared. Reconnect and select your everyday checking account."; bankSettings = true; return }
                 if result["state"].text == "exited" { _ = try await store.json("api/bank/link/cancel",body:["sessionId":id]); message = "No bank account was connected."; await reload(); return }
                 if attempt < 3 { try await Task.sleep(for:.seconds(1)) }
             }
@@ -1047,6 +1058,7 @@ struct BillsCalendarAccountCard: View {
     @State private var bankData: JSONValue = .null
     @State private var bankError: String?
     @State private var loadingBank = false
+    @State private var reloadPending = false
     @State private var showHistory = false
     @State private var editingManual = false
     @State private var manualInput = ""
@@ -1147,6 +1159,9 @@ struct BillsCalendarAccountCard: View {
         .onChange(of:phase) { _, next in
             if next == .active && !store.spendingSyncInProgress { Task { await loadBank(automatic:true) } }
         }
+        .onChange(of:store.bankLinkRevision) { _, _ in
+            Task { await loadBank() }
+        }
         .onChange(of:refreshRevision) { Task { await loadBank() } }
         .sheet(isPresented:$showHistory,onDismiss:{ Task { await loadBank() } }) {
             SpendingActivityView(
@@ -1181,10 +1196,17 @@ struct BillsCalendarAccountCard: View {
     }
 
     @MainActor private func loadBank(sync: Bool = false, automatic: Bool = false) async {
-        guard canViewBillsAccount, !loadingBank else { return }
+        guard canViewBillsAccount else { return }
+        if loadingBank { reloadPending = true; return }
         loadingBank = true
         bankError = nil
-        defer { loadingBank = false }
+        defer {
+            loadingBank = false
+            if reloadPending {
+                reloadPending = false
+                Task { await loadBank() }
+            }
+        }
         do {
             if (sync || automatic), bankConnection != .null {
                 do {

@@ -295,6 +295,7 @@ enum APIError: LocalizedError {
     @Published var notice: String?
     @Published var workspace: JSONValue = .null
     @Published var planning: JSONValue = .null
+    @Published var bankLinkRevision = 0
     @Published private(set) var spendingSyncInProgress = false
     private var loginSpendingSync: Task<Void, Never>?
     private let session: URLSession = {
