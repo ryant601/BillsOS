@@ -42,7 +42,7 @@ private struct BalanceStatus: View {
                 Label(account["balanceError"].text,systemImage:"clock").foregroundStyle(.orange)
             }
             if let date = Dates.timestamp(account["verifiedAt"].text) {
-                Label("Last live check \(date.formatted(date:.abbreviated,time:.shortened))",systemImage:"checkmark.circle")
+                Label("Plaid checked \(date.formatted(date:.abbreviated,time:.shortened))",systemImage:"clock")
             } else if let date = Dates.timestamp(account["retrievedAt"].text) {
                 Label("Cached balance retrieved \(date.formatted(date:.abbreviated,time:.shortened))",systemImage:"clock")
             }
@@ -244,6 +244,7 @@ struct SpendingView: View {
                         Button("Refresh balance",systemImage:"arrow.clockwise") {
                             Task { await perform {
                                 _ = try await store.json("api/bank/balance",body:["connectionId":connection["id"].text])
+                                store.bankLinkRevision += 1
                                 await reload()
                             } }
                         }.disabled(busy || store.spendingSyncInProgress)
@@ -539,6 +540,7 @@ struct SpendingView: View {
         await perform {
             let id = connection["id"].text
             _ = try? await store.json("api/bank/balance",body:["connectionId":id])
+            store.bankLinkRevision += 1
             await reload()
             guard connection["status"].text != "reconnect_required" else { return }
             _ = try await store.json("api/bank/sync",body:["connectionId":id])
@@ -1098,10 +1100,18 @@ struct BillsCalendarAccountCard: View {
                     if let date = Dates.timestamp(billsAccount["manualAt"].text) {
                         Label("Manual balance · \(date.formatted(date:.abbreviated,time:.shortened))",systemImage:"pencil").font(.caption).foregroundStyle(.blue)
                     }
-                } else if current != .null || available != .null {
-                    Text(((current == .null ? available : current).number / 100).dollars)
+                } else if available != .null {
+                    Text((available.number / 100).dollars)
                         .font(.title3.bold()).monospacedDigit()
-                    Text(current == .null ? "Available bank balance" : "Current bank balance")
+                    Text("Available balance").font(.caption).foregroundStyle(.secondary)
+                    if current != .null {
+                        Text("Posted balance · \((current.number / 100).dollars)")
+                            .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+                    }
+                } else if current != .null {
+                    Text((current.number / 100).dollars)
+                        .font(.title3.bold()).monospacedDigit()
+                    Text("Posted balance · Available amount not reported")
                         .font(.caption).foregroundStyle(.secondary)
                 } else {
                     Text("Balance unavailable").font(.caption).foregroundStyle(.secondary)
@@ -1150,7 +1160,7 @@ struct BillsCalendarAccountCard: View {
                 Task { await saveManual(Int((amount * 100).rounded())) }
             }
         } message: {
-            Text("Shown here until the next successful live check. Your calendar forecast stays unchanged.")
+            Text("Shown here until the next successful Plaid balance check. Your calendar forecast stays unchanged.")
         }
         .task { await loadBank() }
         .onChange(of:store.spendingSyncInProgress) { _, syncing in
