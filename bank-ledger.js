@@ -22,7 +22,14 @@ function applySync(data,connection,update,accounts,now){
  next.transactions=next.transactions.map(t=>{if(t.connectionId!==connection.id)return t;if(incoming.has(t.id)){const value={...t,...incoming.get(t.id)};incoming.delete(t.id);return value;}return removed.has(t.providerId)?{...t,active:false}:t;});next.transactions.push(...incoming.values());
  // Keep accounts and history when consent is narrowed, but exclude them from active totals.
  next.accounts=next.accounts.map(a=>a.connectionId===connection.id?{...a,authorized:false}:a);
- for(const a of accounts){if(!known.has(a.account_id))continue;const id=accountKey(connection.environment,a.account_id),old=next.accounts.find(x=>x.id===id),row={...old,id,providerId:a.account_id,connectionId:connection.id,name:String(a.name||'Checking').slice(0,150),mask:String(a.mask||'').slice(-4),institution:connection.institution||'Connected bank',currency:'USD',authorized:true,availableCents:a.balances.available==null?null:money(a.balances.available),currentCents:a.balances.current==null?null:money(a.balances.current),retrievedAt:now};next.accounts=next.accounts.filter(x=>x.id!==id).concat(row);}
+ for(const a of accounts){if(!known.has(a.account_id))continue;const id=accountKey(connection.environment,a.account_id),old=next.accounts.find(x=>x.id===id),row={...old,id,providerId:a.account_id,connectionId:connection.id,name:String(a.name||'Checking').slice(0,150),mask:String(a.mask||'').slice(-4),institution:connection.institution||'Connected bank',currency:'USD',authorized:true,availableCents:a.balances.available==null?null:money(a.balances.available),currentCents:a.balances.current==null?null:money(a.balances.current),retrievedAt:now};
+  // A transaction sync can return older cached balances than our last live check.
+  if(old?.connectionId===connection.id && old.verifiedAt){
+   row.availableCents=old.availableCents;
+   row.currentCents=old.currentCents;
+   row.retrievedAt=old.verifiedAt;
+  }
+  next.accounts=next.accounts.filter(x=>x.id!==id).concat(row);}
  const c=next.connections.find(x=>x.id===connection.id);c.cursor=update.cursor;c.lastSyncedAt=now;c.status='connected';c.lastError=null;c.updateStatus=update.updateStatus;
  if(!next.selectedAccountId&&next.accounts.filter(a=>a.authorized).length===1)next.selectedAccountId=next.accounts.find(a=>a.authorized).id;
  next.revision++;return next;

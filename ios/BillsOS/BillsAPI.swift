@@ -424,7 +424,17 @@ enum APIError: LocalizedError {
                 if !Task.isCancelled { spendingSyncInProgress = false }
             }
             guard !Task.isCancelled, signedIn, !demo else { return }
-            // Spending shows any bank error recorded by the server. Calendar loading has its own request.
+            // One check per linked bank covers both bills and spending, across devices.
+            if let overview = try? await json("api/bank/overview") {
+                let targets = overview["accounts"].list.filter {
+                    $0["authorized"].flag && ($0["mask"].text == "6189" || $0["id"] == overview["selectedAccountId"])
+                }
+                for id in Set(targets.map { $0["connectionId"].text }) where !id.isEmpty {
+                    guard !Task.isCancelled, signedIn, !demo else { return }
+                    _ = try? await json("api/bank/balance", body:["connectionId":id,"automatic":true])
+                }
+            }
+            guard !Task.isCancelled, signedIn, !demo else { return }
             _ = try? await json("api/bank/sync-on-login", body: [:])
         }
     }

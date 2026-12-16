@@ -2,10 +2,10 @@
 const crypto=require('node:crypto');
 const ledger=require('./bank-ledger');
 const hosts={sandbox:'https://sandbox.plaid.com',development:'https://development.plaid.com',production:'https://production.plaid.com'};
-const allowed=new Set(['/link/token/create','/link/token/get','/item/public_token/exchange','/accounts/get','/transactions/sync','/item/remove']);
+const allowed=new Set(['/link/token/create','/link/token/get','/item/public_token/exchange','/accounts/get','/accounts/balance/get','/transactions/sync','/item/remove']);
 class BankError extends Error{constructor(code,message){super(message);this.code=code;}}
 function configuration(env){const environment=env.PLAID_ENV||'sandbox',missing=[];if(!hosts[environment])missing.push('PLAID_ENV');for(const k of ['PLAID_CLIENT_ID','PLAID_SECRET'])if(!env[k])missing.push(k);try{ledger.keyFrom(env.BANK_DATA_ENCRYPTION_KEY);}catch(_){missing.push('BANK_DATA_ENCRYPTION_KEY');}return {environment,configured:!missing.length,missing};}
-function client(env,fetcher=fetch){return async function call(endpoint,input){if(!allowed.has(endpoint))throw Error('Unsupported bank operation.');const c=configuration(env);if(!c.configured)throw new BankError('SETUP_REQUIRED','Bank linking needs a one-time server setup.');let response,body;try{response=await fetcher(hosts[c.environment]+endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(25000),headers:{'Content-Type':'application/json','Plaid-Version':'2020-09-14'},body:JSON.stringify({...input,client_id:env.PLAID_CLIENT_ID,secret:env.PLAID_SECRET})});body=await response.json();}catch(_){throw new BankError('CONNECTION_FAILED','The bank service could not be reached. Your saved activity is unchanged.');}if(!response.ok){const rawCode=String(body.error_code||''),code=/^[A-Z][A-Z0-9_]{0,79}$/.test(rawCode)?rawCode:'BANK_ERROR';
+function client(env,fetcher=fetch){return async function call(endpoint,input){if(!allowed.has(endpoint))throw Error('Unsupported bank operation.');const c=configuration(env);if(!c.configured)throw new BankError('SETUP_REQUIRED','Bank linking needs a one-time server setup.');let response,body;try{response=await fetcher(hosts[c.environment]+endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(endpoint==='/accounts/balance/get'?21000:25000),headers:{'Content-Type':'application/json','Plaid-Version':'2020-09-14'},body:JSON.stringify({...input,client_id:env.PLAID_CLIENT_ID,secret:env.PLAID_SECRET})});body=await response.json();}catch(_){throw new BankError('CONNECTION_FAILED','The bank service could not be reached. Your saved activity is unchanged.');}if(!response.ok){const rawCode=String(body.error_code||''),code=/^[A-Z][A-Z0-9_]{0,79}$/.test(rawCode)?rawCode:'BANK_ERROR';
 const messages={ITEM_LOGIN_REQUIRED:'Your bank needs you to reconnect.',TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION:'Bank activity changed during the refresh.',RATE_LIMIT_EXCEEDED:'Please wait before refreshing this bank again.',INVALID_API_KEYS:'Plaid rejected the server credentials. Check the client ID and matching Production secret in Railway.',INVALID_CLIENT_ID:'Plaid rejected the client ID configured in Railway.',INVALID_SECRET:'Plaid rejected the secret configured in Railway. Check that it matches the Production environment.',INVALID_PRODUCT:'Plaid has not approved a requested product for this account.',PRODUCT_NOT_ENABLED:'Transactions access needs to be enabled for this Plaid account.',PRODUCTION_ACCESS_NOT_GRANTED:'Plaid Production access is not active for this account.',MISSING_FIELDS:'Plaid needs additional connection configuration.',INVALID_FIELD:'Plaid rejected part of the connection configuration.'};
 let message=messages[code]||'The bank service could not complete this request. Try again later.';
 // Only recognize a known configuration field; never reflect provider error text or tokens.
@@ -70,7 +70,7 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
   const connection=ownedConnection(data,s.connectionId),result=await accountsFor(connection);
   // Only consented USD checking accounts are exposed to the spending ledger.
   const update={added:[],modified:[],removed:[],cursor:connection.cursor||'',updateStatus:'NOT_READY'};
-  data=ledger.applySync(data,connection,update,result.accounts,now().toISOString());const c=data.connections.find(c=>c.id===connection.id);c.status='awaiting_sync';c.lastSyncedAt=null;
+  data=ledger.applySync(data,connection,update,result.accounts,now().toISOString());const c=data.connections.find(c=>c.id===connection.id);c.status='awaiting_sync';c.lastSyncedAt=null;c.balanceAttemptAt=null;
   data.sessions.find(x=>x.id===s.id).phase='done';const supported=result.accounts.some(a=>a.type==='depository'&&a.subtype==='checking'&&a.balances?.iso_currency_code==='USD');if(!supported){c.status='unsupported_accounts';c.lastError='No USD checking accounts were shared. Reconnect and select your everyday checking account.';}store.write(data);return {state:supported?'connected':'no_supported_accounts',overview:present(data)};
  });
  route('post','select',req=>{const data=current(req.body),account=data.accounts.find(a=>a.id===req.body.accountId&&a.authorized);if(!account)throw new BankError('NOT_FOUND','Choose an authorized checking account.');ownedConnection(data,account.connectionId);data.selectedAccountId=account.id;save(data);return present(data);});
@@ -92,6 +92,66 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
    throw error;
   }
  }
+ // Balance checks never move a transaction cursor or change the forecast.
+ route('post','balance',async req=>{
+  requireConfig();
+  const data=read(), c=ownedConnection(data,req.body.connectionId);
+  const automatic=req.body.automatic===true;
+  const elapsed=now().getTime()-Date.parse(c.balanceAttemptAt);
+  if(c.status==='reconnect_required'){
+   if(automatic)return {changed:false};
+   throw new BankError('ITEM_LOGIN_REQUIRED','Reconnect your bank to check the balance.');
+  }
+  if(elapsed < (automatic ? 7200000 : 60000)){
+   if(automatic)return {changed:false};
+   throw new BankError('WAIT','Please wait a minute between live balance checks.');
+  }
+  const rows=data.accounts.filter(a=>a.connectionId===c.id && a.authorized);
+  if(!rows.length || !c.accessToken)throw new BankError('NOT_FOUND','No authorized checking account.');
+  c.balanceAttemptAt=now().toISOString();
+  save(data);
+  try{
+   const result=await call('/accounts/balance/get',{access_token:c.accessToken,options:{account_ids:rows.map(a=>a.providerId)}});
+   if(result.item?.item_id!==c.itemId || !Array.isArray(result.accounts))throw new BankError('INVALID_RESPONSE','Could not verify the bank response.');
+   const checked=now().toISOString();
+   const changes=rows.map(row=>{
+    const matches=result.accounts.filter(a=>a.account_id===row.providerId && a.type==='depository' && a.subtype==='checking' && a.balances?.iso_currency_code==='USD');
+    const b=matches.length===1 && matches[0].balances;
+    if(!b || (b.available==null && b.current==null))return null;
+    const cents=value=>value==null?null:ledger.money(value);
+    return {availableCents:cents(b.available),currentCents:cents(b.current),verifiedAt:checked,retrievedAt:checked};
+   });
+   if(!changes.some(Boolean))throw new BankError('NO_BALANCE','The bank did not return a live balance.');
+   rows.forEach((row,i)=>{
+    if(!changes[i]){row.balanceError='Live balance unavailable. Showing saved data.';return;}
+    Object.assign(row,changes[i],{balanceError:null,manualCents:null,manualAt:null});
+   });
+  }catch(error){
+   if(error.code==='ITEM_LOGIN_REQUIRED'){
+    c.status='reconnect_required';
+    c.lastError='Reconnect your bank to refresh.';
+   }
+   const unavailable=['PRODUCT_NOT_ENABLED','INVALID_PRODUCT','ACCESS_NOT_GRANTED','PRODUCT_NOT_SUPPORTED','ADDITIONAL_CONSENT_REQUIRED'].includes(error.code);
+   const message=unavailable?'Live balances are unavailable for this Plaid connection.':c.status==='reconnect_required'?c.lastError:'Live check failed. Showing saved data.';
+   for(const row of rows)row.balanceError=message;
+   save(data);
+   throw new BankError(error instanceof BankError?error.code:'BALANCE_FAILED',message);
+  }
+  save(data);
+  return {changed:true};
+ });
+ route('post','manual-balance',req=>{
+  const data=current(req.body);
+  const row=data.accounts.find(a=>a.id===req.body.accountId && a.authorized);
+  if(!row)throw new BankError('NOT_FOUND','Choose an authorized account.');
+  ownedConnection(data,row.connectionId);
+  const cents=req.body.cents;
+  if(cents!==null && (!Number.isSafeInteger(cents)||Math.abs(cents)>99999999999))throw new BankError('INVALID_AMOUNT','Enter a valid balance.');
+  row.manualCents=cents;
+  row.manualAt=cents===null?null:now().toISOString();
+  save(data);
+  return {changed:true};
+ });
  route('post','sync',async req=>{
   requireConfig();
   const data = read();

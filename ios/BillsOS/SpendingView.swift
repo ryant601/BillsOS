@@ -31,6 +31,36 @@ private enum SpendingStyle {
         return "tag"
     }
 }
+private struct BalanceStatus: View {
+    let account: JSONValue
+    let connection: JSONValue
+    var body: some View {
+        VStack(alignment:.leading,spacing:4) {
+            if connection["status"].text == "reconnect_required" {
+                Label("Reconnect required",systemImage:"exclamationmark.circle").foregroundStyle(.red)
+            } else if !account["balanceError"].text.isEmpty {
+                Label(account["balanceError"].text,systemImage:"clock").foregroundStyle(.orange)
+            }
+            if let date = Dates.timestamp(account["verifiedAt"].text) {
+                Label("Last live check \(date.formatted(date:.abbreviated,time:.shortened))",systemImage:"checkmark.circle")
+            } else if let date = Dates.timestamp(account["retrievedAt"].text) {
+                Label("Cached balance retrieved \(date.formatted(date:.abbreviated,time:.shortened))",systemImage:"clock")
+            }
+        }.font(.caption).foregroundStyle(.secondary)
+    }
+}
+
+@MainActor private func openBankLink(_ store: BillsStore, id: String?) async throws -> Bool {
+    var body = ["launchMode":"external_browser","returnPlatform":PlatformBrowser.returnPlatform]
+    if let id { body["connectionId"] = id }
+    let link = try await store.json("api/bank/link/start",body:body)
+    guard link["launchMode"].text == "external_browser",
+          let url = BankLinkValidation.hostedURL(link["url"].text) else {
+        throw APIError.message("The bank link could not be verified.")
+    }
+    return await PlatformBrowser.open(url)
+}
+
 struct SpendingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.theme) private var theme
@@ -68,9 +98,9 @@ struct SpendingView: View {
         SpendingFunding.next(in: store.snapshot?.days ?? [], after: Dates.iso(now))
     }
     private func hasFreshBalance(at now: Date) -> Bool {
-        guard connection["status"].text == "connected", let date = Dates.timestamp(account["retrievedAt"].text) else { return false }
+        guard account["authorized"].flag, connection["status"].text != "reconnect_required", account["balanceError"].text.isEmpty, let date = Dates.timestamp(account["verifiedAt"].text) else { return false }
         let age = now.timeIntervalSince(date)
-        return age >= 0 && age < 36 * 3600
+        return age >= 0 && age < 2 * 3600
     }
     private func dollars(_ value: JSONValue) -> Double { value.number/100 }
     var body: some View {
@@ -205,8 +235,19 @@ struct SpendingView: View {
                         .font(.system(.largeTitle, design: .rounded).weight(.bold))
                         .monospacedDigit().foregroundStyle(theme.accent).minimumScaleFactor(0.7)
                 } else { Text("Balance unavailable").font(.title2.bold()) }
-                if let date = Dates.timestamp(account["retrievedAt"].text) {
-                    HStack(spacing:4) { Image(systemName:fresh ? "checkmark.circle" : "clock"); Text("Retrieved"); Text(date,style:.relative); Text("ago") }.font(.caption).foregroundStyle(.secondary)
+                BalanceStatus(account:account,connection:connection)
+                if account["authorized"].flag {
+                    if connection["status"].text == "reconnect_required" {
+                        Button("Reconnect bank",systemImage:"link") { Task { await connect(connection["id"].text) } }
+                            .disabled(busy || store.spendingSyncInProgress)
+                    } else {
+                        Button("Refresh balance",systemImage:"arrow.clockwise") {
+                            Task { await perform {
+                                _ = try await store.json("api/bank/balance",body:["connectionId":connection["id"].text])
+                                await reload()
+                            } }
+                        }.disabled(busy || store.spendingSyncInProgress)
+                    }
                 }
             }.frame(maxWidth:.infinity,alignment:.leading)
             lastTransferCard
@@ -255,7 +296,7 @@ struct SpendingView: View {
                     .contentShape(Rectangle())
                 }.buttonStyle(.plain)
                     .accessibilityHint("Shows how the spending guide is calculated")
-            } else if account["authorized"].flag && !fresh { Text("Sync for a recent balance before using a daily guide.").font(.caption).foregroundStyle(.secondary) }
+            } else if account["authorized"].flag && !fresh { Text("Refresh your balance to update the daily guide.").font(.caption).foregroundStyle(.secondary) }
         }
     }
     private var lastTransferCard: some View {
@@ -494,7 +535,11 @@ struct SpendingView: View {
         guard owner, !store.spendingSyncInProgress else { return }
         guard connection != .null, account["authorized"].flag else { await reload(); return }
         await perform {
-            _ = try await store.json("api/bank/sync",body:["connectionId":connection["id"].text])
+            let id = connection["id"].text
+            _ = try? await store.json("api/bank/balance",body:["connectionId":id])
+            await reload()
+            guard connection["status"].text != "reconnect_required" else { return }
+            _ = try await store.json("api/bank/sync",body:["connectionId":id])
             await reload()
         }
     }
@@ -506,9 +551,7 @@ struct SpendingView: View {
     @MainActor private func connect(_ id: String? = nil) async {
         guard owner, !busy else { return }; busy = true; error = nil; message = nil
         do {
-            let link = try await store.json("api/bank/link/start",body:id.map { ["connectionId":$0,"launchMode":"external_browser","returnPlatform":PlatformBrowser.returnPlatform] } ?? ["launchMode":"external_browser","returnPlatform":PlatformBrowser.returnPlatform])
-            guard link["launchMode"].text == "external_browser", let url = BankLinkValidation.hostedURL(link["url"].text) else { throw APIError.message("The bank link could not be verified.") }
-            let opened = await PlatformBrowser.open(url)
+            let opened = try await openBankLink(store,id:id)
             busy = false
             if opened { message = "Finish in your browser, then return to the Spending tab. We’ll verify your connection here." }
             else { error = "Could not open your browser. Check your unfinished connection or try again." }
@@ -519,7 +562,11 @@ struct SpendingView: View {
         await perform {
             for attempt in 0..<4 {
                 let result = try await store.json("api/bank/link/finish",body:["sessionId":id])
-                if result["state"].text == "connected" { await reload(); message = "Bank connected. Choose your spending account in Accounts, then sync its activity."; bankSettings = account == .null; return }
+                if result["state"].text == "connected" {
+                    for bank in result["overview"]["connections"].list where bank["status"].text == "awaiting_sync" {
+                        _ = try? await store.json("api/bank/balance",body:["connectionId":bank["id"].text,"automatic":true])
+                    }
+                    await reload(); message = "Bank connected. Choose your spending account in Accounts, then sync its activity."; bankSettings = account == .null; return }
                 if result["state"].text == "no_supported_accounts" { await reload(); message = "No USD checking accounts were shared. Reconnect and select your everyday checking account."; bankSettings = true; return }
                 if result["state"].text == "exited" { _ = try await store.json("api/bank/link/cancel",body:["sessionId":id]); message = "No bank account was connected."; await reload(); return }
                 if attempt < 3 { try await Task.sleep(for:.seconds(1)) }
@@ -1001,6 +1048,9 @@ struct BillsCalendarAccountCard: View {
     @State private var bankError: String?
     @State private var loadingBank = false
     @State private var showHistory = false
+    @State private var editingManual = false
+    @State private var manualInput = ""
+    @Environment(\.scenePhase) private var phase
 
     private var canViewBillsAccount: Bool {
         store.signedIn && !store.demo && store.snapshot?.viewOnly == false
@@ -1024,14 +1074,19 @@ struct BillsCalendarAccountCard: View {
                     Button {
                         Task { await loadBank(sync:true) }
                     } label: {
-                        Label("Sync bills account",systemImage:"arrow.clockwise").labelStyle(.iconOnly)
-                    }.buttonStyle(.borderless).disabled(loadingBank)
+                        Label("Refresh bills balance",systemImage:"arrow.clockwise").labelStyle(.iconOnly)
+                    }.buttonStyle(.borderless).disabled(loadingBank || store.spendingSyncInProgress)
                 }
             }
             if billsAccount != .null {
                 let current = billsAccount["currentCents"]
                 let available = billsAccount["availableCents"]
-                if current != .null || available != .null {
+                if billsAccount["manualCents"] != .null {
+                    Text((billsAccount["manualCents"].number / 100).dollars).font(.title3.bold()).monospacedDigit()
+                    if let date = Dates.timestamp(billsAccount["manualAt"].text) {
+                        Label("Manual balance · \(date.formatted(date:.abbreviated,time:.shortened))",systemImage:"pencil").font(.caption).foregroundStyle(.blue)
+                    }
+                } else if current != .null || available != .null {
                     Text(((current == .null ? available : current).number / 100).dollars)
                         .font(.title3.bold()).monospacedDigit()
                     Text(current == .null ? "Available bank balance" : "Current bank balance")
@@ -1039,13 +1094,15 @@ struct BillsCalendarAccountCard: View {
                 } else {
                     Text("Balance unavailable").font(.caption).foregroundStyle(.secondary)
                 }
-                if let date = Dates.timestamp(billsAccount["retrievedAt"].text) {
-                    Text("Bank reported \(date.formatted(date:.abbreviated,time:.shortened))")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+                BalanceStatus(account:billsAccount,connection:bankConnection)
                 if bankConnection["status"].text == "reconnect_required" {
-                    Text("Reconnect this account in Spending to refresh its balance.")
-                        .font(.caption).foregroundStyle(.secondary)
+                    Button("Reconnect bank",systemImage:"link") { Task { await reconnect() } }
+                        .disabled(loadingBank || store.spendingSyncInProgress)
+                }
+                if billsAccount["manualCents"] != .null {
+                    Button("Remove manual balance") { Task { await saveManual(nil) } }.disabled(loadingBank)
+                } else {
+                    Button("Enter temporary balance") { manualInput = ""; editingManual = true }.disabled(loadingBank)
                 }
                 Divider()
                 let recent = bankData["transactions"].list.prefix(3)
@@ -1071,7 +1128,25 @@ struct BillsCalendarAccountCard: View {
             }
             if let bankError { Text(bankError).font(.caption).foregroundStyle(.secondary) }
         }
+        .alert("Temporary bills balance",isPresented:$editingManual) {
+            TextField("0.00",text:$manualInput).keyboardType(.numbersAndPunctuation)
+            Button("Cancel",role:.cancel) {}
+            Button("Save") {
+                let value = manualInput.trimmingCharacters(in:.whitespacesAndNewlines)
+                guard value.range(of:#"^-?[0-9]{1,9}(\.[0-9]{1,2})?$"#,options:.regularExpression) != nil,
+                      let amount = Double(value) else { bankError = "Enter dollars and cents, for example 1234.56."; return }
+                Task { await saveManual(Int((amount * 100).rounded())) }
+            }
+        } message: {
+            Text("Shown here until the next successful live check. Your calendar forecast stays unchanged.")
+        }
         .task { await loadBank() }
+        .onChange(of:store.spendingSyncInProgress) { _, syncing in
+            if !syncing { Task { await loadBank() } }
+        }
+        .onChange(of:phase) { _, next in
+            if next == .active && !store.spendingSyncInProgress { Task { await loadBank(automatic:true) } }
+        }
         .onChange(of:refreshRevision) { Task { await loadBank() } }
         .sheet(isPresented:$showHistory,onDismiss:{ Task { await loadBank() } }) {
             SpendingActivityView(
@@ -1083,14 +1158,38 @@ struct BillsCalendarAccountCard: View {
         }
     }
 
-    @MainActor private func loadBank(sync: Bool = false) async {
+    @MainActor private func reconnect() async {
+        guard canViewBillsAccount, !loadingBank else { return }
+        loadingBank = true
+        defer { loadingBank = false }
+        do {
+            let opened = try await openBankLink(store,id:bankConnection["id"].text)
+            bankError = opened ? "Finish in your browser, then return to Spending." : "Could not open the bank link."
+        } catch { bankError = error.localizedDescription }
+    }
+
+    @MainActor private func saveManual(_ cents: Int?) async {
+        guard canViewBillsAccount, !loadingBank else { return }
+        loadingBank = true
+        var body: [String:Any] = ["accountId":billsAccount["id"].text,"revision":bankData["revision"].number,"cents":NSNull()]
+        if let cents { body["cents"] = cents }
+        do {
+            _ = try await store.json("api/bank/manual-balance",body:body)
+            loadingBank = false
+            await loadBank()
+        } catch { loadingBank = false; bankError = error.localizedDescription }
+    }
+
+    @MainActor private func loadBank(sync: Bool = false, automatic: Bool = false) async {
         guard canViewBillsAccount, !loadingBank else { return }
         loadingBank = true
         bankError = nil
         defer { loadingBank = false }
         do {
-            if sync {
-                _ = try await store.json("api/bank/sync",body:["connectionId":bankConnection["id"].text])
+            if (sync || automatic), bankConnection != .null {
+                do {
+                    _ = try await store.json("api/bank/balance",body:["connectionId":bankConnection["id"].text,"automatic":automatic])
+                } catch { if sync { bankError = error.localizedDescription } }
             }
             let start = Dates.iso(Calendar.current.date(byAdding:.day,value:-89,to:Date()) ?? Date())
             let query = "api/bank/overview?period=custom&start=\(start)&end=\(Dates.today)"

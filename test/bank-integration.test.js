@@ -280,3 +280,65 @@ test('Spending resets on the posted transfer day and archives older purchases in
  assert.equal(cycle('2026-12-25').start,'2026-12-12');
  assert.equal(cycle('2026-12-25').totals.postedSpendingCents,0);
 });
+
+const liveData=()=>ledger.applySync(fixture(),connection,update([tx('kept')]),[account],'2026-12-04T13:00:00Z');
+const balanceRequest={connectionId:connection.id};
+const liveResponse=()=>({item:{item_id:'item'},accounts:[{...account,balances:{...account.balances,available:0,current:123.45}}]});
+test('live checks preserve activity and survive a subsequent cached transaction update',async()=>{
+ const data=liveData(), h=harness(p=>{assert.equal(p,'/accounts/balance/get');return liveResponse();},data);
+ assert.equal((await h.request('balance',balanceRequest,{role:'viewer'})).code,403);
+ assert.equal((await h.request('balance',balanceRequest)).code,200);
+ const saved=h.read();
+ assert.deepEqual(saved.transactions,data.transactions);
+ assert.equal(saved.connections[0].cursor,data.connections[0].cursor);
+ assert.equal(saved.connections[0].lastSyncedAt,data.connections[0].lastSyncedAt);
+ assert.equal(saved.accounts[0].availableCents,0);
+ const next=ledger.applySync(saved,connection,update(),[account],'2026-12-04T15:30:00Z');
+ assert.equal(next.accounts[0].currentCents,12345);
+ assert.equal(next.accounts[0].retrievedAt,'2026-12-04T15:00:00.000Z');
+ assert.equal((await h.request('balance',{...balanceRequest,automatic:true},{cookie:'other'})).value.changed,false);
+ assert.equal((await h.request('balance',balanceRequest)).value.code,'WAIT');
+ assert.equal(h.calls.length,1);
+});
+test('login failure preserves saved totals and update mode restores live checks without replacing the Item',async()=>{
+ let first=true;
+ const h=harness((p,b)=>{
+  if(p==='/accounts/balance/get'){
+   if(first){first=false;throw new BankError('ITEM_LOGIN_REQUIRED','Expired');}
+   return liveResponse();
+  }
+  if(p==='/link/token/get')return {link_sessions:[{finished_at:'2026-12-04T15:00:00Z',on_success:{}}]};
+  return link(p,b);
+ },liveData());
+ assert.equal((await h.request('balance',balanceRequest)).value.code,'ITEM_LOGIN_REQUIRED');
+ assert.equal(h.read().connections[0].status,'reconnect_required');
+ assert.equal(h.read().accounts[0].currentCents,100025);
+ const start=await h.request('link/start',{...balanceRequest,launchMode:'external_browser'});
+ assert.equal(h.calls.at(-1).b.access_token,connection.accessToken);
+ assert.equal((await h.request('link/finish',{sessionId:start.value.sessionId})).value.state,'connected');
+ assert.equal((await h.request('balance',{...balanceRequest,automatic:true})).value.changed,true);
+ assert.equal(h.read().connections.length,1);
+ assert.equal(h.read().accounts[0].balanceError,null);
+});
+test('manual balance is owner-only, revision checked, and cleared by a successful live check',async()=>{
+ const data=liveData(),h=harness(liveResponse,data);
+ const body={revision:data.revision,accountId:data.accounts[0].id,cents:-234};
+ assert.equal((await h.request('manual-balance',body,{role:'viewer'})).code,403);
+ assert.equal((await h.request('manual-balance',{...body,cents:1.2})).code,400);
+ assert.equal((await h.request('manual-balance',body)).code,200);
+ assert.equal((await h.request('manual-balance',body)).code,409);
+ assert.equal(h.read().accounts[0].manualCents,-234);
+ assert.equal(h.read().accounts[0].currentCents,100025);
+ await h.request('balance',balanceRequest);
+ assert.equal(h.read().accounts[0].manualCents,null);
+});
+test('unavailable product, wrong item or missing balance never promotes a cache to live',async()=>{
+ for(const reply of [()=>{throw new BankError('PRODUCT_NOT_ENABLED','no');},()=>({...liveResponse(),item:{item_id:'wrong'}}),()=>({...liveResponse(),accounts:[]})]){
+  const h=harness(reply,liveData());
+  assert.equal((await h.request('balance',balanceRequest)).code,400);
+  const row=h.read().accounts[0];
+  assert.equal(row.currentCents,100025);
+  assert.equal(row.verifiedAt,undefined);
+  assert.ok(row.balanceError);
+ }
+});
