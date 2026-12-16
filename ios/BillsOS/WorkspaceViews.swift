@@ -239,9 +239,64 @@ struct OccurrenceEditor: View {
     @State private var notes: String
     @State private var split = false
     @State private var secondAmount = ""
-    @State private var secondDate = Date()
+    @State private var secondDate: Date
 
     @State private var confirmedMove: String?
+    @FocusState private var editingAmount: String?
+
+    private static func fixedAmount(_ number: Double) -> String {
+        String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), number)
+    }
+
+    private static func parseAmount(_ text: String) -> Double? {
+        guard text.range(of: #"^(?:[0-9]+(?:\.[0-9]{0,2})?|\.[0-9]{1,2})\z"#,
+                         options: .regularExpression) != nil,
+              let number = Double(text), number.isFinite else { return nil }
+        return number
+    }
+
+    private var splitMessage: String {
+        let total = abs(payment.amount)
+        guard let first = Self.parseAmount(amount), let second = Self.parseAmount(secondAmount),
+              first > 0, second > 0 else {
+            return "Enter two positive payments totaling \(total.dollars)."
+        }
+        let difference = total - first - second
+        if abs(difference) < 0.00001 { return "Payments total \(total.dollars)." }
+        return difference > 0 ? "\(difference.dollars) remaining to split." : "\(abs(difference).dollars) over the total."
+    }
+
+    private func occurrenceAmount(_ title: String, value: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.subheadline.weight(.medium))
+            HStack(spacing: 6) {
+                Text("$").accessibilityHidden(true)
+                MoneyField(title: title, value: Binding(
+                    get: { value.wrappedValue },
+                    set: { input in
+                        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if text.range(of: #"^\$?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{0,2})?\z"#, options: .regularExpression) != nil {
+                            value.wrappedValue = text.replacingOccurrences(of: "$", with: "").replacingOccurrences(of: ",", with: "")
+                        } else {
+                            value.wrappedValue = text
+                        }
+                    }
+                ))
+                    .labelsHidden().monospacedDigit()
+                    .focused($editingAmount, equals: title)
+                    .accessibilityLabel("\(title) in dollars")
+                    .onChange(of: editingAmount) { old, new in
+                        if old == title, new != title, let number = Self.parseAmount(value.wrappedValue) {
+                            value.wrappedValue = Self.fixedAmount(number)
+                        }
+                    }
+            }
+            if Self.parseAmount(value.wrappedValue) == nil {
+                Text("Enter a dollar amount with up to two decimal places.")
+                    .font(.footnote).foregroundStyle(Theme.coral)
+            }
+        }
+    }
 
     private var changingIncomeDate: Bool {
         payment.amount >= 0 && Dates.iso(date) != originalDate
@@ -261,7 +316,8 @@ struct OccurrenceEditor: View {
     init(payment: Payment, close: (() -> Void)? = nil) {
         self.close = close
         self.payment = payment
-        _amount = State(initialValue:String(abs(payment.amount)))
+        _amount = State(initialValue:Self.fixedAmount(abs(payment.amount)))
+        _secondDate = State(initialValue:Dates.date(payment.date ?? String(payment.id.prefix(10))))
         _date = State(initialValue:Dates.date(payment.date ?? String(payment.id.prefix(10))))
         _notes = State(initialValue:payment.notes ?? "")
     }
@@ -283,9 +339,9 @@ struct OccurrenceEditor: View {
     }
     private var changed: Bool { Dates.iso(date) != originalDate || Double(amount) != abs(payment.amount) || notes != (payment.notes ?? "") || split }
     private var valid: Bool {
-        guard let first = Double(amount), first.isFinite, first >= 0, !originalItemChanged else { return false }
+        guard let first = Self.parseAmount(amount), first.isFinite, first >= 0, !originalItemChanged else { return false }
         if !split { return true }
-        guard let second = Double(secondAmount), second.isFinite, first > 0, second > 0 else { return false }
+        guard let second = Self.parseAmount(secondAmount), second.isFinite, first > 0, second > 0 else { return false }
         return abs(first + second - abs(payment.amount)) < 0.00001
     }
     var body: some View {
@@ -316,7 +372,7 @@ struct OccurrenceEditor: View {
                     }
                     if split {
                         paymentFields(title: "Second payment", value: $secondAmount, day: $secondDate)
-                        Text("The two payments must total \(abs(payment.amount).dollars).").font(.footnote)
+                        Text(splitMessage).font(.footnote)
                     }
                     if originalItemChanged {
                         Text("This occurrence changed elsewhere. Reopen it to review the latest details.").foregroundStyle(Theme.coral)
@@ -331,20 +387,26 @@ struct OccurrenceEditor: View {
         NavigationStack {
             Form {
                 Section(payment.name) {
-                    MoneyField(title:split ? "First payment ($)" : "Amount ($)",value:$amount)
+                    occurrenceAmount(split ? "First payment" : "Amount", value: $amount)
                     DatePicker("Payment date",selection:$date,displayedComponents:.date)
                     moveConfirmation
                     TextField("Notes",text:$notes,axis:.vertical).sparedayEntryField()
                     if payment.amount < 0 && !payment.completed { Toggle("Split this payment",isOn:$split) }
                     if split {
-                        MoneyField(title:"Second payment ($)",value:$secondAmount)
+                        occurrenceAmount("Second payment", value: $secondAmount)
                         DatePicker("Second date",selection:$secondDate,displayedComponents:.date)
-                        Text("The two payments must total \(abs(payment.amount).dollars).").font(.footnote)
+                        Text(splitMessage).font(.footnote)
                     }
                     Text("Changes apply to this occurrence only.").font(.footnote).foregroundStyle(.secondary)
                 }
                 if originalItemChanged {
                     Section { Text("This occurrence changed elsewhere. Reopen it to review the latest details.").foregroundStyle(Theme.coral) }
+                }
+            }
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { editingAmount = nil }
                 }
             }
             .navigationTitle("Edit item").billsTitleStyle()
@@ -357,8 +419,8 @@ struct OccurrenceEditor: View {
     #if os(macOS)
     private func paymentFields(title: String, value: Binding<String>, day: Binding<Date>) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title + " ($)").font(.headline)
-            MoneyField(title: title, value: value).labelsHidden().monospacedDigit()
+
+            occurrenceAmount(title, value: value)
             DatePicker("Payment date", selection: day, displayedComponents: .date)
                 .datePickerStyle(.compact).controlSize(.large)
         }
