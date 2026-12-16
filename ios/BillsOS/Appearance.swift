@@ -349,8 +349,12 @@ struct SparedayBalance: View {
     let amount: Double
     let date: String
 
-    var body: some View {
-        let dark = theme.palette.colors(for: .dark)
+    var low: CashDay? = nil
+    var expanded = false
+    var showDetails: (() -> Void)? = nil
+    var toggleChart: (() -> Void)? = nil
+
+    private var primaryBalance: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Projected balance").font(.headline)
             Text(amount.dollars)
@@ -358,6 +362,55 @@ struct SparedayBalance: View {
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                 .foregroundStyle(amount < 0 ? Color(rgb: 0xFFB59F) : Color(rgb: 0xFFF7E9))
             Text("As of " + Dates.label(date)).font(.subheadline)
+        }
+    }
+
+    private func metric(_ title: String, value: Double, day: String, chart: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Text(title).font(.subheadline.weight(.semibold))
+                Image(systemName: chart ? (expanded ? "chevron.up" : "chevron.down") : "chevron.right")
+                    .font(.caption2.bold()).accessibilityHidden(true)
+            }
+            Text(value.dollars)
+                .font(.sparedayHeading(chart ? .title2 : .title))
+                .monospacedDigit()
+                .foregroundStyle(value < 0 ? Color(rgb: 0xFFB59F) : Color(rgb: 0xFFF7E9))
+            Text(Dates.label(day)).font(.subheadline)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    var body: some View {
+        let dark = theme.palette.colors(for: .dark)
+        VStack(alignment: .leading, spacing: 0) {
+            if let low, let showDetails, let toggleChart {
+                let ending = Button(action: showDetails) {
+                    metric("Month-end", value: amount, day: date, chart: false)
+                }
+                .accessibilityHint("Show month-end cash details")
+                let lowest = Button(action: toggleChart) {
+                    metric("Monthly low", value: low.ending, day: low.date, chart: true)
+                }
+                .accessibilityHint(expanded ? "Hide cash outlook chart" : "Show cash outlook chart")
+                Text("Projected balances").font(.headline).padding(.bottom, 12)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 12) {
+                        ending
+                        Rectangle().fill(Color.white.opacity(0.22)).frame(width: 1, height: 68)
+                        lowest
+                    }
+                    VStack(alignment: .leading, spacing: 12) {
+                        ending
+                        Rectangle().fill(Color.white.opacity(0.22)).frame(height: 1)
+                        lowest
+                    }
+                }
+                .buttonStyle(.plain)
+            } else {
+                primaryBalance.accessibilityElement(children: .combine)
+            }
         }
         .foregroundStyle(Color(rgb: 0xFFF7E9))
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -370,6 +423,5 @@ struct SparedayBalance: View {
         .background(LinearGradient(colors: [Color(rgb: theme.palette == .midnight ? 0x124936 : dark.end),
                                             Color(rgb: dark.start)], startPoint: .topLeading, endPoint: .bottomTrailing))
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .accessibilityElement(children: .combine)
     }
 }
