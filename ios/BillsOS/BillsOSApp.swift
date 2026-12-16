@@ -294,7 +294,12 @@ struct PaymentRow: View {
     }
 }
 struct PaymentCalendarView: View {
-    @State private var editingBalance: CashDay?
+    private struct BalanceSelection: Identifiable {
+        let day: CashDay
+        let opening: Bool
+        var id: String { day.id + (opening ? "-start" : "-end") }
+    }
+    @State private var editingBalance: BalanceSelection?
     private var canEditBalance: Bool { store.signedIn && !store.demo && store.snapshot?.viewOnly == false }
 
     private struct VisibleDay: Identifiable {
@@ -326,7 +331,7 @@ struct PaymentCalendarView: View {
             ZStack {
                 AppBackground()
                 ScrollView {
-                    LazyVStack(alignment:.leading,spacing:14) {
+                    LazyVStack(alignment:.leading,spacing:14, pinnedViews: [.sectionHeaders]) {
                         StatusBanner()
                         if search.isEmpty, let end = monthDays.last {
                             Button {
@@ -336,7 +341,7 @@ struct PaymentCalendarView: View {
                             }.buttonStyle(.plain)
                         }
                         if canEditBalance, let day = monthDays.first(where: { $0.date == Dates.today }) ?? monthDays.first {
-                            Button("Edit daily balance", systemImage: "pencil") { editingBalance = day }
+                            Button("Edit daily balance", systemImage: "pencil") { editingBalance = BalanceSelection(day: day, opening: false) }
                         }
                         Toggle("Unpaid only",isOn:$unpaidOnly)
                         if months.contains(month) {
@@ -374,25 +379,15 @@ struct PaymentCalendarView: View {
                         }
                         ForEach(visibleDays) { row in
                             let day = row.day
-                            VStack(alignment:.leading, spacing:8) {
-                                SparedayValueRow {
-                                    Text(Dates.label(day.date)).font(.sparedayHeading(.headline))
-                                } value: {
-                                    Button { editingBalance = day } label: {
-                                        HStack(spacing: 6) {
-                                            Text(day.ending.dollars).font(.subheadline.bold().monospacedDigit())
-                                                .foregroundStyle(day.ending < 0 ? Theme.coral : Theme.positive)
-                                            if canEditBalance { Image(systemName: "pencil").font(.caption) }
-                                        }
-                                    }.buttonStyle(.plain).disabled(!canEditBalance)
-                                    .accessibilityHint("Edit the starting or ending balance")
+                            Section {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    ForEach(row.payments) { payment in
+                                        PaymentRow(payment: payment)
+                                        if payment.id != row.payments.last?.id { Divider().padding(.leading, 52) }
+                                    }
                                 }
-                                .padding(.horizontal,12).padding(.vertical,9)
-                                .background(.primary.opacity(0.055),in:RoundedRectangle(cornerRadius:10))
-                                ForEach(row.payments) { payment in
-                                    PaymentRow(payment:payment)
-                                    if payment.id != row.payments.last?.id { Divider().padding(.leading,52) }
-                                }
+                            } header: {
+                                dayHeader(day)
                             }
                         }
                     }.padding(20)
@@ -408,12 +403,61 @@ struct PaymentCalendarView: View {
             .onChange(of:months) { _, updated in selectMonth(from:updated); openNotificationMonth(from:updated) }
             .sheet(item:$route.review) { AlertReviewSheet(alert:$0) }
             .onChange(of:route.requestID) { openNotificationMonth(from:months) }
-            .sheet(item: $editingBalance) { day in
-                CalendarBalanceEditor(day: day) { editingBalance = nil }
+            .sheet(item: $editingBalance) { selection in
+                CalendarBalanceEditor(day: selection.day, opening: selection.opening) { editingBalance = nil }
             }
             .sheet(item:$detail) { CashDetailSheet(selection:$0).billsSheetSize() }
         }
     }
+    private func dayHeader(_ day: CashDay) -> some View {
+        let date = Text(Dates.label(day.date)).font(.sparedayHeading(.headline))
+            .accessibilityAddTraits(.isHeader)
+        let start = balanceButton(day, opening: true)
+        let end = balanceButton(day, opening: false)
+        return ViewThatFits(in: .horizontal) {
+            // Reserve the wider balance on both sides to keep the date centered.
+            HStack(spacing: 6) {
+                ZStack(alignment: .leading) { end.hidden(); start }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                date
+                ZStack(alignment: .trailing) { start.hidden(); end }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            VStack(spacing: 4) {
+                date
+                HStack(spacing: 8) { start; Spacer(minLength: 0); end }
+            }
+            VStack(spacing: 6) { date; start; end }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 10))
+        .background(.background, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func balanceButton(_ day: CashDay, opening: Bool) -> some View {
+        let value = opening ? day.beginning : day.ending
+        let title = opening ? "Beginning" : "Ending"
+        return Button {
+            editingBalance = BalanceSelection(day: day, opening: opening)
+        } label: {
+            VStack(alignment: opening ? .leading : .trailing, spacing: 2) {
+                Text(title).font(.caption).foregroundStyle(.secondary)
+                Text(value.dollars)
+                    .font(.subheadline.monospacedDigit().weight(opening ? .medium : .bold))
+                    .foregroundStyle(value < 0 ? Theme.coral : (opening ? Color.secondary : Theme.positive))
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!canEditBalance)
+        .accessibilityLabel("\(title) balance, \(Dates.label(day.date))")
+        .accessibilityValue(value.dollars)
+        .accessibilityHint(canEditBalance ? "Edit this balance" : "")
+    }
+
     private func forecast(days: [CashDay], low: CashDay) -> some View {
         Panel {
             DisclosureGroup(isExpanded:$forecastExpanded) {
