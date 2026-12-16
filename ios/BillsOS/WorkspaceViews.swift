@@ -795,9 +795,10 @@ struct CalendarBalanceEditor: View {
     @State private var opening = false
     @State private var amount = ""
 
-    init(day: CashDay, close: @escaping () -> Void) {
+    init(day: CashDay, opening: Bool = false, close: @escaping () -> Void) {
         self.close = close
         _day = State(initialValue: day)
+        _opening = State(initialValue: opening)
     }
 
     private var current: Double { opening ? day.beginning : day.ending }
