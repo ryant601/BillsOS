@@ -342,3 +342,58 @@ test('unavailable product, wrong item or missing balance never promotes a cache 
   assert.ok(row.balanceError);
  }
 });
+
+function needsLogin(){
+ const d=liveData();
+ Object.assign(d.connections[0],{status:'reconnect_required',lastError:'Login',balanceAttemptAt:'2026-12-04T14:59:55Z'});
+ d.accounts[0].balanceError='Login';
+ return d;
+}
+test('returning to Calendar recovers an already repaired Item without another browser flow',async()=>{
+ const data=needsLogin(),h=harness((p,b)=>{
+  if(p==='/item/get')return {item:{item_id:'item',error:null}};
+  if(p==='/accounts/balance/get')return liveResponse();
+  return link(p,b);
+ },data);
+ const session=await h.request('link/start',{...balanceRequest,launchMode:'external_browser'});
+ assert.equal((await h.request('balance',{...balanceRequest,automatic:true})).value.changed,true);
+ assert.equal(h.read().accounts[0].currentCents,12345);
+ assert.deepEqual(h.read().transactions,data.transactions);
+ assert.equal(h.read().connections[0].cursor,data.connections[0].cursor);
+ assert.equal((await h.request('link/finish',{sessionId:session.value.sessionId})).value.state,'connected');
+ assert.equal((await h.request('overview')).value.pendingLinks.length,0);
+});
+test('failed or mismatched Item verification keeps the saved login warning',async()=>{
+ for(const item of [{item_id:'item',error:{error_code:'ITEM_LOGIN_REQUIRED'}},{item_id:'other',error:null},{item_id:'item'}]){
+  const data=needsLogin(),h=harness(()=>({item}),data);
+  await h.request('balance',{...balanceRequest,automatic:true});
+  assert.deepEqual(h.read(),data);
+  assert.deepEqual(h.calls.map(x=>x.p),['/item/get']);
+ }
+});
+test('current Hosted Link results and verified tokenless updates both repair the original connection',async()=>{
+ for(const results of [{item_add_results:[{public_token:'unused'}]},{}]){
+  const h=harness((p,b)=>{
+   if(p==='/link/token/get')return {link_sessions:[{finished_at:'2026-12-04T15:00:00Z',results}]};
+   if(p==='/item/get')return {item:{item_id:'item',error:null}};
+   return link(p,b);
+  },needsLogin());
+  for(let i=0;i<6;i++)assert.equal((await h.request('link/start',{...balanceRequest,launchMode:'external_browser'})).code,200);
+  const pending=(await h.request('overview')).value.pendingLinks;
+  assert.equal(pending.length,1);
+  assert.equal((await h.request('link/finish',{sessionId:pending[0].id})).value.state,'connected');
+  assert.equal(h.read().connections.length,1);
+  assert.equal(h.read().accounts[0].balanceError,null);
+  assert.ok(!h.calls.some(x=>x.p==='/item/public_token/exchange'));
+ }
+});
+test('a live-only login challenge with a healthy Item keeps activity available',async()=>{
+ const h=harness(p=>{
+  if(p==='/item/get')return {item:{item_id:'item',error:null}};
+  throw new BankError('ITEM_LOGIN_REQUIRED','Challenge');
+ },liveData());
+ assert.equal((await h.request('balance',balanceRequest)).value.code,'LIVE_UNAVAILABLE');
+ assert.equal(h.read().connections[0].status,'connected');
+ assert.equal(h.read().accounts[0].currentCents,100025);
+ assert.ok(h.read().accounts[0].balanceError);
+});
