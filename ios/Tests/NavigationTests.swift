@@ -1,10 +1,10 @@
 import Foundation
 @main struct NavigationTests {
     static func main() {
-        precondition(AppTab.allCases == [.thisWeek,.calendar,.spending,.debt,.manage])
+        precondition(AppTab.allCases == [.thisWeek,.calendar,.spending,.reports,.manage])
         precondition(Set(AppTab.allCases.map(\.rawValue)).count == 5)
         precondition(AppTab.calendar.rawValue == 1,"Notification and widget destinations retain Calendar")
-        precondition(AppTab.spending != .manage && AppTab.spending != .debt)
+        precondition(AppTab.spending != .manage && AppTab.spending != .reports)
         let days = [CashDay(date:"2026-12-11",beginning:0,ending:0,items:[Payment(id:"fund",name:"Fund Spending Account",amount:-2000,completed:false,canComplete:true)]),CashDay(date:"2026-12-04",beginning:0,ending:0,items:[Payment(id:"today",name:"Fund Spending Account",amount:-2000,completed:false,canComplete:true)])]
         precondition(SpendingFunding.next(in:days,after:"2026-12-04")?.date == "2026-12-11")
         precondition(SpendingFunding.days(from:"2026-03-07",to:"2026-03-09") == 2,"DST must not change the calendar-day count")
