@@ -142,85 +142,37 @@ struct LoginView: View {
 #if os(iOS)
 struct WorkspaceView: View {
     @ObservedObject private var route = NotificationRoute.shared
-
-    var body: some View {
-        VStack(spacing: 0) {
-            // Page style keeps the sixth destination out of the system More menu.
-            TabView(selection: $route.tab) {
-                TodayHome().tag(AppTab.thisWeek)
-                PaymentCalendarView().tag(AppTab.calendar)
-                NavigationStack { SpendingView() }.tag(AppTab.spending)
-                DebtWorkspaceView().tag(AppTab.debt)
-                NavigationStack { ForecastReportsView() }.tag(AppTab.reports)
-                NavigationStack { ControlCenterView() }.tag(AppTab.manage)
-            }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-
-            SparedayTabBar(selection: $route.tab)
-        }
-    }
-}
-
-private extension AppTab {
-    var item: (title: String, symbol: String) {
-        switch self {
-        case .thisWeek: return ("Today", "sun.max.fill")
-        case .calendar: return ("Bills", "calendar")
-        case .spending: return ("Spending", "cart.fill")
-        case .debt: return ("Debt", "creditcard")
-        case .reports: return ("Reports", "chart.bar.fill")
-        case .manage: return ("Manage", "slider.horizontal.3")
-        }
-    }
-}
-
-private struct SparedayTabBar: View {
-    @Binding var selection: AppTab
-    @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.verticalSizeClass) private var heightClass
+
+    // The floating tab bar sizes items from their titles. Match opposite pairs
+    // so the two sides of Spending have the same intrinsic width.
+    private func tabTitle(_ title: String, matching opposite: String) -> String {
+        guard #available(iOS 26.0, *), UIDevice.current.userInterfaceIdiom == .phone,
+              !typeSize.isAccessibilitySize else { return title }
+        let font = UIFont.systemFont(ofSize: 10, weight: .medium)
+        func width(_ text: String) -> CGFloat {
+            (text as NSString).size(withAttributes: [.font: font]).width
+        }
+        let inset = (width(opposite) - width(title)) / 2
+        guard inset > 0 else { return title }
+        // Use symmetric typographic spaces, keeping the visible title centered.
+        let space = "\u{00A0}"
+        let count = Int(inset / max(1, width(space)))
+        let remainder = inset - CGFloat(count) * width(space)
+        let fine = Int((remainder / max(0.5, width("\u{200A}"))).rounded())
+        let outer = String(repeating: space, count: count)
+        let inner = String(repeating: "\u{200A}", count: fine)
+        return outer + inner + title + inner + outer
+    }
 
     var body: some View {
-        let expanded = typeSize.isAccessibilitySize && heightClass != .compact
-        let columns = Array(repeating: GridItem(.flexible(minimum: 44), spacing: 0),
-                            count: expanded ? 3 : 6)
-        let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
-        LazyVGrid(columns: columns, spacing: 0) {
-            ForEach(AppTab.allCases, id: \.self) { tab in
-                let active = tab == selection
-                let item = tab.item
-                Button {
-                    selection = tab
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: item.symbol)
-                            .font(.system(size: 19, weight: .semibold))
-                            .frame(height: 23)
-                        Text(item.title)
-                            .font(.system(size: expanded ? 17 : 11, weight: .semibold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: expanded ? 60 : 52)
-                    .foregroundStyle(active ? theme.accent : Color.primary)
-                    .background(theme.accent.opacity(active ? 0.14 : 0), in: Capsule())
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(tab == .calendar ? "Bills Calendar" : item.title))
-                .accessibilityAddTraits(active ? .isSelected : [])
-                .accessibilityShowsLargeContentViewer {
-                    Label(item.title, systemImage: item.symbol)
-                }
-            }
+        TabView(selection:$route.tab) {
+            TodayHome().tabItem { Label(tabTitle("Today", matching:"Manage"),systemImage:"sun.max.fill").accessibilityLabel("Today") }.tag(AppTab.thisWeek)
+            PaymentCalendarView().tabItem { Label("Bills Calendar",systemImage:"calendar") }.tag(AppTab.calendar)
+            NavigationStack { SpendingView() }.tabItem { Label("Spending",systemImage:"cart.fill") }.tag(AppTab.spending)
+            NavigationStack { ForecastReportsView() }.tabItem { Label(tabTitle("Reports", matching: "Bills Calendar"), systemImage: "chart.bar.xaxis").accessibilityLabel("Reports") }.tag(AppTab.reports)
+            NavigationStack { ControlCenterView() }.tabItem { Label(tabTitle("Manage", matching: "Today"), systemImage: "slider.horizontal.3").accessibilityLabel("Manage") }.tag(AppTab.manage)
         }
-        .padding(5)
-        .background(.regularMaterial, in: shape)
-        .overlay { shape.strokeBorder(theme.border).allowsHitTesting(false) }
-        .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
-        .frame(maxWidth: 600)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
     }
 }
 #endif
