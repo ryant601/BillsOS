@@ -897,3 +897,38 @@ test('category paths follow renames and moves while transaction keys and totals 
  assert.equal((await h.request('category',{name:'No',revision:h.read().revision},{role:'viewer'})).code,403);
  assert.equal((await h.request('overview')).value.transactions.find(t=>t.category==='Groceries').categoryLabel,'Food › Market');
 });
+
+test('remove Coffee into Dining › Coffee, including future imports and subsequent merges',async()=>{
+ const coffee=id=>tx(id,4,{personal_finance_category:{primary:'FOOD_AND_DRINK',detailed:'FOOD_AND_DRINK_COFFEE'}});
+ const d=ledger.applySync(fixture(),connection,update([coffee('auto'),tx('manual',6),tx('child',2)]),[account],'2026-12-04T15:00:00Z');
+ const h=harness(link,d);
+ const post=(route,body)=>h.request(route,{revision:h.read().revision,...body});
+ const created=await post('category',{name:'Coffee',parent:'Dining'});
+ const destination=created.value.categoryTree.find(i=>i.label==='Dining › Coffee').key;
+ for(const [id,category] of [['manual','Coffee'],['child',destination]]){
+  await post('transaction',{id:d.transactions.find(t=>t.providerId===id).id,category,kind:'expense'});
+ }
+ const before=h.read();
+ for(const [key,target] of [['Coffee','Coffee'],['Dining','Shopping'],['Coffee','Missing'],['Income','Coffee'],['Coffee','Delivery income'],['Uncategorized','Coffee']]){
+  assert.equal((await post('category/remove',{key,destination:target})).code,400);
+ }
+ assert.equal((await post('category/remove',{key:'Coffee',destination,revision:0})).code,409);
+ assert.deepEqual(h.read(),before);
+ const result=await post('category/remove',{key:'Coffee',destination});
+ assert.equal(result.code,200);
+ assert.deepEqual(h.read().transactions,before.transactions);
+ const overview=(await h.request('overview')).value;
+ assert.deepEqual(overview.categoryTree.filter(i=>i.name==='Coffee').map(i=>i.label),['Dining › Coffee']);
+ assert.equal(overview.netCategories.length,1);
+ assert.equal(overview.netCategories[0].amountCents,1200);
+ assert.ok(overview.transactions.every(t=>t.category===destination&&t.categoryLabel==='Dining › Coffee'));
+ const synced=ledger.applySync(h.read(),connection,update([coffee('new')]),[account],'2026-12-04T16:00:00Z');
+ const v=ledger.present(synced,configuration(env),{category:destination},new Date('2026-12-04T16:00:00Z'));
+ assert.equal(v.transactions.length,4);
+ assert.equal(v.netCategories[0].amountCents,1600);
+ assert.equal((await post('category/remove',{key:destination,destination:'Uncategorized'})).code,200);
+ const removed=(await h.request('overview')).value;
+ assert.ok(removed.transactions.every(t=>t.category==='Uncategorized'&&t.needsReview));
+ const again=await post('category',{name:'Coffee'});
+ assert.notEqual(again.value.categoryTree.find(i=>i.name==='Coffee').key,'Coffee');
+});

@@ -474,6 +474,13 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
   await syncConnection(data, connection);
   return { changed: true };
  });
+ route('post','category/remove',req=>{
+  const data=current(req.body),environment=config().environment;
+  const error=ledger.removeCategory(data,environment,req.body);
+  if(error)throw new BankError('INVALID_INPUT',error);
+  save(data);
+  return {revision:data.revision,categoryTree:ledger.categoryCatalog(data,environment)};
+ });
  route('post','category',req=>{
   const data=current(req.body),environment=config().environment;
   const error=ledger.editCategory(data,environment,req.body);

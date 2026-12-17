@@ -82,6 +82,8 @@ private struct SpendingCategoryManager: View {
     @EnvironmentObject private var store: BillsStore
     @Environment(\.dismiss) private var dismiss
     @State var catalog: JSONValue
+    @State private var destination = ""
+    @State private var confirmingRemoval = false
     @State private var editing = false
     @State private var key = ""
     @State private var name = ""
@@ -112,6 +114,9 @@ private struct SpendingCategoryManager: View {
                             }
                         } footer: {
                             Text("Changes apply to your household’s past and future spending.")
+                        }
+                        if !key.isEmpty && !["Income","Delivery income","Uncategorized"].contains(key) {
+                            removalSection
                         }
                         if let error { Text(error).foregroundStyle(.red) }
                         if saving { ProgressView("Saving category…") }
@@ -150,6 +155,47 @@ private struct SpendingCategoryManager: View {
         }.interactiveDismissDisabled(editing)
     }
 
+    private var destinations: [SpendingCategory] {
+        items.filter { $0.id != key && !["Income","Delivery income"].contains($0.id) }
+    }
+
+    private var removalSection: some View {
+        Section("Remove category") {
+            if hasChildren {
+                Text("Move or remove the subcategories first.").foregroundStyle(.secondary)
+            } else {
+                Picker("Move transactions to",selection:$destination) {
+                    Text("Choose a category").tag("")
+                    ForEach(destinations) { item in
+                        Text(categoryLabel(item.id,in:catalog)).tag(item.id)
+                    }
+                }
+                Text("Past and future transactions will use the selected category. Choose Uncategorized to review them later.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button("Remove category…",role:.destructive) { confirmingRemoval = true }
+                    .disabled(saving || destination.isEmpty)
+                    .alert("Remove “\(categoryLabel(key,in:catalog))”?",isPresented:$confirmingRemoval) {
+                        Button("Remove category",role:.destructive) { Task { await remove() } }
+                        Button("Cancel",role:.cancel) {}
+                    } message: {
+                        Text("Your household’s transactions will move to “\(categoryLabel(destination,in:catalog))”. This cannot be undone.")
+                    }
+            }
+        }
+    }
+
+    @MainActor private func remove() async {
+        guard !saving, !destination.isEmpty else { return }
+        saving = true
+        defer { saving = false }
+        do {
+            catalog = try await store.json("api/bank/category/remove",body:[
+                "revision":catalog["revision"].number,"key":key,"destination":destination
+            ])
+            editing = false
+        } catch { self.error = error.localizedDescription }
+    }
+
     private func row(_ item: SpendingCategory) -> some View {
         Button { edit(item) } label: {
             HStack {
@@ -165,6 +211,8 @@ private struct SpendingCategoryManager: View {
         key = item?.id ?? ""
         name = item?.name ?? ""
         parent = item?.parent ?? root
+        let matches = destinations.filter { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+        destination = matches.count == 1 ? matches[0].id : ""
         error = nil
         editing = true
     }
@@ -1091,7 +1139,9 @@ struct SpendingTransactionEditor: View {
         categories.filter { query.isEmpty || categoryLabel($0,in:data).localizedCaseInsensitiveContains(query) }
     }
     private var canCreateCategory: Bool {
-        !query.isEmpty && !categories.contains {
+        !query.isEmpty && !data["retiredCategoryKeys"].list.contains(where: {
+            $0.text.caseInsensitiveCompare(query) == .orderedSame
+        }) && !categories.contains {
             $0.localizedCaseInsensitiveCompare(query) == .orderedSame ||
             categoryLabel($0,in:data).localizedCaseInsensitiveCompare(query) == .orderedSame
         }
