@@ -83,6 +83,118 @@ private func categoryLabel(_ key: String, in data: JSONValue) -> String {
     }?["label"].text ?? key
 }
 
+private struct MerchantRuleEditor: View {
+    @Binding var catalog: JSONValue
+    @EnvironmentObject private var store: BillsStore
+    @Environment(\.dismiss) private var dismiss
+    let rule: JSONValue
+    @State private var category = ""
+    @State private var saving = false
+    @State private var failure: String?
+    @State private var removing = false
+
+    var body: some View {
+        Form {
+            Section {
+                Text(rule["merchant"].text).font(.headline)
+                Text(ruleDescription(rule,in:catalog)).foregroundStyle(.secondary)
+            }
+            Section {
+                Picker("Always use",selection:$category) {
+                    Text("Choose a category").tag("")
+                    ForEach(catalog["categoryTree"].list.indices,id:\.self) { i in
+                        let item = catalog["categoryTree"].list[i]
+                        if isRuleCategory(item["key"].text) {
+                            Text(item["label"].text).tag(item["key"].text)
+                        }
+                    }
+                }
+                Button("Save merchant rule") { Task { await update("always") } }
+                    .disabled(category.isEmpty)
+            } footer: {
+                Text("Applies to all future purchases from this merchant for your household, regardless of amount. Previous purchases stay as they are.")
+            }
+            Section {
+                if ["off","always"].contains(rule["mode"].text) {
+                    Button("Resume learning from past choices") { Task { await update("learn") } }
+                }
+                if rule["mode"].text != "off" {
+                    Button("Remove rule",role:.destructive) { removing = true }
+                        .alert("Stop learning for this merchant?",isPresented:$removing) {
+                            Button("Remove rule",role:.destructive) { Task { await update("off") } }
+                            Button("Cancel",role:.cancel) {}
+                        } message: {
+                            Text("All rules and suggestions for this merchant will stop. You can resume learning later.")
+                        }
+                }
+            }
+            if saving { ProgressView("Saving rule…") }
+            if let failure { Text(failure).foregroundStyle(.red) }
+        }.formStyle(.grouped).disabled(saving)
+        .navigationTitle("Merchant rule").billsTitleStyle()
+        .onAppear { category = rule["mode"].text == "off" ? "" : rule["category"].text }
+    }
+
+    @MainActor private func update(_ mode: String) async {
+        guard !saving else { return }
+        saving = true
+        defer { saving = false }
+        do {
+            let result = try await store.json("api/bank/merchant-rule",body:[
+                "revision":catalog["revision"].number,"key":rule["key"].text,"mode":mode,"category":category
+            ])
+            dismiss()
+            catalog = result
+        } catch { failure = error.localizedDescription }
+    }
+}
+
+private func isRuleCategory(_ key: String) -> Bool {
+    !["","uncategorized","other","unknown","income","delivery income","transfer","transfer in","transfer out"].contains(key.lowercased())
+}
+
+private func ruleDescription(_ rule: JSONValue,in data: JSONValue) -> String {
+    let label = categoryLabel(rule["category"].text,in:data)
+    let scope = rule["scope"].text
+    let prefix = scope.isEmpty ? "" : scope + " · "
+    switch rule["mode"].text {
+    case "off": return "Learning off"
+    case "always": return "Always · " + label
+    default:
+        let action = rule["mode"].text == "learned" ? "Automatic" : "Suggested"
+        let count = Int(rule["count"].number)
+        let total = Int(rule["total"].number)
+        return "\(prefix)\(action) · \(label) · \(count) of \(total) choices"
+    }
+}
+
+private struct MerchantRulesView: View {
+    @Binding var catalog: JSONValue
+    var body: some View {
+        List {
+            Section {
+                Text("Three or more matching choices with no exceptions automate new purchases. Two matching choices or a two-thirds majority can suggest a category.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            let rules = catalog["merchantRules"].list
+            if rules.isEmpty {
+                Text("No rules yet. Choose a category on a purchase to start learning.").foregroundStyle(.secondary)
+            }
+            ForEach(rules.indices,id:\.self) { index in
+                let rule = rules[index]
+                NavigationLink {
+                    MerchantRuleEditor(catalog:$catalog,rule:rule)
+                } label: {
+                    VStack(alignment:.leading,spacing:4) {
+                        Text(rule["merchant"].text).font(.headline)
+                        Text(ruleDescription(rule,in:catalog)).font(.subheadline).foregroundStyle(.secondary)
+                    }.frame(minHeight:44)
+                }
+            }
+        }.navigationTitle("Learned rules").billsTitleStyle()
+    }
+}
+
 private struct SpendingCategoryManager: View {
     @EnvironmentObject private var store: BillsStore
     @Environment(\.dismiss) private var dismiss
@@ -128,6 +240,13 @@ private struct SpendingCategoryManager: View {
                     }.formStyle(.grouped).disabled(saving)
                 } else {
                     List {
+                        if catalog["merchantRules"] != .null {
+                            NavigationLink {
+                                MerchantRulesView(catalog:$catalog)
+                            } label: {
+                                Label("Learned rules",systemImage:"wand.and.stars")
+                            }
+                        }
                         Button { edit(nil) } label: { Label("Add category",systemImage:"plus.circle") }
                         ForEach(roots) { root in
                             Section {
@@ -843,6 +962,10 @@ private struct SpendingTransactionRow: View {
                 VStack(alignment: .leading, spacing: SparedayLayout.tight) {
                     Text(value["merchant"].text).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
                     Text(Dates.label(value["date"].text)+" · "+label+status).font(.caption).foregroundStyle(.secondary)
+                    if !value["suggestedLabel"].text.isEmpty {
+                        Label("Suggested · " + value["suggestedLabel"].text,systemImage:"wand.and.stars")
+                            .font(.caption).foregroundStyle(.tint)
+                    }
                     if value["hiddenFromCategories"].flag {
                         Label("Hidden from Where it went",systemImage:"eye.slash").font(.caption).foregroundStyle(.secondary)
                     }
@@ -1091,6 +1214,7 @@ struct SpendingTransactionEditor: View {
     private struct Draft: Equatable {
         var choice: CategoryChoice
         var customName = ""
+        var always = false
         var kind: String
         var hiddenFromCategories: Bool
 
@@ -1236,6 +1360,7 @@ struct SpendingTransactionEditor: View {
                         #endif
                     }
                 }
+                merchantLearning
                 Picker("Count as",selection:$draft.kind) {
                     if amount >= 0 { Text("Spending").tag("expense") }
                     Text("Transfer").tag("transfer")
@@ -1249,9 +1374,42 @@ struct SpendingTransactionEditor: View {
                 Text("Only this transaction is excluded from the category breakdown. It stays in activity and spending totals.")
             }
         }
+        .onChange(of:draft.kind) { _, kind in if kind != "expense" { draft.always = false } }
         .onChange(of:savedDraft) { previous, current in
             // Refresh the form after saving, without replacing an unrelated draft mid-edit.
             if draft == previous || (draft.category == current.category && draft.kind == current.kind && draft.hiddenFromCategories == current.hiddenFromCategories) { draft = current }
+        }
+    }
+
+    private var canAlways: Bool {
+        guard value["canSetRule"].flag, draft.kind == "expense", case .named(let key) = draft.choice else { return false }
+        return isRuleCategory(key)
+    }
+
+    @ViewBuilder private var merchantLearning: some View {
+        if value["canSetRule"].flag && draft.kind == "expense" {
+            if draft.choice == .automatic {
+                let suggestion = value["suggestedCategory"].text
+                if !suggestion.isEmpty {
+                    Button {
+                        choose(.named(suggestion))
+                    } label: {
+                        Label("Use " + categoryLabel(suggestion,in:data),systemImage:"wand.and.stars")
+                    }
+                    Text("Suggested from \(Int(value["suggestionCount"].number)) past choices for this merchant.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else if !value["categorySource"].text.isEmpty {
+                    Text(value["categorySource"].text == "always" ? "Applied your household’s merchant rule." : "Learned from past purchases.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            if canAlways {
+                Toggle("Always use this category for " + value["merchant"].text,isOn:$draft.always)
+                if draft.always {
+                    Text("Replaces any existing rule for this merchant on future household purchases.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
         }
     }
 
@@ -1366,6 +1524,7 @@ struct SpendingTransactionEditor: View {
     }
 
     private func choose(_ choice: CategoryChoice) {
+        draft.always = false
         draft.choice = choice
         categorizeIncome()
         choosingCategory = false
@@ -1383,11 +1542,13 @@ struct SpendingTransactionEditor: View {
             "accountId":data["selectedAccountId"].text,"start":start,"end":end,
             "hiddenFromCategories":draft.hiddenFromCategories
         ]
-        if draft.choice != savedDraft.choice || draft.category != savedDraft.category || draft.kind != savedDraft.kind {
+        if draft.always && canAlways { body["alwaysCategorize"] = true }
+        if draft.always || draft.choice != savedDraft.choice || draft.category != savedDraft.category || draft.kind != savedDraft.kind {
             body["category"] = draft.category
             body["kind"] = draft.kind
         }
         let next = try await store.json("api/bank/transaction",body:body)
+        draft.always = false
         await onSave(next)
         if !inline { dismiss() }
     }

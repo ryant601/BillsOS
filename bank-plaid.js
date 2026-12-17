@@ -474,21 +474,36 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
   await syncConnection(data, connection);
   return { changed: true };
  });
+ route('post','merchant-rule',req=>{
+  const data=current(req.body),environment=config().environment;
+  const rule=ledger.merchantRules(data,environment).find(r=>r.key===req.body.key);
+  if(!rule)throw new BankError('INVALID_INPUT','Choose an existing merchant rule.');
+  const error=ledger.setMerchantRule(data,environment,rule.merchant,req.body.category,req.body.mode);
+  if(error)throw new BankError('INVALID_INPUT',error);
+  save(data);
+  return {revision:data.revision,categoryTree:ledger.categoryCatalog(data,environment),merchantRules:ledger.merchantRules(data,environment)};
+ });
  route('post','category/remove',req=>{
   const data=current(req.body),environment=config().environment;
   const error=ledger.removeCategory(data,environment,req.body);
   if(error)throw new BankError('INVALID_INPUT',error);
   save(data);
-  return {revision:data.revision,categoryTree:ledger.categoryCatalog(data,environment)};
+  return {revision:data.revision,categoryTree:ledger.categoryCatalog(data,environment),merchantRules:ledger.merchantRules(data,environment)};
  });
  route('post','category',req=>{
   const data=current(req.body),environment=config().environment;
   const error=ledger.editCategory(data,environment,req.body);
   if(error)throw new BankError('INVALID_INPUT',error);
   save(data);
-  return {revision:data.revision,categoryTree:ledger.categoryCatalog(data,environment)};
+  return {revision:data.revision,categoryTree:ledger.categoryCatalog(data,environment),merchantRules:ledger.merchantRules(data,environment)};
  });
  route('post','transaction',req=>{const data=current(req.body),t=data.transactions.find(t=>t.id===req.body.id);if(!t)throw new BankError('NOT_FOUND','Choose a spending transaction.');
+  if(req.body.alwaysCategorize===true){
+   const env=config().environment;
+   if(!ledger.purchase(t)||req.body.kind!=='expense'||!data.connections.some(c=>c.id===t.connectionId&&c.environment===env&&!c.disconnected))throw new BankError('INVALID_INPUT','Choose an active purchase.');
+   const error=ledger.setMerchantRule(data,env,t.merchant,req.body.category,'always');
+   if(error)throw new BankError('INVALID_INPUT',error);
+  }
   if(Object.hasOwn(req.body,'hiddenFromCategories')){
    const hidden=req.body.hiddenFromCategories;
    if(typeof hidden!=='boolean'||t.active===false)throw new BankError('INVALID_INPUT','Choose an active transaction and visibility.');

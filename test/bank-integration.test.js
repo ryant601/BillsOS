@@ -932,3 +932,83 @@ test('remove Coffee into Dining › Coffee, including future imports and subsequ
  const again=await post('category',{name:'Coffee'});
  assert.notEqual(again.value.categoryTree.find(i=>i.name==='Coffee').key,'Coffee');
 });
+
+function merchantHistory(labels,merchant='Corner Cafe'){
+ const data=ledger.applySync(fixture(),connection,update(labels.map((label,i)=>tx('past'+i,5.25,{merchant_name:merchant}))),[account],'2026-12-04T12:00:00Z');
+ data.transactions.forEach((t,i)=>{t.userCategory=labels[i];});
+ return data;
+}
+function newPurchases(data,...rows){
+ return ledger.applySync(data,connection,update(rows),[account],'2026-12-04T13:00:00Z');
+}
+function merchantView(data){
+ return ledger.present(data,configuration(env),{},new Date('2026-12-04T15:00:00Z'));
+}
+test('learned purchases use posted corrections only and never reinforce themselves',()=>{
+ const data=merchantHistory(['Coffee','Coffee','Coffee',null,'Gifts','Dining','Kids','Travel']);
+ data.transactions[4].pending=true;
+ data.transactions[5].hiddenFromCategories=true;
+ data.transactions[6].userKind='transfer';
+ data.transactions[7].active=false;
+ const next=newPurchases(data,tx('fresh',7,{merchant_name:' CORNER   cafe '}),tx('refund',-4,{merchant_name:'Corner Cafe'}),tx('other',7,{merchant_name:'Corner Cafe Express'}));
+ const v=merchantView(next);
+ assert.equal(v.merchantRules[0].count,3);
+ const get=id=>v.transactions.find(t=>t.id.endsWith(':'+id));
+ assert.equal(get('fresh').category,'Coffee');
+ assert.equal(get('fresh').categorySource,'learned');
+ assert.equal(get('fresh').categoryIsManual,false);
+ for(const id of ['past3','refund','other'])assert.equal(get(id).category,'Food & drink');
+ assert.equal(get('past3').suggestedCategory,'Coffee');
+ assert.equal(ledger.merchantRules(next,'production').length,0);
+ const edited=structuredClone(next);
+ edited.transactions.find(t=>t.providerId==='fresh').userCategory='Gifts';
+ assert.equal(merchantView(edited).merchantRules[0].mode,'suggest');
+ assert.equal(merchantView(edited).transactions.find(t=>t.id.endsWith(':fresh')).category,'Gifts');
+});
+test('mixed purchases suggest only a clear majority and amount groups stay independent',()=>{
+ for(const [labels,expected] of [[['Coffee'],undefined],[['Coffee','Coffee'],'Coffee'],[['Groceries','Groceries','Groceries','Groceries','Groceries','Gifts','Gifts'],'Groceries'],[['Gifts','Gifts','Coffee','Coffee'],undefined]]){
+  const data=newPurchases(merchantHistory(labels),tx('fresh',9,{merchant_name:'Corner Cafe'}));
+  const t=merchantView(data).transactions.find(t=>t.id.endsWith(':fresh'));
+  assert.equal(t.category,'Food & drink');assert.equal(t.suggestedCategory,expected);
+ }
+ const data=merchantHistory(['Fuel','Fuel','Fuel','Coffee','Coffee','Coffee'],'QuickChek');
+ data.transactions.slice(0,3).forEach(t=>t.amountCents=3000);
+ const v=merchantView(newPurchases(data,tx('gas',40,{merchant_name:'QuickChek'}),tx('drink',3.27,{merchant_name:'QuickChek'})));
+ assert.equal(v.merchantRules.length,2);
+ assert.equal(v.transactions.find(t=>t.id.endsWith(':gas')).category,'Fuel');
+ assert.equal(v.transactions.find(t=>t.id.endsWith(':drink')).category,'Coffee');
+});
+test('household merchant rules override learning, respect revisions, follow merges and can be disabled or resumed',async()=>{
+ const data=merchantHistory(['Coffee','Coffee','Coffee',null]);
+ const h=harness(link,data),id=data.transactions[3].id;
+ const post=(mode,category)=>h.request('merchant-rule',{key:'corner cafe',mode,category,revision:h.read().revision});
+ const changed=await h.request('transaction',{id,category:'Dining',kind:'expense',alwaysCategorize:true,revision:data.revision});
+ assert.equal(changed.code,200);
+ const next=()=>merchantView(newPurchases(h.read(),tx('next',8,{merchant_name:'Corner Cafe'}))).transactions.find(t=>t.id.endsWith(':next'));
+ assert.equal(next().category,'Dining');
+ assert.equal(next().categorySource,'always');
+ assert.equal((await h.request('merchant-rule',{revision:data.revision,key:'corner cafe',mode:'off'})).code,409);
+ assert.equal((await h.request('merchant-rule',{revision:h.read().revision,key:'corner cafe',mode:'off'},{role:'viewer'})).code,403);
+ assert.equal((await post('always','Income')).code,400);
+ assert.equal((await post('always','Coffee')).code,200);
+ assert.equal(next().category,'Coffee');
+ assert.equal((await h.request('category/remove',{key:'Coffee',destination:'Fast Food',revision:h.read().revision})).code,200);
+ assert.equal(next().category,'Fast Food');
+ assert.equal((await post('off')).code,200);
+ assert.equal(next().category,'Food & drink');
+ assert.equal(next().suggestedCategory,undefined);
+ assert.equal((await post('learn')).code,200);
+ assert.equal(next().suggestedCategory,'Fast Food');
+});
+test('pending merchant changes drop stale automation while manual edits survive posting',()=>{
+ const data=merchantHistory(['Coffee','Coffee','Coffee']);
+ const pending=newPurchases(data,tx('hold',6,{merchant_name:'Corner Cafe',pending:true}),tx('manual',6,{merchant_name:'Corner Cafe',pending:true}));
+ assert.equal(pending.transactions.find(t=>t.providerId==='hold').ruleCategory,'Coffee');
+ pending.transactions.find(t=>t.providerId==='manual').userCategory='Gifts';
+ const final=ledger.applySync(pending,connection,update([],[
+  tx('hold',6,{merchant_name:'Another Store'}),tx('manual',6,{merchant_name:'Another Store'})
+ ]),[account],'2026-12-04T14:00:00Z');
+ const rows=merchantView(final).transactions;
+ assert.equal(rows.find(t=>t.id.endsWith(':hold')).category,'Food & drink');
+ assert.equal(rows.find(t=>t.id.endsWith(':manual')).category,'Gifts');
+});
