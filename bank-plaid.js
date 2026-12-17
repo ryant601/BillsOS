@@ -309,6 +309,35 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
  // A projection of the encrypted ledger: sync retries, corrections and removals
  // follow the same transaction IDs as Spending. No second copy of deposits.
  const platforms=['Uber','Roadie','Shipt','Spark','Instacart','DoorDash','Grubhub','Amazon Flex','Other'];
+ // Apply review rules at read time. Never alter Plaid rows, the spending
+ // category, or previously confirmed/ignored deposits to reduce the queue.
+ function skipDeliveryReview(t,memo,hint){
+  if(t.deliveryReview===true)return null;
+  const text=memo.replace(/[_*]+/g,' ');
+  const category=String(t.userCategory||'').trim().toLowerCase();
+  if(t.userKind==='transfer' || t.providerDetail==='TRANSFER_IN_ACCOUNT_TRANSFER' || /\b(?:internal transfer|transfer between|account to account|(?:transfer|xfer|tfr|trnsfr) (?:from|frm|fr|to) (?:account|acct|checking|savings|chk|sav|td bank|[x#\d]{4,}))\b/i.test(text))
+   return 'Account transfer';
+  if(/\b(?:refund|reversal|chargeback|cash back|cashback|interest paid|interest credit|rewards redemption)\b/i.test(text))
+   return 'Refund, interest or reward';
+  // Instant payouts can arrive with Plaid's transfer or wages code.
+  if(hint)return null;
+  // Household's first delivery day. Set an empty start to review earlier deposits.
+  const start=env.DELIVERY_REVIEW_START ?? '2026-12-05';
+  if(/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(start) && t.date<start)return 'Before delivery work began';
+  if(category && !['income','delivery income','uncategorized','other','unknown','transfer','transfer in','transfers','internal transfer'].includes(category))
+   return 'Already categorized';
+  if(ledger.transactionKind(t)==='transfer' || /^(?:transfer|transfer in|transfers|internal transfer)$/.test(category) ||
+     /\b(?:zelle|(?:online|mobile|bank|internet|web|external) (?:transfer|xfer|tfr)|(?:transfer|xfer|tfr) (?:from|frm|fr|to))\b/i.test(text))
+   return 'Account transfer';
+  if(/\b(?:payroll|paycheck|salary|wages|pay roll)\b/i.test(text) ||
+     /^(?:payroll|paycheck|salary|wages)$/.test(category) ||
+     /^(?:INCOME_WAGES|INCOME_RETIREMENT_PENSION|INCOME_UNEMPLOYMENT)$/.test(t.providerDetail))
+   return 'Payroll or benefits';
+  if(/^(?:INCOME_INTEREST_EARNED|INCOME_DIVIDENDS)$/.test(t.providerDetail))
+   return 'Interest, dividend or transfer';
+  if(-t.amountCents>=200000)return 'Deposit of $2,000 or more';
+  return null;
+ }
  function deliveryReport(data){
   const view=present(data,{period:'cycle'});
   const sources=[], deposits=[], totals=new Map();
@@ -323,15 +352,16 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
     const label=String(t.userCategory||'').trim().toLowerCase();
     const existing=label==='delivery income' && ledger.transactionKind(t)==='income';
     const platform=existing && platforms.includes(t.deliveryPlatform)?t.deliveryPlatform:null;
-    const state=existing?'confirmed':t.deliveryIgnored?'excluded':'review';
     const merchant=t.merchant||t.description||'Deposit';
     const memo=merchant+' '+(t.description||'');
     const hint=platforms.slice(0,-1).find(p=>new RegExp('\\b'+p.replace(' ','\\s*')+'\\b','i').test(memo))||null;
+    const skipReason=existing || t.deliveryIgnored ? null : skipDeliveryReview(t,memo,hint);
+    const state=existing?'confirmed':t.deliveryIgnored || skipReason?'excluded':'review';
     const cents=-t.amountCents;
     const day=new Date(t.date+'T12:00:00Z');
     day.setUTCDate(day.getUTCDate()-day.getUTCDay());
     const week=day.toISOString().slice(0,10),month=t.date.slice(0,7);
-    deposits.push({id:t.id,mask,date:t.date,month,week,merchant,description:t.description,cents,state,platform,hint});
+    deposits.push({id:t.id,mask,date:t.date,month,week,merchant,description:t.description,cents,state,platform,hint,skipReason});
     if(!existing)continue;
     for(const key of ['all',month,week]){
      const group=totals.get(key)||{key,cents:0,count:0,byPlatform:{}};
@@ -376,6 +406,7 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
   const deposit=deliveryReport(data).deposits.find(row=>row.id===id);
   if(!deposit)throw new BankError('NOT_FOUND','This posted deposit is no longer available.');
   const t=data.transactions.find(row=>row.id===id);
+  delete t.deliveryReview;
   if(platforms.includes(choice)){
    if(!t.deliveryPlatform && deposit.state!=='confirmed'){
     t.beforeDelivery={kind:t.userKind||null,category:t.userCategory||null};
@@ -392,6 +423,7 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
    delete t.deliveryPlatform;
    delete t.beforeDelivery;
    t.deliveryIgnored=choice==='excluded';
+   if(choice==='review')t.deliveryReview=true;
   }
   save(data);
   return deliveryReport(data);

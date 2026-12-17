@@ -269,13 +269,13 @@ private struct DeliveryIncomeCard: View {
                 }
                 let count = selected.filter { needsReview($0) }.count
                 Button {
-                    filter = count > 0 ? "review" : "all"
+                    filter = count > 0 ? "review" : "confirmed"
                     search = ""
                     showing = true
                 } label: {
                     Label(count > 0 ? "Review deposits (\(count))" : "View deposits",systemImage:"tray.full")
                 }.buttonStyle(.borderedProminent)
-                Text("Posted deposits of any amount. Only confirmed delivery income counts toward the total.")
+                Text("Only confirmed delivery income counts. Payroll and account transfers are filtered from review.")
                     .font(.caption).foregroundStyle(.secondary)
                 ForEach(data["sources"].list.indices,id:\.self) { index in
                     let source = data["sources"].list[index]
@@ -438,11 +438,13 @@ private struct DeliveryIncomeCard: View {
     }
 
     private var matches: [JSONValue] {
-        selected.filter { row in
-            let matchesFilter = filter == "all" || (filter == "review" ? needsReview(row) : row["state"].text == filter)
+        let filtered = selected.filter { row in
+            let matchesFilter = filter == "review" ? needsReview(row) : row["state"].text == filter
             let terms = ["merchant","description","mask","platform","hint","date"].map { row[$0].text }.joined(separator:" ")
             return matchesFilter && (search.isEmpty || terms.localizedCaseInsensitiveContains(search))
         }
+        guard filter == "review" else { return filtered }
+        return filtered.filter { !$0["hint"].text.isEmpty } + filtered.filter { $0["hint"].text.isEmpty }
     }
     private var log: some View {
         let rows = matches
@@ -453,9 +455,9 @@ private struct DeliveryIncomeCard: View {
                     Picker("Show",selection:$filter) {
                         Text("Review").tag("review")
                         Text("Confirmed").tag("confirmed")
-                        Text("All").tag("all")
+                        Text("Skipped").tag("excluded")
                     }.pickerStyle(.segmented).labelsHidden()
-                    Text("Choose a platform to mark a deposit as Delivery income. Use All to revisit excluded deposits.")
+                    Text(filter == "excluded" ? "Auto-filtered and manually excluded deposits. Choose a platform to include a payout." : "Choose a platform to count a deposit. Check Skipped for missing payouts.")
                         .font(.footnote).foregroundStyle(.secondary)
                     if let error { Text(error).foregroundStyle(Theme.coral) }
                     if saving { ProgressView("Saving…") }
@@ -486,6 +488,10 @@ private struct DeliveryIncomeCard: View {
                 Text(row["description"].text).font(.caption).foregroundStyle(.secondary)
             }
             Text("\(row["date"].text) · ••••\(row["mask"].text)").font(.caption).foregroundStyle(.secondary)
+            if state == "excluded" {
+                Text(row["skipReason"].text.isEmpty ? "Manually excluded" : row["skipReason"].text)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if !hint.isEmpty && platform.isEmpty && state != "excluded" {
                 Text("Suggested · " + hint).font(.caption).foregroundStyle(.secondary)
             }

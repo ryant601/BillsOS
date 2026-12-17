@@ -622,7 +622,8 @@ test('delivery report backfills both accounts without a dollar cutoff or automat
  assert.deepEqual(r.deposits.map(t=>t.cents).sort((a,b)=>a-b),[1,1234,5000,17345]);
  assert.equal(r.deposits.find(t=>t.hint==='Roadie').mask,'6189');
  assert.equal(r.deposits.find(t=>t.hint==='Uber').mask,'3829');
- assert.ok(r.deposits.every(t=>t.state==='review'));
+ assert.ok(r.deposits.filter(t=>t.hint).every(t=>t.state==='review'));
+ assert.ok(r.deposits.filter(t=>!t.hint).every(t=>t.skipReason==='Before delivery work began'));
  assert.deepEqual(r.totals,[]);
  assert.equal(JSON.stringify(r).includes(connection.accessToken),false);
  assert.equal(h.calls.length,0);
@@ -729,4 +730,62 @@ test('goal changes reject invalid values, unauthorized writes and outdated edits
  assert.equal((await h.request('delivery-goal',{...body,targetCents:70000})).code,409);
  const next=ledger.applySync(h.read(),connection,update(),[{...account,mask:'3829'},billsChecking],'2026-12-04T14:00:00Z');
  assert.equal((await harness(link,next).request('delivery')).value.goals[0].targetCents,50000);
+});
+
+function deliveryReviewFixture(){
+ const rows=[
+  tx('pay',-4419.43,{merchant_name:'UNILEVER UNITED PAYROLL'}),
+  tx('salary',-738.65,{account_id:'bills',personal_finance_category:{primary:'INCOME',detailed:'INCOME_WAGES'}}),
+  tx('big',-2000,{merchant_name:'ACH DIRECT DEPOSIT'}),
+  tx('small',-25,{merchant_name:'TD Online Transfer From Checking 6189'}),
+  tx('move',-90,{personal_finance_category:{primary:'TRANSFER_IN'}}),
+  tx('refund',-15,{merchant_name:'Uber refund'}),
+  tx('payout',-88.52,{account_id:'bills',merchant_name:'Roadie instant payout',personal_finance_category:{primary:'TRANSFER_IN'}}),
+  tx('bonus',-2600,{merchant_name:'SHIPT DIRECT DEPOSIT'}),
+  tx('manual',-4500,{merchant_name:'Payroll'}),
+  tx('dismissed',-30,{merchant_name:'Uber'}),
+  tx('other',-19,{merchant_name:'Card payment received'})
+ ];
+ const d=ledger.applySync(fixture(),connection,update(rows),[{...account,mask:'3829'},billsChecking],'2026-12-04T12:00:00Z');
+ Object.assign(d.transactions.find(t=>t.providerId==='manual'),{userKind:'income',userCategory:'Delivery income',deliveryPlatform:'Spark'});
+ d.transactions.find(t=>t.providerId==='dismissed').deliveryIgnored=true;
+ return d;
+}
+test('delivery skips payroll, large unidentified credits, transfers and refunds without changing manual work',async()=>{
+ const d=deliveryReviewFixture(),h=harness(link,d,{env:{...env,DELIVERY_REVIEW_START:''}});
+ const r=(await h.request('delivery')).value;
+ const row=id=>r.deposits.find(t=>t.id.endsWith(':'+id));
+ for(const id of ['pay','salary','big','small','move','refund']){
+  assert.equal(row(id).state,'excluded',id);
+  assert.ok(row(id).skipReason);
+ }
+ assert.equal(row('dismissed').state,'excluded');
+ assert.equal(row('dismissed').skipReason,null);
+ assert.equal(row('manual').state,'confirmed');
+ assert.equal(row('payout').state,'review');
+ assert.equal(row('bonus').state,'review');
+ assert.equal(row('other').state,'review');
+ assert.equal(r.totals.find(t=>t.key==='all').cents,450000);
+ assert.equal(r.totals.find(t=>t.key==='2026-12').cents,450000);
+ assert.deepEqual(h.read(),d);
+});
+test('filtered deposits can be restored or tagged and re-filtered without losing the original bank classification',async()=>{
+ const d=deliveryReviewFixture(),h=harness(link,d);
+ const id=d.transactions.find(t=>t.providerId==='move').id;
+ const update=async choice=>(await h.request('delivery',{id,choice,revision:h.read().revision})).value.deposits.find(t=>t.id===id);
+ assert.equal((await update('review')).state,'review');
+ assert.equal((await update('Uber')).state,'confirmed');
+ assert.equal((await update('excluded')).state,'excluded');
+ assert.equal(ledger.transactionKind(h.read().transactions.find(t=>t.id===id)),'transfer');
+});
+test('delivery review keeps small unknowns from the first delivery date and earlier named payouts',async()=>{
+ const d=deliveryReviewFixture();
+ d.transactions.find(t=>t.providerId==='other').date='2026-12-05';
+ const h=harness(link,d,{now:()=>new Date('2026-12-16T17:00:00Z')});
+ const report=(await h.request('delivery')).value;
+ const row=id=>report.deposits.find(t=>t.id.endsWith(':'+id));
+ assert.equal(row('other').state,'review');
+ assert.equal(row('bonus').state,'review');
+ assert.equal(row('manual').state,'confirmed');
+ assert.equal(row('big').state,'excluded');
 });
