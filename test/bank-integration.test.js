@@ -551,3 +551,53 @@ test('Today syncs a separate bills connection but respects a shared connection c
  assert.equal((await s.request('sync-on-login',{role:'bills',manual:true})).value.changed,false);
  assert.equal(s.calls.length,0);
 });
+
+test('Loan Payments offsets a later transfer without changing funding day, gross purchases or transfer history',async()=>{
+ const transfer={personal_finance_category:{primary:'TRANSFER_IN'}};
+ const d=ledger.applySync(fixture(),connection,update([
+  tx('fund',-2000,{...transfer,date:'2026-12-01'}),
+  tx('loan',502.37,{date:'2026-12-02',personal_finance_category:{primary:'LOAN_PAYMENTS'}}),
+  tx('repay',-500,transfer),tx('pending',-1.25,{pending:true,personal_finance_category:{primary:'LOAN_PAYMENTS'}})
+ ]),[account],'2026-12-04T15:00:00Z');
+ const h=harness(link,d),r=d.transactions.find(t=>t.providerId==='repay');
+ const result=await h.request('transaction',{revision:d.revision,id:r.id,kind:'transfer',category:'Loan Payments',period:'cycle'});
+ assert.equal(result.code,200);
+ const v=result.value;
+ assert.equal(v.start,'2026-12-01');
+ assert.equal(v.latestFunding.totalCents,200000);
+ assert.equal(v.totals.transfersInCents,250000);
+ assert.equal(v.totals.postedSpendingCents,50237);
+ assert.equal(v.netCategories.length,1);
+ assert.deepEqual(v.netCategories[0],{name:'Loan Payments',outflowCents:50237,inflowCents:50000,amountCents:237});
+ const drill=ledger.present(h.read(),{environment:'sandbox'},{filter:'posted',category:'loan  PAYMENTS',start:v.start,end:v.end});
+ assert.equal(drill.matchingTransactionCount,2);
+ assert.deepEqual(drill.transactions.map(t=>t.kind),['transfer','expense']);
+ assert.equal(drill.transactions.reduce((n,t)=>n+t.amountCents,0),237);
+ assert.equal((await h.request('today')).value.spending.fundedCents,200000);
+});
+test('category totals include posted purchases, transfer debits, refunds and income, including full and excess offsets',()=>{
+ const d=ledger.applySync(fixture(),connection,update([
+  tx('buy',20),tx('out',10,{personal_finance_category:{primary:'TRANSFER_OUT'}}),
+  tx('refund',-20),tx('income',-10,{personal_finance_category:{primary:'INCOME'}}),
+  tx('excluded',-9,{date:'2026-11-29'}),tx('inactive',100),tx('other',123,{account_id:'bills'})
+ ]),[account,billsChecking],'2026-12-04T15:00:00Z');
+ d.selectedAccountId=d.accounts[0].id;
+ for(const t of d.transactions){t.userCategory='Shared';if(t.providerId==='inactive')t.active=false;}
+ const view=()=>ledger.present(d,{environment:'sandbox'},{start:'2026-12-01',end:'2026-12-04'});
+ assert.deepEqual(view().netCategories,[{name:'Shared',amountCents:0,outflowCents:3000,inflowCents:3000}]);
+ d.transactions.find(t=>t.providerId==='refund').amountCents=-2201;
+ assert.equal(view().netCategories[0].amountCents,-201);
+ assert.equal(view().totals.incomeCents,1000);
+});
+test('same-day reimbursement stays outside funding and offsets even beyond the activity page limit',()=>{
+ const transfer={personal_finance_category:{primary:'TRANSFER_IN'}};
+ const d=ledger.applySync(fixture(),connection,update([
+  ...Array.from({length:501},(_,i)=>tx('loan'+i,1)),tx('payback',-500,transfer),tx('fund',-2000,transfer)
+ ]),[account],'2026-12-04T15:00:00Z');
+ for(const t of d.transactions)if(t.providerId!=='fund')t.userCategory='Loan payments';
+ const v=ledger.present(d,{environment:'sandbox'},{period:'cycle',filter:'posted',category:'Loan Payments'},new Date('2026-12-04T15:00:00Z'));
+ assert.equal(v.latestFunding.totalCents,200000);
+ assert.equal(v.netCategories[0].amountCents,100);
+ assert.equal(v.matchingTransactionCount,502);
+ assert.equal(v.transactions.length,500);
+});

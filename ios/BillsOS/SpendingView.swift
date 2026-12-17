@@ -121,7 +121,7 @@ struct SpendingView: View {
                                 balanceCard
                                 summaryCard
                                 if data["transactionCount"].number > 0 {
-                                    if !data["categories"].list.isEmpty { categoriesCard }
+                                    if !data["netCategories"].list.isEmpty { categoriesCard }
                                     if !data["insights"]["daily"].list.isEmpty { dailyCard }
                                     if !data["merchants"].list.isEmpty { merchantsCard }
                                     recentCard
@@ -159,7 +159,7 @@ struct SpendingView: View {
     private func macDashboard(width: CGFloat) -> some View {
         let column = GridItem(.flexible(minimum: 0), spacing: dashboardSpacing, alignment: .topLeading)
         let hasActivity = data["transactionCount"].number > 0
-        let hasCategories = !data["categories"].list.isEmpty
+        let hasCategories = !data["netCategories"].list.isEmpty
         let hasMerchants = !data["merchants"].list.isEmpty
 
         return VStack(alignment: .leading, spacing: dashboardSpacing) {
@@ -303,7 +303,7 @@ struct SpendingView: View {
     private var lastTransferCard: some View {
         VStack(alignment:.leading,spacing:10) {
             HStack {
-                Label(data["latestFunding"]["count"].number > 1 ? "Last transfer day" : "Last transfer received",systemImage:"arrow.down.circle.fill").font(.subheadline.bold()).foregroundStyle(theme.accent)
+                Label(data["latestFunding"]["count"].number > 1 ? "Last funding day" : "Last funding transfer",systemImage:"arrow.down.circle.fill").font(.subheadline.bold()).foregroundStyle(theme.accent)
                 Spacer()
                 if data["latestFunding"] != .null { Text("Posted").font(.caption2.bold()).padding(.horizontal,8).padding(.vertical,4).background(theme.accent.opacity(0.14),in:Capsule()) }
             }
@@ -315,9 +315,9 @@ struct SpendingView: View {
                     Text(SpendingFunding.age(of:data["latestFunding"]["date"].text,today:data["today"].text.isEmpty ? Dates.today : data["today"].text)).font(.subheadline.weight(.semibold)).foregroundStyle(theme.accent)
                 }
                 Text(data["latestFunding"]["count"].number > 1 ? "\(Int(data["latestFunding"]["count"].number)) transfers received on this date" : data["latestFunding"]["merchant"].text).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                Text("Latest incoming transfers · bank-posted date").font(.caption2).foregroundStyle(.secondary)
+                Text("Funding transfers · excludes matched reimbursements").font(.caption2).foregroundStyle(.secondary)
             } else {
-                Text("No posted incoming transfer in the imported history.").font(.subheadline).foregroundStyle(.secondary)
+                Text("No posted funding transfer in the imported history.").font(.subheadline).foregroundStyle(.secondary)
             }
         }.padding(16).frame(maxWidth:.infinity,alignment:.leading)
         .background(theme.accent.opacity(0.08),in:RoundedRectangle(cornerRadius:18))
@@ -381,23 +381,60 @@ struct SpendingView: View {
         }.buttonStyle(.plain)
     }
     private var categoriesCard: some View {
-        Panel {
+        let groups = data["netCategories"].list
+        let positive = groups.filter { $0["amountCents"].number > 0 }
+        let total = positive.reduce(0.0) { $0 + $1["amountCents"].number }
+        return Panel {
             Text("Where it went").font(.sparedayHeading(.title3))
-            Text("Posted purchases · tap a category to explore").font(.caption).foregroundStyle(.secondary)
-            Chart(Array(data["categories"].list.enumerated()),id:\.offset) { i,c in
-                SectorMark(angle:.value("Spent",dollars(c["amountCents"])),innerRadius:.ratio(0.68),angularInset:2).cornerRadius(4).foregroundStyle(SpendingStyle.color(i))
-            }.frame(height:170).chartLegend(.hidden).accessibilityLabel("Spending by category. Category amounts are listed below.")
-            ForEach(Array(data["categories"].list.prefix(showCategories ? data["categories"].list.count : 4).enumerated()),id:\.offset) { i,c in
-                Button { showActivity(SpendingDrill(title:c["name"].text,filter:"purchases",category:c["name"].text)) } label: {
-                    HStack(spacing:12) {
-                        Image(systemName:SpendingStyle.icon(c["name"].text)).frame(width:30,height:30).foregroundStyle(SpendingStyle.color(i)).background(SpendingStyle.color(i).opacity(0.12),in:RoundedRectangle(cornerRadius:9))
-                        VStack(alignment:.leading,spacing:2) { Text(c["name"].text.capitalized).font(.subheadline.weight(.medium)); Text("\(Int((c["amountCents"].number/max(1,data["totals"]["postedSpendingCents"].number))*100))% of purchases").font(.caption2).foregroundStyle(.secondary) }
-                        Spacer(); Text(dollars(c["amountCents"]).dollars).font(.subheadline.bold()).monospacedDigit(); Image(systemName:"chevron.right").font(.caption2).foregroundStyle(.secondary)
-                    }.contentShape(Rectangle())
-                }.buttonStyle(.plain)
+            Text("Posted spending after credits and transfers in each category.")
+                .font(.caption).foregroundStyle(.secondary)
+            if total > 0 {
+                Chart(Array(positive.enumerated()),id:\.offset) { i,c in
+                    SectorMark(angle:.value("Net spending",dollars(c["amountCents"])),innerRadius:.ratio(0.68),angularInset:2)
+                        .cornerRadius(4).foregroundStyle(SpendingStyle.color(i))
+                }.frame(height:170).chartLegend(.hidden)
+                    .accessibilityLabel("Categories with net spending. Amounts listed below.")
             }
-            if data["categories"].list.count > 4 { Button(showCategories ? "Show fewer categories" : "See all categories") { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { showCategories.toggle() } }.font(.footnote) }
+            ForEach(Array(groups.prefix(showCategories ? groups.count : 4).enumerated()),id:\.offset) { i,c in
+                netCategoryRow(c,index:i,total:total)
+            }
+            if groups.count > 4 {
+                Button(showCategories ? "Show fewer categories" : "See all categories") {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration:0.18)) { showCategories.toggle() }
+                }.font(.footnote)
+            }
         }
+    }
+
+    private func netCategoryRow(_ c:JSONValue,index:Int,total:Double) -> some View {
+        let name = c["name"].text
+        let net = c["amountCents"].number
+        let tint = net > 0 ? SpendingStyle.color(index) : Theme.positive
+        let amount = (net < 0 ? "+" : "") + (abs(net)/100).dollars
+        let share = net > 0 && total > 0 ? "\(Int((net/total*100).rounded()))% of net spending" : ""
+        return Button { showActivity(SpendingDrill(title:name.capitalized,filter:"posted",category:name)) } label: {
+            HStack(spacing:10) {
+                Image(systemName:SpendingStyle.icon(name)).frame(width:30,height:30)
+                    .foregroundStyle(tint).background(tint.opacity(0.12),in:RoundedRectangle(cornerRadius:9))
+                SparedayValueRow {
+                    VStack(alignment:.leading,spacing:3) {
+                        Text(name.capitalized).font(.subheadline.weight(.medium))
+                        if c["inflowCents"].number > 0 {
+                            Text("\(dollars(c["outflowCents"]).dollars) out · \(dollars(c["inflowCents"]).dollars) in")
+                                .font(.caption2).foregroundStyle(.secondary)
+                        } else {
+                            Text(share).font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                } value: {
+                    VStack(alignment:.trailing,spacing:2) {
+                        Text(amount).font(.subheadline.bold()).monospacedDigit()
+                        if net <= 0 { Text(net == 0 ? "Fully offset" : "Net credit").font(.caption2) }
+                    }.foregroundStyle(net <= 0 ? Theme.positive : Color.primary)
+                }
+                Image(systemName:"chevron.right").font(.caption2).foregroundStyle(.secondary)
+            }.multilineTextAlignment(.leading).contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
     private var dailyCard: some View {
         Panel {
@@ -722,7 +759,7 @@ private struct SpendingActivityView: View {
                 if let error { Text(error).foregroundStyle(Theme.coral) }
                 if !loading && rows.isEmpty { ContentUnavailableView("No matching activity",systemImage:"magnifyingglass",description:Text("Try another search or period.")) }
                 ForEach(rows.indices,id:\.self) { i in
-                    Button { selected = SourceSelection(value:rows[i]) } label: { SpendingTransactionRow(value:rows[i]) }.buttonStyle(.plain)
+                    Button { selected = SourceSelection(value:rows[i]) } label: { SpendingTransactionRow(value:rows[i],showsActivityStatus:request.filter == "posted") }.buttonStyle(.plain)
                         .accessibilityHint("Opens transaction details and category editing")
                         .swipeActions(edge:.trailing,allowsFullSwipe:false) {
                             Button("Change category",systemImage:"tag") { selected = SourceSelection(value:rows[i]) }.tint(.teal)
