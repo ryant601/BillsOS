@@ -225,6 +225,45 @@ function removeCategory(data,environment,{key,destination}){
  data.categorySettings??={};
  data.categorySettings[environment]=items.filter(i=>i.key!==key).map(({key,name,parent})=>({key,name,parent}));
 }
+// Use the same transfer boundary and 14-day cap as the archive. Include
+// calendar days without purchases in the denominator, even across DST.
+function comparePeriods(all,fundingIds,tree,start,end,connection){
+ const duration=(a,b)=>1+(Date.parse(b)-Date.parse(a))/86400000;
+ if(duration(start,end)>14||connection?.updateStatus!=='HISTORICAL_UPDATE_COMPLETE')return null;
+ const priorEnd=dayShift(start,-1),limit=dayShift(start,-14);
+ const transfer=all.find(t=>t.date<=priorEnd&&fundingIds.has(t.id));
+ const priorStart=transfer&&transfer.date>limit?transfer.date:limit;
+ if(!all.some(t=>t.date<=priorStart&&!t.pending))return null;
+ const byKey=new Map(tree.map(i=>[categoryKey(i.key),i]));
+ const purchases=all.filter(t=>t.date>=priorStart&&t.date<=end&&!t.pending&&t.kind==='expense'&&t.amountCents>0);
+ function compare(selectedEnd,previousEnd){
+  const groups=new Map();
+  function summarize(from,through,side){
+   let cents=0,count=0;
+   for(const t of purchases){
+    if(t.date<from||t.date>through)continue;
+    cents+=t.amountCents;
+    count++;
+    const item=byKey.get(categoryKey(t.category));
+    const parent=item?.parent?byKey.get(categoryKey(item.parent)):item;
+    const key=t.hiddenFromCategories?null:categoryKey(parent?.key||t.category);
+    const group=groups.get(key)||{name:key===null?'Hidden purchases':parent?.name||t.category,selected:0,previous:0};
+    group[side]+=t.amountCents;
+    groups.set(key,group);
+   }
+   return {start:from,end:through,days:duration(from,through),cents,count};
+  }
+  const selected=summarize(start,selectedEnd,'selected');
+  const previous=summarize(priorStart,previousEnd,'previous');
+  const categories=[...groups.values()].map(g=>({...g,delta:g.selected-g.previous}))
+   .sort((a,b)=>Math.abs(b.delta)-Math.abs(a.delta)||a.name.localeCompare(b.name));
+  return {selected,previous,categories};
+ }
+ const full=compare(end,priorEnd);
+ const days=Math.min(full.selected.days,full.previous.days);
+ const matched=full.selected.days===full.previous.days?null:compare(dayShift(start,days-1),dayShift(priorStart,days-1));
+ return {full,matched};
+}
 function present(data,{environment,configured,missing=[]},query={},now=new Date()){
  const validDate=v=>/^20\d\d-\d\d-\d\d$/.test(v||'')&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
  const today=now.toLocaleDateString('en-CA',{timeZone:'America/New_York'});
@@ -309,7 +348,8 @@ function present(data,{environment,configured,missing=[]},query={},now=new Date(
  const labels=new Map(categoryTree.map(i=>[categoryKey(i.key),i.label]));
  const display=name=>labels.get(categoryKey(name))||name;
  const matching=rows.filter(t=>(!query.category||(filter==='posted'?categoryKey(t.category)===categoryKey(query.category):t.category===String(query.category)))&&(!query.merchant||t.merchant===String(query.merchant))&&(!search||(t.merchant+' '+t.description+' '+display(t.category)).toLowerCase().includes(search))&&(filter==='all'||filter==='hidden'&&t.hiddenFromCategories||filter==='posted'&&!t.pending&&t.amountCents!==0&&(!query.category||!t.hiddenFromCategories)||filter==='purchases'&&t.kind==='expense'&&t.amountCents>0&&!t.pending||filter==='pending'&&t.pending&&t.kind==='expense'&&t.amountCents>0||filter==='income'&&t.kind==='income'&&!t.pending||filter==='credits'&&t.kind==='credit'&&!t.pending||filter==='transfers'&&t.kind==='transfer'&&!t.pending||filter==='review'&&t.needsReview));
- return {merchantRules:rules,retiredCategoryKeys:[...redirects.keys()],categoryTree,configured,environment,setupRequired:!configured,missing,revision:data.revision,today,start,end,period,archive,latestFunding:latestFunding?{id:latestFunding.id,date:latestFunding.date,amountCents:Math.abs(latestFunding.amountCents),merchant:latestFunding.merchant,count:latestTransferDay.length,totalCents:latestTransferDay.reduce((sum,t)=>sum+Math.abs(t.amountCents),0)}:null,periodLabel:period==='cycle'?(funding?.date===start?'Since transfer':'Last 14 days'):period==='week'?'This week':period==='month'?'This month':'Selected dates',funding:funding?{id:funding.id,date:funding.date,amountCents:Math.abs(funding.amountCents),merchant:funding.merchant}:null,selectedAccountId:account?.id||null,accounts:data.accounts.filter(a=>data.connections.some(c=>c.id===a.connectionId&&c.environment===environment)).map(a=>({...a,selected:a.id===account?.id})),connections:data.connections.filter(c=>c.environment===environment).map(({id,institution,status,lastSyncedAt,lastError,updateStatus})=>({id,institution,status,lastSyncedAt,lastError,updateStatus})),pendingLinks:data.sessions.filter(s=>s.environment===environment&&s.phase!=='done'&&s.expiresAt>now.getTime()).map(({id,expiresAt})=>({id,expiresAt})),transactionCount:rows.length,hiddenCategoryCount:rows.filter(t=>t.hiddenFromCategories).length,matchingTransactionCount:matching.length,transactions:matching.slice(0,500).map(({id,date,merchant,description,amountCents,pending,kind,category,userCategory,providerCategory,needsReview,hiddenFromCategories,categorySource,suggestedCategory,suggestionCount,canSetRule})=>({categorySource,suggestedCategory,suggestedLabel:suggestedCategory?display(suggestedCategory):undefined,suggestionCount,canSetRule,categoryLabel:display(category),hiddenFromCategories:!!hiddenFromCategories,id,date,merchant,description,amountCents,pending,kind,category,categoryIsManual:!!userCategory,providerCategory,needsReview})),totals:{postedSpendingCents,pendingSpendingCents:sum(t=>t.kind==='expense'&&t.amountCents>0&&t.pending),incomeCents:sum(t=>t.kind==='income'&&!t.pending),creditsCents:sum(t=>t.kind==='credit'&&!t.pending),transfersInCents:sum(t=>t.kind==='transfer'&&t.amountCents<0&&!t.pending),transfersOutCents:sum(t=>t.kind==='transfer'&&t.amountCents>0&&!t.pending)},netCategories:netByCategory(rows),categories:group(categories),incomeCategories:group(incomeCategories),categoryChoices:[...new Set(all.map(t=>t.category))].sort((a,b)=>a.localeCompare(b)),merchants:[...merchants].map(([name,v])=>({name,...v})).sort((a,b)=>b.amountCents-a.amountCents).slice(0,50),insights:{pendingCount:rows.filter(t=>t.pending).length,reviewCount:rows.filter(t=>t.needsReview).length,purchaseCount:expenses.length,daily:[...daily].sort(([a],[b])=>a.localeCompare(b)).map(([date,amountCents])=>({date,amountCents})),comparison:{available:comparisonAvailable,previousStart,previousEnd,previousCents:previous,differenceCents:postedSpendingCents-previous}}};
+ const periodComparison=query.compare==='cycles'?comparePeriods(all,fundingIds,categoryTree,start,end,connection):undefined;
+ return {periodComparison,merchantRules:rules,retiredCategoryKeys:[...redirects.keys()],categoryTree,configured,environment,setupRequired:!configured,missing,revision:data.revision,today,start,end,period,archive,latestFunding:latestFunding?{id:latestFunding.id,date:latestFunding.date,amountCents:Math.abs(latestFunding.amountCents),merchant:latestFunding.merchant,count:latestTransferDay.length,totalCents:latestTransferDay.reduce((sum,t)=>sum+Math.abs(t.amountCents),0)}:null,periodLabel:period==='cycle'?(funding?.date===start?'Since transfer':'Last 14 days'):period==='week'?'This week':period==='month'?'This month':'Selected dates',funding:funding?{id:funding.id,date:funding.date,amountCents:Math.abs(funding.amountCents),merchant:funding.merchant}:null,selectedAccountId:account?.id||null,accounts:data.accounts.filter(a=>data.connections.some(c=>c.id===a.connectionId&&c.environment===environment)).map(a=>({...a,selected:a.id===account?.id})),connections:data.connections.filter(c=>c.environment===environment).map(({id,institution,status,lastSyncedAt,lastError,updateStatus})=>({id,institution,status,lastSyncedAt,lastError,updateStatus})),pendingLinks:data.sessions.filter(s=>s.environment===environment&&s.phase!=='done'&&s.expiresAt>now.getTime()).map(({id,expiresAt})=>({id,expiresAt})),transactionCount:rows.length,hiddenCategoryCount:rows.filter(t=>t.hiddenFromCategories).length,matchingTransactionCount:matching.length,transactions:matching.slice(0,500).map(({id,date,merchant,description,amountCents,pending,kind,category,userCategory,providerCategory,needsReview,hiddenFromCategories,categorySource,suggestedCategory,suggestionCount,canSetRule})=>({categorySource,suggestedCategory,suggestedLabel:suggestedCategory?display(suggestedCategory):undefined,suggestionCount,canSetRule,categoryLabel:display(category),hiddenFromCategories:!!hiddenFromCategories,id,date,merchant,description,amountCents,pending,kind,category,categoryIsManual:!!userCategory,providerCategory,needsReview})),totals:{postedSpendingCents,pendingSpendingCents:sum(t=>t.kind==='expense'&&t.amountCents>0&&t.pending),incomeCents:sum(t=>t.kind==='income'&&!t.pending),creditsCents:sum(t=>t.kind==='credit'&&!t.pending),transfersInCents:sum(t=>t.kind==='transfer'&&t.amountCents<0&&!t.pending),transfersOutCents:sum(t=>t.kind==='transfer'&&t.amountCents>0&&!t.pending)},netCategories:netByCategory(rows),categories:group(categories),incomeCategories:group(incomeCategories),categoryChoices:[...new Set(all.map(t=>t.category))].sort((a,b)=>a.localeCompare(b)),merchants:[...merchants].map(([name,v])=>({name,...v})).sort((a,b)=>b.amountCents-a.amountCents).slice(0,50),insights:{pendingCount:rows.filter(t=>t.pending).length,reviewCount:rows.filter(t=>t.needsReview).length,purchaseCount:expenses.length,daily:[...daily].sort(([a],[b])=>a.localeCompare(b)).map(([date,amountCents])=>({date,amountCents})),comparison:{available:comparisonAvailable,previousStart,previousEnd,previousCents:previous,differenceCents:postedSpendingCents-previous}}};
 }
 
 module.exports={merchantRules,setMerchantRule,purchase,removeCategory,categoryCatalog,editCategory,empty,keyFrom,storage,money,accountKey,normalizeTransaction,applySync,present,transactionKind};

@@ -1012,3 +1012,42 @@ test('pending merchant changes drop stale automation while manual edits survive 
  assert.equal(rows.find(t=>t.id.endsWith(':hold')).category,'Food & drink');
  assert.equal(rows.find(t=>t.id.endsWith(':manual')).category,'Gifts');
 });
+
+test('biweekly comparison matches elapsed days, includes zero days and groups children without counting transfers',()=>{
+ const funding=date=>tx('fund'+date,-2000,{date,personal_finance_category:{primary:'TRANSFER_IN'}});
+ const data=ledger.applySync(fixture(),connection,update([
+  funding('2026-11-27'),funding('2026-12-11'),
+  tx('old',55,{date:'2026-11-27'}),tx('later',90,{date:'2026-12-05'}),
+  tx('one',20,{date:'2026-12-11'}),tx('two',5,{date:'2026-12-12'}),
+  tx('hold',30,{date:'2026-12-12',pending:true}),tx('credit',-20,{date:'2026-12-12'})
+ ]),[account],'2026-12-12T15:00:00Z');
+ for(const t of data.transactions){
+  if(['one','old'].includes(t.providerId))t.userCategory='Fast Food';
+  if(t.providerId==='two')t.userCategory='Dining';
+ }
+ const view=()=>ledger.present(data,configuration(env),{period:'cycle',compare:'cycles'},new Date('2026-12-12T15:00:00Z'));
+ const {full,matched}=view().periodComparison;
+ assert.deepEqual(matched.previous,{start:'2026-11-27',end:'2026-11-28',days:2,count:1,cents:5500});
+ assert.equal(full.previous.cents,14500);
+ assert.equal(full.previous.days,14);
+ assert.equal(full.selected.cents,view().totals.postedSpendingCents);
+ assert.deepEqual(matched.categories,[{name:'Dining',selected:2500,previous:5500,delta:-3000}]);
+ data.transactions.find(t=>t.providerId==='one').hiddenFromCategories=true;
+ assert.equal(view().periodComparison.matched.categories.find(g=>g.name==='Hidden purchases').selected,2000);
+ data.connections[0].updateStatus='INITIAL_UPDATE_COMPLETE';
+ assert.equal(view().periodComparison,null);
+});
+test('archived comparisons respect shorter transfer periods, zero spend and insufficient coverage',()=>{
+ const rows=['2026-12-30','2027-01-02','2027-01-16'].map(date=>tx(date,-2000,{date,personal_finance_category:{primary:'TRANSFER_IN'}}));
+ rows.push(tx('later',18,{date:'2027-01-06'}));
+ const data=ledger.applySync(fixture(),connection,update(rows),[account],'2027-01-16T15:00:00Z');
+ const view=(start,end)=>ledger.present(data,configuration(env),{period:'custom',start,end,compare:'cycles'},new Date('2027-01-17T15:00:00Z')).periodComparison;
+ const {full,matched}=view('2027-01-02','2027-01-15');
+ assert.equal(full.previous.days,3);
+ assert.equal(full.previous.cents,0);
+ assert.equal(full.selected.cents,1800);
+ assert.equal(matched.selected.end,'2027-01-04');
+ assert.equal(matched.selected.cents,0);
+ assert.equal(view('2026-12-30','2027-01-01'),null);
+ assert.equal(view('2027-01-02','2027-01-04').matched,null);
+});
