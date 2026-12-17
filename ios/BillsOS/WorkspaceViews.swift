@@ -487,9 +487,6 @@ struct ControlCenterView: View {
         List {
             Section {
                 NavigationLink { PlanningHubView() } label: { Label("Your plan",systemImage:"leaf") }
-                #if os(iOS)
-                NavigationLink { DebtAccountsContent() } label: { Label("Debt",systemImage:"creditcard") }
-                #endif
             }
             Section {
                 Picker("Section",selection:$section) {
