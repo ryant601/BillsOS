@@ -25,6 +25,11 @@ private enum SpendingStyle {
         if value.contains("dining") || value.contains("food") { return "fork.knife" }
         if value.contains("coffee") { return "cup.and.saucer" }
         if value.contains("fuel") || value.contains("transport") { return "car" }
+        if value.contains("entertainment") { return "film" }
+        if value.contains("repair") { return "wrench.and.screwdriver" }
+        if value.contains("subscription") { return "repeat" }
+        if value.contains("travel") { return "airplane" }
+        if value.contains("fees") { return "receipt" }
         if value.contains("shop") { return "bag" }
         if value.contains("home") { return "house" }
         if value.contains("health") || value.contains("medical") { return "cross.case" }
@@ -1139,7 +1144,9 @@ struct SpendingTransactionEditor: View {
         categories.filter { query.isEmpty || categoryLabel($0,in:data).localizedCaseInsensitiveContains(query) }
     }
     private var canCreateCategory: Bool {
-        !query.isEmpty && !data["retiredCategoryKeys"].list.contains(where: {
+        !query.isEmpty && !data["categoryTree"].list.contains(where: {
+            $0["name"].text.localizedCaseInsensitiveCompare(query) == .orderedSame
+        }) && !data["retiredCategoryKeys"].list.contains(where: {
             $0.text.caseInsensitiveCompare(query) == .orderedSame
         }) && !categories.contains {
             $0.localizedCaseInsensitiveCompare(query) == .orderedSame ||
@@ -1222,29 +1229,8 @@ struct SpendingTransactionEditor: View {
                     .accessibilityLabel("Category: \(draft.choice == .automatic ? automaticLabel : categoryLabel(draft.category,in:data))")
                     .accessibilityHint("Opens the category picker")
                     .popover(isPresented:$choosingCategory) {
-                        VStack(alignment: .leading, spacing: SparedayLayout.compact) {
-                            HStack {
-                                Text("Choose a category").font(.headline).accessibilityAddTraits(.isHeader)
-                                Spacer()
-                                Button("Done") { choosingCategory = false }
-                            }.padding([.horizontal, .top])
-                            TextField("Find or create a category",text:$categoryQuery).sparedayEntryField()
-                                .padding(.horizontal)
-                            List {
-                                categoryOption(automaticLabel, choice: .automatic)
-                                ForEach(matchingCategories,id:\.self) { name in
-                                    categoryOption(categoryLabel(name,in:data), choice: .named(name))
-                                }
-                                if canCreateCategory {
-                                    Button("Create “\(query)”") {
-                                        draft.customName = query
-                                        choose(.custom)
-                                    }.disabled(query.count > 80)
-                                    if query.count > 80 { Text("Use 80 characters or fewer.").font(.caption) }
-                                }
-                            }
-                        }
-                        .frame(idealWidth:300,idealHeight:340)
+                        categoryPicker
+                            .frame(idealWidth:360,idealHeight:460)
                         #if os(macOS)
                         .sparedayPopoverSurface()
                         #endif
@@ -1282,14 +1268,101 @@ struct SpendingTransactionEditor: View {
 
     private var query: String { categoryQuery.trimmingCharacters(in:.whitespacesAndNewlines) }
 
+    private var categoryPicker: some View {
+        NavigationStack {
+            List {
+                if query.isEmpty {
+                    Section { categoryOption(automaticLabel, choice:.automatic) }
+                    Section { categoryRoots }
+                } else {
+                    ForEach(matchingCategories,id:\.self) { key in
+                        categoryOption(categoryLabel(key,in:data),choice:.named(key))
+                    }
+                    if canCreateCategory {
+                        Button {
+                            draft.customName = query
+                            choose(.custom)
+                        } label: {
+                            Label("Create “\(query)”",systemImage:"plus.circle")
+                        }.disabled(query.count > 80)
+                        if query.count > 80 { Text("Use 80 characters or fewer.").font(.caption) }
+                    } else if matchingCategories.isEmpty {
+                        Text("No matching categories").foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .searchable(text:$categoryQuery,prompt:"Find or create a category")
+            .navigationTitle("Choose a category").billsTitleStyle()
+            .toolbar {
+                ToolbarItem(placement:.confirmationAction) {
+                    Button("Done") { choosingCategory = false }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var categoryRoots: some View {
+        let tree = data["categoryTree"].list.map(SpendingCategory.init)
+        let allowed = Set(categories)
+        let children = Dictionary(grouping:tree.filter { !$0.parent.isEmpty && allowed.contains($0.id) },by: \.parent)
+        if tree.isEmpty {
+            ForEach(categories,id:\.self) { key in
+                categoryOption(key,choice:.named(key))
+            }
+        } else {
+            ForEach(tree.filter { $0.parent.isEmpty }) { root in
+                if let options = children[root.id] {
+                    categoryBranch(root,options:options,selectable:allowed.contains(root.id))
+                } else if allowed.contains(root.id) {
+                    categoryOption(root.name,choice:.named(root.id))
+                }
+            }
+        }
+    }
+
+    private func categoryBranch(_ root: SpendingCategory, options: [SpendingCategory], selectable: Bool) -> some View {
+        let selected = options.first { draft.choice == .named($0.id) }
+        return NavigationLink {
+            List {
+                if selectable {
+                    Section { categoryOption("Use \(root.name)",choice:.named(root.id)) }
+                }
+                Section("Subcategories") {
+                    ForEach(options) { child in
+                        categoryOption(child.name,choice:.named(child.id))
+                    }
+                }
+            }.navigationTitle(root.name).billsTitleStyle()
+        } label: {
+            HStack {
+                Image(systemName:SpendingStyle.icon(root.name))
+                    .foregroundStyle(.tint).frame(width:24).accessibilityHidden(true)
+                VStack(alignment:.leading,spacing:2) {
+                    Text(root.name).foregroundStyle(.primary)
+                    if let selected {
+                        Text(selected.name).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                if selected != nil || draft.choice == .named(root.id) {
+                    Image(systemName:"checkmark").foregroundStyle(.tint).accessibilityHidden(true)
+                }
+            }.frame(minHeight:44).contentShape(Rectangle())
+        }.accessibilityHint("Shows subcategories")
+    }
+
     private func categoryOption(_ name: String, choice: CategoryChoice) -> some View {
         Button { choose(choice) } label: {
             HStack {
-                Text(name)
+                Image(systemName:choice == .automatic ? "wand.and.stars" : SpendingStyle.icon(name))
+                    .foregroundStyle(.tint).frame(width:24).accessibilityHidden(true)
+                Text(name).foregroundStyle(.primary).multilineTextAlignment(.leading)
                 Spacer(minLength: SparedayLayout.compact)
-                if draft.choice == choice { Image(systemName: "checkmark").accessibilityHidden(true) }
-            }.contentShape(Rectangle())
-        }.accessibilityAddTraits(draft.choice == choice ? .isSelected : [])
+                if draft.choice == choice {
+                    Image(systemName:"checkmark").foregroundStyle(.tint).accessibilityHidden(true)
+                }
+            }.frame(minHeight:44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(draft.choice == choice ? .isSelected : [])
     }
 
     private func choose(_ choice: CategoryChoice) {
