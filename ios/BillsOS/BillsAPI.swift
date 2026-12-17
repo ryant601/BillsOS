@@ -359,7 +359,8 @@ enum APIError: LocalizedError {
                 return
             }
             #endif
-            refreshSpendingAfterSignIn(info)
+            bankOwner = info.authenticated && info.role == "owner"
+            refreshLinkedAccounts(includeActivity: true)
             await refresh()
         } catch { self.error = error.localizedDescription }
     }
@@ -414,12 +415,19 @@ enum APIError: LocalizedError {
             #else
             _ = persisted
             #endif
-            refreshSpendingAfterSignIn(info)
+            bankOwner = info.authenticated && info.role == "owner"
+            refreshLinkedAccounts(includeActivity: true)
             await refresh()
         } catch { self.error = error.localizedDescription }
     }
-    private func refreshSpendingAfterSignIn(_ info: SessionInfo) {
-        guard info.authenticated, info.role == "owner", !demo, !spendingSyncInProgress else { return }
+    private var bankOwner = false
+    private var lastBankCheck: Date?
+
+    // Coalesce quick activation events. The server enforces the per-bank cooldown across devices.
+    func refreshLinkedAccounts(includeActivity: Bool = false) {
+        guard signedIn, bankOwner, !demo, !spendingSyncInProgress else { return }
+        if !includeActivity, let lastBankCheck, Date().timeIntervalSince(lastBankCheck) < 5 { return }
+        lastBankCheck = Date()
         spendingSyncInProgress = true
         loginSpendingSync = Task {
             defer {
@@ -429,7 +437,7 @@ enum APIError: LocalizedError {
             // One check per linked bank covers both bills and spending, across devices.
             if let overview = try? await json("api/bank/overview") {
                 let targets = overview["accounts"].list.filter {
-                    $0["authorized"].flag && ($0["mask"].text == "6189" || $0["id"] == overview["selectedAccountId"])
+                    $0["authorized"].flag && (["6189", "3829"].contains($0["mask"].text) || $0["id"] == overview["selectedAccountId"])
                 }
                 for id in Set(targets.map { $0["connectionId"].text }) where !id.isEmpty {
                     guard !Task.isCancelled, signedIn, !demo else { return }
@@ -437,6 +445,7 @@ enum APIError: LocalizedError {
                 }
             }
             guard !Task.isCancelled, signedIn, !demo else { return }
+            guard includeActivity else { return }
             _ = try? await json("api/bank/sync-on-login", body: [:])
             guard signedIn, !demo, !Task.isCancelled else { return }
             _ = try? await json("api/bank/sync-on-login", body: ["role":"bills"])
@@ -549,6 +558,8 @@ enum APIError: LocalizedError {
     }
     func showDemo() { demo = true; snapshot = .demo; signedIn = true; error = nil }
     func logout() async {
+        bankOwner = false
+        lastBankCheck = nil
         loginSpendingSync?.cancel()
         loginSpendingSync = nil
         spendingSyncInProgress = false

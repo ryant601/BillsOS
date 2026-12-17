@@ -1,6 +1,40 @@
 import SwiftUI
 import LocalAuthentication
 
+struct SparedayOpening: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showing = true
+    @State private var settled = false
+    var skip = false
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityHidden(showing && !skip)
+            .overlay {
+                if showing && !skip {
+                    ZStack {
+                        AppBackground()
+                        Text("Spareday")
+                            .font(.system(size: 44, weight: .semibold, design: .serif))
+                            .tracking(settled || reduceMotion ? 0 : 3)
+                            .opacity(settled || reduceMotion ? 1 : 0.25)
+                            .offset(y: settled || reduceMotion ? 0 : 9)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .transition(.opacity)
+                }
+            }
+            .task {
+                guard showing, !skip else { return }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.85)) { settled = true }
+                do { try await Task.sleep(for: .milliseconds(reduceMotion ? 2000 : 1750)) }
+                catch { return }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { showing = false }
+            }
+    }
+}
+
 struct AppLockView<Content: View>: View {
     @Environment(\.theme) private var theme
     @ViewBuilder let content: () -> Content
@@ -41,17 +75,17 @@ struct AppLockView<Content: View>: View {
         .onChange(of:enabled) { unlocked = true }
     }
     @ViewBuilder private var unlockedContent: some View {
-        #if os(macOS)
         content().task(id: phase) {
-            guard phase == .active, !store.loading, !store.demo else { return }
+            guard phase == .active, !store.demo else { return }
+            store.refreshLinkedAccounts()
+            #if os(macOS)
+            guard !store.loading else { return }
             // Give the workspace time to render before an activation refresh.
             do { try await Task.sleep(for: .milliseconds(350)) }
             catch { return }
             await store.refresh()
+            #endif
         }
-        #else
-        content()
-        #endif
     }
 
     @MainActor private func unlock() async {

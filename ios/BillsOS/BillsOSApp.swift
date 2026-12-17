@@ -10,7 +10,7 @@ import UIKit
 
     var body: some Scene {
         WindowGroup {
-            Group {
+            ZStack {
                 if store.signedIn { AppLockView { WorkspaceView() } }
                 else { LoginView() }
             }
@@ -32,6 +32,7 @@ import UIKit
             .overlay {
                 if phase != .active { AppBackground().overlay(Text("Spareday").font(.largeTitle.bold()).foregroundStyle(.primary)) }
             }
+            .modifier(SparedayOpening())
             .modifier(AppAppearanceStyle())
         }
     }

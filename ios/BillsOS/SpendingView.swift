@@ -1104,7 +1104,6 @@ struct BillsCalendarAccountCard: View {
     @State private var showHistory = false
     @State private var editingManual = false
     @State private var manualInput = ""
-    @Environment(\.scenePhase) private var phase
 
     private var canViewBillsAccount: Bool {
         store.signedIn && !store.demo && store.snapshot?.viewOnly == false
@@ -1206,9 +1205,6 @@ struct BillsCalendarAccountCard: View {
         .onChange(of:store.spendingSyncInProgress) { _, syncing in
             if !syncing { Task { await loadBank() } }
         }
-        .onChange(of:phase) { _, next in
-            if next == .active && !store.spendingSyncInProgress { Task { await loadBank(automatic:true) } }
-        }
         .onChange(of:store.bankLinkRevision) { _, _ in
             Task { await loadBank() }
         }
@@ -1245,7 +1241,7 @@ struct BillsCalendarAccountCard: View {
         } catch { loadingBank = false; bankError = error.localizedDescription }
     }
 
-    @MainActor private func loadBank(sync: Bool = false, automatic: Bool = false) async {
+    @MainActor private func loadBank(sync: Bool = false) async {
         guard canViewBillsAccount else { return }
         if loadingBank { reloadPending = true; return }
         loadingBank = true
@@ -1258,9 +1254,9 @@ struct BillsCalendarAccountCard: View {
             }
         }
         do {
-            if (sync || automatic), bankConnection != .null {
+            if sync, bankConnection != .null {
                 do {
-                    _ = try await store.json("api/bank/balance",body:["connectionId":bankConnection["id"].text,"automatic":automatic])
+                    _ = try await store.json("api/bank/balance",body:["connectionId":bankConnection["id"].text])
                 } catch { if sync { bankError = error.localizedDescription } }
             }
             let start = Dates.iso(Calendar.current.date(byAdding:.day,value:-89,to:Date()) ?? Date())

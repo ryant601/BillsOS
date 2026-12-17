@@ -220,7 +220,7 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
    store.write(data);
   }
   const elapsed=now().getTime()-Date.parse(c.balanceAttemptAt);
-  if(elapsed < (automatic ? 7200000 : 60000)){
+  if(elapsed < (automatic ? 15 * 60 * 1000 : 60000)){
    if(automatic)return {changed:false};
    throw new BankError('WAIT','Please wait a minute between live balance checks.');
   }

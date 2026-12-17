@@ -22,7 +22,7 @@ import UserNotifications
     @AppStorage("billsos-app-lock") private var locked = false
     var body: some Scene {
         WindowGroup("Spareday") {
-            Group {
+            ZStack {
                 if let width = MacPreview.bonusWidth {
                     Group {
                         if store.demo { NavigationStack { DebtPlannerView(bonus: true) } }
@@ -63,6 +63,7 @@ import UserNotifications
                 }
             }
             .overlay { if locked && phase != .active { AppBackground().overlay(Text("Spareday").font(.largeTitle.bold())) } }
+            .modifier(SparedayOpening(skip: MacPreview.enabled))
             .modifier(AppAppearanceStyle())
         }
         .windowResizability(MacPreview.bonusWidth == nil ? .automatic : .contentSize)
