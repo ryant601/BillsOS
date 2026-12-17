@@ -102,6 +102,7 @@ final class MacNotificationDelegate: NSObject, NSApplicationDelegate, UNUserNoti
         UNUserNotificationCenter.current().delegate = self
         appearance = NSApp.observe(\.effectiveAppearance, options: [.initial, .new]) { _, _ in
             Task { @MainActor in
+                NotificationCenter.default.post(name:.sparedayAppearanceChanged, object:nil)
                 if NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua,
                    let icon = NSImage(named: "SparedayNight") {
                     NSApp.applicationIconImage = icon

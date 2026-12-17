@@ -295,6 +295,7 @@ enum APIError: LocalizedError {
     @Published var notice: String?
     @Published var workspace: JSONValue = .null
     @Published var planning: JSONValue = .null
+    @Published var depositRevision = 0
     @Published var bankLinkRevision = 0
     @Published private(set) var spendingSyncInProgress = false
     private var loginSpendingSync: Task<Void, Never>?
@@ -495,7 +496,12 @@ enum APIError: LocalizedError {
         guard !demo else { throw APIError.message("Planning changes are unavailable with sample data.") }
         let bytes = try body.map { try JSONSerialization.data(withJSONObject:$0) }
         let (data,_) = try await request(path,method:body == nil ? "GET" : "POST",body:bytes)
-        return try await ResponseDecoder.decode(JSONValue.self, from: data)
+        let result = try await ResponseDecoder.decode(JSONValue.self, from: data)
+        if ["api/bank/sync","api/bank/transaction","api/bank/link/finish","api/bank/select","api/bank/disconnect"].contains(path) ||
+            (path == "api/bank/sync-on-login" && result["changed"].flag) {
+            depositRevision += 1
+        }
+        return result
     }
     func refreshWorkspace() async {
         guard !demo, signedIn else { return }

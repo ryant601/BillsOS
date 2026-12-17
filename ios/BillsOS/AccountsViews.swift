@@ -1,6 +1,10 @@
 import SwiftUI
 
 struct DebtWorkspaceView: View {
+    var body: some View { NavigationStack { DebtAccountsContent() } }
+}
+
+struct DebtAccountsContent: View {
     @EnvironmentObject private var store: BillsStore
     @Environment(\.scenePhase) private var phase
     @State private var cards: JSONValue = .null
@@ -16,7 +20,7 @@ struct DebtWorkspaceView: View {
     }
     var body: some View {
         let rows = self.rows
-        NavigationStack {
+        Group {
             ZStack {
                 AppBackground()
                 ScrollView {

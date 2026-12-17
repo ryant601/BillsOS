@@ -601,3 +601,90 @@ test('same-day reimbursement stays outside funding and offsets even beyond the a
  assert.equal(v.matchingTransactionCount,502);
  assert.equal(v.transactions.length,500);
 });
+
+function deliveryFixture(){
+ const spending={...account,mask:'3829'};
+ const rows=[
+  tx('uber',-12.34,{merchant_name:'Uber payout',date:'2026-11-28'}),
+  tx('large',-173.45,{account_id:'bills',merchant_name:'Roadie deposit',date:'2026-11-29'}),
+  tx('tiny',-0.01),tx('credit',-50),tx('debit',20),tx('pending',-24,{pending:true}),
+  tx('excludedAccount',-20,{account_id:'unrelated'}),tx('void',-140)
+ ];
+ const data=ledger.applySync(fixture(),connection,update(rows),[spending,billsChecking,{...account,account_id:'unrelated',mask:'1111'}],'2026-12-04T12:00:00Z');
+ data.transactions.find(t=>t.providerId==='void').active=false;
+ return data;
+}
+test('delivery report backfills both accounts without a dollar cutoff or automatic income guesses',async()=>{
+ const d=deliveryFixture(), h=harness(link,d);
+ assert.equal((await h.request('delivery',null,{role:'viewer'})).code,403);
+ assert.equal((await h.request('delivery',{},{role:'viewer'})).code,403);
+ const r=(await h.request('delivery')).value;
+ assert.deepEqual(r.deposits.map(t=>t.cents).sort((a,b)=>a-b),[1,1234,5000,17345]);
+ assert.equal(r.deposits.find(t=>t.hint==='Roadie').mask,'6189');
+ assert.equal(r.deposits.find(t=>t.hint==='Uber').mask,'3829');
+ assert.ok(r.deposits.every(t=>t.state==='review'));
+ assert.deepEqual(r.totals,[]);
+ assert.equal(JSON.stringify(r).includes(connection.accessToken),false);
+ assert.equal(h.calls.length,0);
+ assert.deepEqual(h.read(),d);
+});
+test('delivery classification is editable, checks revision, and totals by Sunday week, month and platform',async()=>{
+ const h=harness(link,deliveryFixture());
+ let report=(await h.request('delivery')).value;
+ const id=hint=>report.deposits.find(t=>t.hint===hint).id;
+ const post=async(hint,choice)=>{const r=await h.request('delivery',{id:id(hint),choice,revision:report.revision});assert.equal(r.code,200);report=r.value;};
+ const group=key=>report.totals.find(t=>t.key===key);
+ const old=report.revision;
+ await post('Uber','Uber');
+ assert.equal((await h.request('delivery',{id:id('Uber'),choice:'Spark',revision:old})).code,409);
+ await post('Roadie','Roadie');
+ assert.equal(group('2026-11-22').cents,1234);
+ assert.equal(group('2026-11-29').cents,17345);
+ assert.equal(group('2026-11').cents,18579);
+ assert.deepEqual(group('all').byPlatform,{Uber:1234,Roadie:17345});
+ await post('Uber','Spark');
+ assert.equal(group('all').count,2);
+ assert.equal(group('all').byPlatform.Spark,1234);
+ await post('Uber','excluded');
+ assert.equal(group('all').cents,17345);
+ assert.equal(h.read().transactions.find(t=>t.providerId==='uber').userCategory,null);
+ await post('Uber','review');
+ assert.equal(report.deposits.find(t=>t.hint==='Uber').state,'review');
+ for(const [key,choice] of [['pending','Uber'],['debit','Uber'],['excludedAccount','Shipt'],['tiny','Unknown']]){
+  const row=h.read().transactions.find(t=>t.providerId===key);
+  assert.equal((await h.request('delivery',{id:row.id,choice,revision:report.revision})).code,400);
+ }
+});
+test('delivery follows Plaid edits, repeated imports, and removals and preserves existing manual categories',async()=>{
+ const d=deliveryFixture();
+ const t=d.transactions.find(t=>t.providerId==='uber');
+ t.userKind='income';t.userCategory='Delivery income';
+ const h=harness(link,d);
+ assert.equal((await h.request('delivery')).value.totals.find(g=>g.key==='all').byPlatform.Unassigned,1234);
+ await h.request('delivery',{id:t.id,choice:'Uber',revision:d.revision});
+ const accounts=[{...account,mask:'3829'},billsChecking];
+ let next=h.read();
+ for(let i=0;i<2;i++)next=ledger.applySync(next,connection,update([],[tx('uber',-16)]),accounts,'2026-12-04T13:00:00Z');
+ const result=(await harness(link,next).request('delivery')).value;
+ assert.deepEqual(result.totals.find(g=>g.key==='all').byPlatform,{Uber:1600});
+ next=ledger.applySync(next,connection,update([],[],[{transaction_id:'uber'}]),accounts,'2026-12-04T13:01:00Z');
+ assert.deepEqual((await harness(link,next).request('delivery')).value.totals,[]);
+});
+test('delivery review handles a pending replacement, restores a transfer on undo and stays excluded after sync',async()=>{
+ const accounts=[{...account,mask:'3829'},billsChecking];
+ const posted=tx('paid',-24,{pending_transaction_id:'pending',personal_finance_category:{primary:'TRANSFER_IN'}});
+ const d=ledger.applySync(deliveryFixture(),connection,update([posted],[],[{transaction_id:'pending'}]),accounts,'2026-12-04T13:00:00Z');
+ const t=d.transactions.find(t=>t.providerId==='paid');
+ t.userKind='transfer';t.userCategory='Loan Payments';
+ const h=harness(link,d);
+ const set=choice=>h.request('delivery',{id:t.id,choice,revision:h.read().revision});
+ assert.equal((await set('Shipt')).value.totals.find(x=>x.key==='all').cents,2400);
+ assert.equal((await set('excluded')).value.totals.length,0);
+ const next=ledger.applySync(h.read(),connection,update([],[posted]),accounts,'2026-12-04T14:00:00Z');
+ const previous=next.transactions.find(row=>row.id===t.id);
+ assert.equal(previous.userCategory,'Loan Payments');
+ assert.equal(previous.userKind,'transfer');
+ const report=(await harness(link,next).request('delivery')).value;
+ assert.equal(report.deposits.filter(row=>row.cents===2400).length,1);
+ assert.equal(report.deposits.find(row=>row.id===t.id).state,'excluded');
+});

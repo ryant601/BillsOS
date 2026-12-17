@@ -140,6 +140,9 @@ struct SpendingView: View {
         } }
         .refreshable { await sync() }
         .task(id:owner) { await resumeConnection() }
+        .onChange(of:store.bankLinkRevision) { _, _ in
+            if !busy { Task { await reload() } }
+        }
         .onChange(of:phase) { _, next in if next == .active { Task { await resumeConnection() } } }
         .onChange(of:store.spendingSyncInProgress) { _, syncing in
             if !syncing { Task { await resumeConnection() } }

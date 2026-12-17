@@ -5,6 +5,7 @@ struct ReportCategory: Identifiable { let name: String; let amount: Double; var 
 struct ForecastReportsView: View {
     @EnvironmentObject private var store: BillsStore
     @Environment(\.scenePhase) private var phase
+    @State private var deliveryRefresh = 0
     @State private var report: JSONValue = .null
     @State private var from = ""
     @State private var through = ""
@@ -28,7 +29,11 @@ struct ForecastReportsView: View {
             AppBackground()
             ScrollView {
                 VStack(alignment:.leading,spacing:20) {
-                    Text("Your saved cash-flow plan, not bank-posted spending.").font(.subheadline).foregroundStyle(.secondary)
+                    if store.signedIn && !store.demo && store.snapshot?.viewOnly == false {
+                        DeliveryIncomeCard(refreshID:deliveryRefresh)
+                    }
+                    Text("Cash-flow forecast").font(.sparedayHeading(.title2))
+                    Text("Based on your saved plan.").font(.subheadline).foregroundStyle(.secondary)
                     if loading { ProgressView("Loading forecast reports…") }
                     if let error { Text(error).foregroundStyle(Theme.coral); Button("Try again") { Task { await load() } } }
                     if !months.isEmpty {
@@ -42,7 +47,7 @@ struct ForecastReportsView: View {
                         }
                     } else if !loading && error == nil { Text(store.demo ? "Sign in to see reports for your saved plan." : "No forecast months available.") }
                 }.padding(20)
-            }.refreshable { await load() }
+            }.refreshable { deliveryRefresh += 1; await load() }
         }.navigationTitle("Reports").task { await load() }.onChange(of:phase) { _, next in if next == .active { Task { await load() } } }
     }
     private var rangePicker: some View {
@@ -166,4 +171,216 @@ struct ReportMonthItemsView: View {
             }
         }.navigationTitle(Dates.monthLabel(month["key"].text)).billsTitleStyle()
     }
+}
+
+private struct DeliveryIncomeCard: View {
+    @EnvironmentObject private var store: BillsStore
+    @Environment(\.theme) private var theme
+    @Environment(\.scenePhase) private var phase
+    let refreshID: Int
+    @State private var data: JSONValue = .null
+    @State private var period = "week"
+    @State private var chosen = ""
+    @State private var showing = false
+    @State private var filter = "review"
+    @State private var search = ""
+    @State private var saving = false
+    @State private var error: String?
+    @State private var generation = 0
+
+    private var owner: Bool { store.signedIn && !store.demo && store.snapshot?.viewOnly == false }
+    private var current: String {
+        if period == "all" { return "all" }
+        return period == "week" ? WeekWindow().start : String(Dates.today.prefix(7))
+    }
+    private var key: String { chosen.isEmpty ? current : chosen }
+    private var periods: [String] {
+        var keys = Set(data["deposits"].list.map { $0[period].text })
+        keys.insert(current)
+        return keys.sorted(by:>)
+    }
+    private var selected: [JSONValue] {
+        data["deposits"].list.filter { period == "all" || $0[period].text == key }
+    }
+    private var summary: JSONValue { data["totals"].list.first { $0["key"].text == key } ?? .null }
+    private var platforms: [String] { data["platforms"].list.map { $0.text } }
+    private var breakdown: [String] {
+        let amounts = summary["byPlatform"]
+        return (platforms + ["Unassigned"]).filter { amounts[$0].number > 0 }
+            .sorted { amounts[$0].number > amounts[$1].number }
+    }
+    private func needsReview(_ row: JSONValue) -> Bool {
+        row["state"].text == "review" || (row["state"].text == "confirmed" && row["platform"].text.isEmpty)
+    }
+    private func label(_ value: String) -> String {
+        if value == "all" { return "All imported dates" }
+        if period == "month" { return Dates.monthLabel(value) }
+        return "Week of " + SpendingFunding.postedDate(value)
+    }
+
+    var body: some View {
+        Panel {
+            Label("Delivery income",systemImage:"car.fill").font(.sparedayHeading(.title3))
+            if data != .null {
+                range
+                SparedayValueRow {
+                    Text((summary["cents"].number/100).dollars)
+                        .font(.system(size:32,weight:.bold,design:.rounded)).monospacedDigit().foregroundStyle(theme.accent)
+                } value: {
+                    Text("\(Int(summary["count"].number)) confirmed").font(.subheadline).foregroundStyle(.secondary)
+                }
+                ForEach(breakdown,id:\.self) { name in
+                    let cents = summary["byPlatform"][name].number
+                    VStack(spacing:5) {
+                        MetricLine(label:name,value:cents/100)
+                        ProgressView(value:cents,total:max(1,summary["cents"].number)).tint(theme.accent)
+                            .accessibilityHidden(true)
+                    }
+                }
+                let count = selected.filter { needsReview($0) }.count
+                Button {
+                    filter = count > 0 ? "review" : "all"
+                    search = ""
+                    showing = true
+                } label: {
+                    Label(count > 0 ? "Review deposits (\(count))" : "View deposits",systemImage:"tray.full")
+                }.buttonStyle(.borderedProminent)
+                Text("Posted deposits of any amount. Only confirmed delivery income counts toward the total.")
+                    .font(.caption).foregroundStyle(.secondary)
+                ForEach(data["sources"].list.indices,id:\.self) { index in
+                    let source = data["sources"].list[index]
+                    let status = source["status"].text.replacingOccurrences(of:"_",with:" ")
+                    let stamp = Dates.timestamp(source["syncedAt"].text)?.formatted(date:.abbreviated,time:.shortened) ?? "No sync yet"
+                    Text("••••\(source["mask"].text) · \(status) · \(stamp)").font(.caption).foregroundStyle(.secondary)
+                }
+            } else if error == nil { ProgressView("Loading deposits…") }
+            if let error {
+                Text(error).font(.footnote).foregroundStyle(Theme.coral)
+                Button("Retry") { Task { await load() } }
+            }
+        }
+        .task(id:"\(refreshID)-\(store.depositRevision)-\(store.bankLinkRevision)") { await load() }
+        .onChange(of:phase) { _, next in if next == .active { Task { await load() } } }
+        .sheet(isPresented:$showing) { log.billsSheetSize() }
+    }
+
+    private var range: some View {
+        VStack(alignment:.leading,spacing:8) {
+            Picker("Delivery period",selection:$period) {
+                Text("Week").tag("week")
+                Text("Month").tag("month")
+                Text("All time").tag("all")
+            }.pickerStyle(.segmented).labelsHidden()
+                .onChange(of:period) { _, _ in chosen = "" }
+            if period != "all" {
+                Menu {
+                    ForEach(periods,id:\.self) { date in
+                        Button(label(date)) { chosen = date == current ? "" : date }
+                    }
+                } label: {
+                    Label(label(key),systemImage:"calendar")
+                }
+            }
+        }
+    }
+
+    private var matches: [JSONValue] {
+        selected.filter { row in
+            let matchesFilter = filter == "all" || (filter == "review" ? needsReview(row) : row["state"].text == filter)
+            let terms = ["merchant","description","mask","platform","hint","date"].map { row[$0].text }.joined(separator:" ")
+            return matchesFilter && (search.isEmpty || terms.localizedCaseInsensitiveContains(search))
+        }
+    }
+    private var log: some View {
+        let rows = matches
+        return NavigationStack {
+            List {
+                Section {
+                    range
+                    Picker("Show",selection:$filter) {
+                        Text("Review").tag("review")
+                        Text("Confirmed").tag("confirmed")
+                        Text("All").tag("all")
+                    }.pickerStyle(.segmented).labelsHidden()
+                    Text("Choose a platform to mark a deposit as Delivery income. Use All to revisit excluded deposits.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    if let error { Text(error).foregroundStyle(Theme.coral) }
+                    if saving { ProgressView("Saving…") }
+                }
+                if rows.isEmpty { Text("No matching deposits.").foregroundStyle(.secondary) }
+                ForEach(rows,id:\.deliveryRowID) { row in
+                    depositRow(row)
+                }
+            }
+            .navigationTitle("Delivery deposits")
+            .searchable(text:$search,prompt:"Merchant, platform or account")
+            .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { showing = false }.disabled(saving) } }
+        }.interactiveDismissDisabled(saving)
+    }
+
+    private func depositRow(_ row:JSONValue) -> some View {
+        let state = row["state"].text
+        let platform = row["platform"].text
+        let hint = row["hint"].text
+        let title = !platform.isEmpty ? platform : state == "excluded" ? "Excluded" : state == "confirmed" ? "Assign platform" : "Classify"
+        return VStack(alignment:.leading,spacing:6) {
+            SparedayValueRow {
+                Text(row["merchant"].text).font(.body.weight(.medium))
+            } value: {
+                Text("+" + (row["cents"].number/100).dollars).monospacedDigit().foregroundStyle(Theme.positive)
+            }
+            if !row["description"].text.isEmpty && row["description"].text != row["merchant"].text {
+                Text(row["description"].text).font(.caption).foregroundStyle(.secondary)
+            }
+            Text("\(row["date"].text) · ••••\(row["mask"].text)").font(.caption).foregroundStyle(.secondary)
+            if !hint.isEmpty && platform.isEmpty && state != "excluded" {
+                Text("Suggested · " + hint).font(.caption).foregroundStyle(.secondary)
+            }
+            Menu {
+                ForEach(platforms,id:\.self) { name in
+                    Button(name) { Task { await classify(row,name) } }
+                }
+                Divider()
+                if state != "review" { Button("Return to review") { Task { await classify(row,"review") } } }
+                if state != "excluded" { Button("Not delivery income") { Task { await classify(row,"excluded") } } }
+            } label: { Label(title,systemImage:"tag") }.disabled(saving)
+        }.padding(.vertical,5)
+    }
+
+    @MainActor private func load() async {
+        guard owner, !saving else { return }
+        generation += 1
+        let ticket = generation
+        do {
+            let fresh = try await store.json("api/bank/delivery")
+            guard owner, ticket == generation else { return }
+            data = fresh
+            error = nil
+        } catch {
+            if ticket == generation && !Task.isCancelled { self.error = error.localizedDescription }
+        }
+    }
+
+    @MainActor private func classify(_ row:JSONValue,_ choice:String) async {
+        guard owner, !saving else { return }
+        generation += 1
+        saving = true
+        defer { saving = false }
+        do {
+            let fresh = try await store.json("api/bank/delivery",body:[
+                "id":row["id"].text,"choice":choice,"revision":data["revision"].number
+            ])
+            guard owner else { return }
+            data = fresh
+            error = nil
+            store.bankLinkRevision += 1
+        } catch {
+            if let fresh = try? await store.json("api/bank/delivery"), owner { data = fresh }
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+private extension JSONValue {
+    var deliveryRowID: String { self["id"].text }
 }

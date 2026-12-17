@@ -306,6 +306,74 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
   const spending=view.accounts.find(a=>a.authorized && a.id===view.selectedAccountId && a.mask!=='6189');
   return {view,spending,bills:bills.length===1?bills[0]:null};
  }
+ // A projection of the encrypted ledger: sync retries, corrections and removals
+ // follow the same transaction IDs as Spending. No second copy of deposits.
+ const platforms=['Uber','Roadie','Shipt','Spark','Instacart','DoorDash','Grubhub','Amazon Flex','Other'];
+ function deliveryReport(data){
+  const view=present(data,{period:'cycle'});
+  const sources=[], deposits=[], totals=new Map();
+  for(const mask of ['3829','6189']){
+   const matches=view.accounts.filter(a=>a.authorized && a.mask===mask);
+   const account=matches.length===1?matches[0]:null;
+   const c=account && view.connections.find(c=>c.id===account.connectionId);
+   sources.push({mask,status:c?.status||(matches.length?'ambiguous':'unavailable'),syncedAt:c?.lastSyncedAt||null});
+   if(!account || !c || c.status==='disconnected')continue;
+   for(const t of data.transactions){
+    if(t.accountId!==account.id || t.connectionId!==c.id || t.pending || t.active===false || t.amountCents>=0 || t.date>view.today)continue;
+    const label=String(t.userCategory||'').trim().toLowerCase();
+    const existing=label==='delivery income' && ledger.transactionKind(t)==='income';
+    const platform=existing && platforms.includes(t.deliveryPlatform)?t.deliveryPlatform:null;
+    const state=existing?'confirmed':t.deliveryIgnored?'excluded':'review';
+    const merchant=t.merchant||t.description||'Deposit';
+    const memo=merchant+' '+(t.description||'');
+    const hint=platforms.slice(0,-1).find(p=>new RegExp('\\b'+p.replace(' ','\\s*')+'\\b','i').test(memo))||null;
+    const cents=-t.amountCents;
+    const day=new Date(t.date+'T12:00:00Z');
+    day.setUTCDate(day.getUTCDate()-day.getUTCDay());
+    const week=day.toISOString().slice(0,10),month=t.date.slice(0,7);
+    deposits.push({id:t.id,mask,date:t.date,month,week,merchant,description:t.description,cents,state,platform,hint});
+    if(!existing)continue;
+    for(const key of ['all',month,week]){
+     const group=totals.get(key)||{key,cents:0,count:0,byPlatform:{}};
+     const name=platform||'Unassigned';
+     group.cents+=cents;
+     group.count++;
+     group.byPlatform[name]=(group.byPlatform[name]||0)+cents;
+     totals.set(key,group);
+    }
+   }
+  }
+  deposits.sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id));
+  return {revision:data.revision,today:view.today,platforms,sources,deposits,totals:[...totals.values()]};
+ }
+ route('get','delivery',()=>deliveryReport(read()));
+ route('post','delivery',req=>{
+  const data=current(req.body);
+  const {id,choice}=req.body;
+  if(![...platforms,'review','excluded'].includes(choice))throw new BankError('INVALID_INPUT','Choose a delivery platform.');
+  const deposit=deliveryReport(data).deposits.find(row=>row.id===id);
+  if(!deposit)throw new BankError('NOT_FOUND','This posted deposit is no longer available.');
+  const t=data.transactions.find(row=>row.id===id);
+  if(platforms.includes(choice)){
+   if(!t.deliveryPlatform && deposit.state!=='confirmed'){
+    t.beforeDelivery={kind:t.userKind||null,category:t.userCategory||null};
+   }
+   t.deliveryPlatform=choice;
+   t.userKind='income';
+   t.userCategory='Delivery income';
+   delete t.deliveryIgnored;
+  }else{
+   if(deposit.state==='confirmed'){
+    t.userKind=t.beforeDelivery?.kind||null;
+    t.userCategory=t.beforeDelivery?.category||null;
+   }
+   delete t.deliveryPlatform;
+   delete t.beforeDelivery;
+   t.deliveryIgnored=choice==='excluded';
+  }
+  save(data);
+  return deliveryReport(data);
+ });
  route('get','today',()=>{
   const data=read(), {view,spending,bills}=todayAccounts(data);
   const accounts=[], posted=[];
@@ -351,7 +419,11 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
   await syncConnection(data, connection);
   return { changed: true };
  });
- route('post','transaction',req=>{const data=current(req.body),t=data.transactions.find(t=>t.id===req.body.id);if(!t)throw new BankError('NOT_FOUND','Choose a spending transaction.');const category=String(req.body.category||'').trim(),kind=req.body.kind;if(category.length>80||!['expense','transfer','income','credit'].includes(kind)||(kind==='expense'&&t.amountCents<0)||(kind==='credit'&&t.amountCents>0)||(kind==='income'&&t.amountCents>=0))throw new BankError('INVALID_INPUT','Choose a valid category and transaction kind.');t.userCategory=category||null;t.userKind=kind;save(data);return present(data,req.body);});
+ route('post','transaction',req=>{const data=current(req.body),t=data.transactions.find(t=>t.id===req.body.id);if(!t)throw new BankError('NOT_FOUND','Choose a spending transaction.');const category=String(req.body.category||'').trim(),kind=req.body.kind;if(category.length>80||!['expense','transfer','income','credit'].includes(kind)||(kind==='expense'&&t.amountCents<0)||(kind==='credit'&&t.amountCents>0)||(kind==='income'&&t.amountCents>=0))throw new BankError('INVALID_INPUT','Choose a valid category and transaction kind.');if(kind!=='income' || category.toLowerCase()!=='delivery income'){
+   delete t.deliveryPlatform;
+   delete t.beforeDelivery;
+  }else delete t.deliveryIgnored;
+  t.userCategory=category||null;t.userKind=kind;save(data);return present(data,req.body);});
  route('post','disconnect',async req=>{requireConfig();const data=current(req.body),c=ownedConnection(data,req.body.connectionId);await call('/item/remove',{access_token:c.accessToken});delete c.accessToken;c.disconnected=true;c.status='disconnected';data.accounts=data.accounts.map(a=>a.connectionId===c.id?{...a,authorized:false}:a);data.sessions=data.sessions.filter(s=>s.connectionId!==c.id);save(data);return present(data);});
 }
 module.exports={register,configuration,client,collectSync,BankError};

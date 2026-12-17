@@ -170,7 +170,7 @@ struct WorkspaceView: View {
             TodayHome().tabItem { Label(tabTitle("Today", matching:"Manage"),systemImage:"sun.max.fill").accessibilityLabel("Today") }.tag(AppTab.thisWeek)
             PaymentCalendarView().tabItem { Label("Bills Calendar",systemImage:"calendar") }.tag(AppTab.calendar)
             NavigationStack { SpendingView() }.tabItem { Label("Spending",systemImage:"cart.fill") }.tag(AppTab.spending)
-            DebtWorkspaceView().tabItem { Label(tabTitle("Debt", matching: "Bills Calendar"), systemImage: "creditcard").accessibilityLabel("Debt") }.tag(AppTab.debt)
+            NavigationStack { ForecastReportsView() }.tabItem { Label(tabTitle("Reports", matching: "Bills Calendar"), systemImage: "chart.bar.xaxis").accessibilityLabel("Reports") }.tag(AppTab.reports)
             NavigationStack { ControlCenterView() }.tabItem { Label(tabTitle("Manage", matching: "Today"), systemImage: "slider.horizontal.3").accessibilityLabel("Manage") }.tag(AppTab.manage)
         }
     }

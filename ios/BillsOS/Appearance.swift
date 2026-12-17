@@ -212,7 +212,30 @@ extension Font {
     }
 }
 
+#if os(macOS)
+extension Notification.Name {
+    static let sparedayAppearanceChanged = Notification.Name("Spareday.effectiveAppearanceChanged")
+}
+#endif
+
 struct AppAppearanceStyle: ViewModifier {
+    #if os(macOS)
+    @State private var systemScheme: ColorScheme = .light
+
+    @MainActor private func readAppearance() {
+        systemScheme = NSApp.effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua ? .dark : .light
+    }
+
+    @MainActor private func applyAppearance(_ mode: AppAppearance) {
+        // Restore AppKit's automatic tracking when leaving an explicit override.
+        switch mode {
+        case .system: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named:.aqua)
+        case .dark: NSApp.appearance = NSAppearance(named:.darkAqua)
+        }
+        readAppearance()
+    }
+    #endif
     @AppStorage(AppAppearance.storageKey) private var appearance = AppAppearance.system
     @AppStorage(AppPalette.storageKey) private var palette = AppPalette.midnight
 
@@ -225,7 +248,14 @@ struct AppAppearanceStyle: ViewModifier {
             #endif
             .environment(\.theme, theme)
             .tint(theme.accent)
+            #if os(macOS)
+            .environment(\.colorScheme, appearance.colorScheme ?? systemScheme)
+            .onChange(of:appearance,initial:true) { _, mode in applyAppearance(mode) }
+            .onReceive(NotificationCenter.default.publisher(for:.sparedayAppearanceChanged)) { _ in readAppearance() }
+            .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in readAppearance() }
+            #else
             .preferredColorScheme(appearance.colorScheme)
+            #endif
     }
 }
 

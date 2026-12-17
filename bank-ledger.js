@@ -17,7 +17,15 @@ function normalizeTransaction(row,connection){
 }
 function applySync(data,connection,update,accounts,now){
  const known=new Set(accounts.filter(a=>a.type==='depository'&&a.subtype==='checking'&&a.balances?.iso_currency_code==='USD').map(a=>a.account_id));
- const next=structuredClone(data),incoming=new Map([...update.added,...update.modified].filter(r=>known.has(r.account_id)).map(r=>{const t=normalizeTransaction(r,connection),pending=data.transactions.find(p=>p.connectionId===connection.id&&p.accountId===t.accountId&&p.providerId===t.pendingProviderId);return [t.id,{...(pending?{userCategory:pending.userCategory,userKind:pending.userKind}:{}),...t}];}));
+ // Carry pending classifications only on first import. Later corrections
+ // must retain edits made against the posted transaction itself.
+ const existing=new Set(data.transactions.filter(t=>t.connectionId===connection.id).map(t=>t.id));
+ const next=structuredClone(data),incoming=new Map([...update.added,...update.modified].filter(r=>known.has(r.account_id)).map(r=>{
+  const t=normalizeTransaction(r,connection);
+  const pending=t.pendingProviderId && !existing.has(t.id) && data.transactions.find(p=>
+   p.connectionId===connection.id && p.accountId===t.accountId && p.providerId===t.pendingProviderId);
+  return [t.id,{...(pending?{userCategory:pending.userCategory,userKind:pending.userKind}:{}),...t}];
+ }));
  const removed=new Set(update.removed.map(r=>r.transaction_id));for(const t of incoming.values())if(!t.pending&&t.pendingProviderId)removed.add(t.pendingProviderId);for(const t of incoming.values())if(removed.has(t.providerId))t.active=false;
  next.transactions=next.transactions.map(t=>{if(t.connectionId!==connection.id)return t;if(incoming.has(t.id)){const value={...t,...incoming.get(t.id)};incoming.delete(t.id);return value;}return removed.has(t.providerId)?{...t,active:false}:t;});next.transactions.push(...incoming.values());
  // Keep accounts and history when consent is narrowed, but exclude them from active totals.

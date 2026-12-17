@@ -1,6 +1,6 @@
 import Foundation
 
-enum AppTab: Int, CaseIterable { case thisWeek = 0, calendar = 1, spending = 4, debt = 3, manage = 2 }
+enum AppTab: Int, CaseIterable { case thisWeek = 0, calendar = 1, spending = 4, reports = 3, manage = 2 }
 
 struct Payment: Codable, Identifiable {
     let id: String
