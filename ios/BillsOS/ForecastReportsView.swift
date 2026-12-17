@@ -257,6 +257,12 @@ private struct DeliveryIncomeCard: View {
                 } value: {
                     Text("\(Int(summary["count"].number)) confirmed").font(.subheadline).foregroundStyle(.secondary)
                 }
+                let pending = summary["pendingCents"].number
+                if pending > 0 {
+                    let posted = summary["cents"].number - pending
+                    Label("\((posted/100).dollars) posted · \((pending/100).dollars) pending",systemImage:"clock")
+                        .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+                }
                 if period == "month" { monthlyGoal }
                 if !breakdown.isEmpty { Text("By platform").font(.headline) }
                 ForEach(breakdown,id:\.self) { name in
@@ -275,7 +281,7 @@ private struct DeliveryIncomeCard: View {
                 } label: {
                     Label(count > 0 ? "Review deposits (\(count))" : "View deposits",systemImage:"tray.full")
                 }.buttonStyle(.borderedProminent)
-                Text("Only confirmed delivery income counts. Payroll and account transfers are filtered from review.")
+                Text("Totals and goals include confirmed payouts, even while pending. Pending amounts can change.")
                     .font(.caption).foregroundStyle(.secondary)
                 ForEach(data["sources"].list.indices,id:\.self) { index in
                     let source = data["sources"].list[index]
@@ -291,6 +297,9 @@ private struct DeliveryIncomeCard: View {
         }
         .task(id:"\(refreshID)-\(store.depositRevision)-\(store.bankLinkRevision)") { await load() }
         .onChange(of:phase) { _, next in if next == .active { Task { await load() } } }
+        .onChange(of:store.spendingSyncInProgress) { _, syncing in
+            if !syncing { Task { await load() } }
+        }
         .sheet(isPresented:$editingGoal) { goalEditor }
         .sheet(isPresented:$showing) { log.billsSheetSize() }
     }
@@ -487,7 +496,10 @@ private struct DeliveryIncomeCard: View {
             if !row["description"].text.isEmpty && row["description"].text != row["merchant"].text {
                 Text(row["description"].text).font(.caption).foregroundStyle(.secondary)
             }
-            Text("\(row["date"].text) · ••••\(row["mask"].text)").font(.caption).foregroundStyle(.secondary)
+            let pending = row["pending"].flag
+            Label((pending ? "Pending" : "Posted") + " · " + row["date"].text + " · ••••" + row["mask"].text,
+                  systemImage: pending ? "clock" : "checkmark.circle")
+                .font(.caption).foregroundStyle(pending ? theme.accent : Color.secondary)
             if state == "excluded" {
                 Text(row["skipReason"].text.isEmpty ? "Manually excluded" : row["skipReason"].text)
                     .font(.caption).foregroundStyle(.secondary)

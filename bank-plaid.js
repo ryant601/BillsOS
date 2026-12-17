@@ -348,7 +348,7 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
    sources.push({mask,status:c?.status||(matches.length?'ambiguous':'unavailable'),syncedAt:c?.lastSyncedAt||null});
    if(!account || !c || c.status==='disconnected')continue;
    for(const t of data.transactions){
-    if(t.accountId!==account.id || t.connectionId!==c.id || t.pending || t.active===false || t.amountCents>=0 || t.date>view.today)continue;
+    if(t.accountId!==account.id || t.connectionId!==c.id || t.active===false || t.amountCents>=0 || t.date>view.today)continue;
     const label=String(t.userCategory||'').trim().toLowerCase();
     const existing=label==='delivery income' && ledger.transactionKind(t)==='income';
     const platform=existing && platforms.includes(t.deliveryPlatform)?t.deliveryPlatform:null;
@@ -361,12 +361,13 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
     const day=new Date(t.date+'T12:00:00Z');
     day.setUTCDate(day.getUTCDate()-day.getUTCDay());
     const week=day.toISOString().slice(0,10),month=t.date.slice(0,7);
-    deposits.push({id:t.id,mask,date:t.date,month,week,merchant,description:t.description,cents,state,platform,hint,skipReason});
+    deposits.push({id:t.id,mask,pending:t.pending===true,date:t.date,month,week,merchant,description:t.description,cents,state,platform,hint,skipReason});
     if(!existing)continue;
     for(const key of ['all',month,week]){
-     const group=totals.get(key)||{key,cents:0,count:0,byPlatform:{}};
+     const group=totals.get(key)||{key,cents:0,pendingCents:0,count:0,byPlatform:{}};
      const name=platform||'Unassigned';
      group.cents+=cents;
+     if(t.pending)group.pendingCents+=cents;
      group.count++;
      group.byPlatform[name]=(group.byPlatform[name]||0)+cents;
      totals.set(key,group);
@@ -404,7 +405,7 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
   const {id,choice}=req.body;
   if(![...platforms,'review','excluded'].includes(choice))throw new BankError('INVALID_INPUT','Choose a delivery platform.');
   const deposit=deliveryReport(data).deposits.find(row=>row.id===id);
-  if(!deposit)throw new BankError('NOT_FOUND','This posted deposit is no longer available.');
+  if(!deposit)throw new BankError('NOT_FOUND','This deposit changed. Check the refreshed list.');
   const t=data.transactions.find(row=>row.id===id);
   delete t.deliveryReview;
   if(platforms.includes(choice)){
@@ -473,7 +474,18 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
   await syncConnection(data, connection);
   return { changed: true };
  });
- route('post','transaction',req=>{const data=current(req.body),t=data.transactions.find(t=>t.id===req.body.id);if(!t)throw new BankError('NOT_FOUND','Choose a spending transaction.');const category=String(req.body.category||'').trim(),kind=req.body.kind;if(category.length>80||!['expense','transfer','income','credit'].includes(kind)||(kind==='expense'&&t.amountCents<0)||(kind==='credit'&&t.amountCents>0)||(kind==='income'&&t.amountCents>=0))throw new BankError('INVALID_INPUT','Choose a valid category and transaction kind.');if(kind!=='income' || category.toLowerCase()!=='delivery income'){
+ route('post','transaction',req=>{const data=current(req.body),t=data.transactions.find(t=>t.id===req.body.id);if(!t)throw new BankError('NOT_FOUND','Choose a spending transaction.');
+  if(Object.hasOwn(req.body,'hiddenFromCategories')){
+   const hidden=req.body.hiddenFromCategories;
+   if(typeof hidden!=='boolean'||t.active===false)throw new BankError('INVALID_INPUT','Choose an active transaction and visibility.');
+   t.hiddenFromCategories=hidden;
+   // A visibility-only edit must not pin a bank-assigned category or kind.
+   if(!Object.hasOwn(req.body,'category')&&!Object.hasOwn(req.body,'kind')){
+    save(data);
+    return present(data,req.body);
+   }
+  }
+  const category=String(req.body.category||'').trim(),kind=req.body.kind;if(category.length>80||!['expense','transfer','income','credit'].includes(kind)||(kind==='expense'&&t.amountCents<0)||(kind==='credit'&&t.amountCents>0)||(kind==='income'&&t.amountCents>=0))throw new BankError('INVALID_INPUT','Choose a valid category and transaction kind.');if(kind!=='income' || category.toLowerCase()!=='delivery income'){
    delete t.deliveryPlatform;
    delete t.beforeDelivery;
   }else delete t.deliveryIgnored;

@@ -121,7 +121,7 @@ struct SpendingView: View {
                                 balanceCard
                                 summaryCard
                                 if data["transactionCount"].number > 0 {
-                                    if !data["netCategories"].list.isEmpty { categoriesCard }
+                                    if !data["netCategories"].list.isEmpty || data["hiddenCategoryCount"].number > 0 { categoriesCard }
                                     if !data["insights"]["daily"].list.isEmpty { dailyCard }
                                     if !data["merchants"].list.isEmpty { merchantsCard }
                                     recentCard
@@ -162,7 +162,7 @@ struct SpendingView: View {
     private func macDashboard(width: CGFloat) -> some View {
         let column = GridItem(.flexible(minimum: 0), spacing: dashboardSpacing, alignment: .topLeading)
         let hasActivity = data["transactionCount"].number > 0
-        let hasCategories = !data["netCategories"].list.isEmpty
+        let hasCategories = !data["netCategories"].list.isEmpty || data["hiddenCategoryCount"].number > 0
         let hasMerchants = !data["merchants"].list.isEmpty
 
         return VStack(alignment: .leading, spacing: dashboardSpacing) {
@@ -400,6 +400,14 @@ struct SpendingView: View {
             }
             ForEach(Array(groups.prefix(showCategories ? groups.count : 4).enumerated()),id:\.offset) { i,c in
                 netCategoryRow(c,index:i,total:total)
+            }
+            let hidden = Int(data["hiddenCategoryCount"].number)
+            if hidden > 0 {
+                Button {
+                    showActivity(SpendingDrill(title:"Hidden from Where it went",filter:"hidden"))
+                } label: {
+                    Label("View hidden transactions (\(hidden))",systemImage:"eye.slash")
+                }.font(.footnote)
             }
             if groups.count > 4 {
                 Button(showCategories ? "Show fewer categories" : "See all categories") {
@@ -643,6 +651,9 @@ private struct SpendingTransactionRow: View {
                 VStack(alignment: .leading, spacing: SparedayLayout.tight) {
                     Text(value["merchant"].text).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
                     Text(Dates.label(value["date"].text)+" · "+value["category"].text.capitalized+status).font(.caption).foregroundStyle(.secondary)
+                    if value["hiddenFromCategories"].flag {
+                        Label("Hidden from Where it went",systemImage:"eye.slash").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             } value: {
                 Text(sign+(abs(amount)/100).dollars).font(.subheadline.weight(.semibold)).monospacedDigit()
@@ -864,6 +875,7 @@ private struct SpendingActivityView: View {
             Text("Income").tag("income")
             Text("Transfers").tag("transfers")
             Text("Credits & refunds").tag("credits")
+            Text("Hidden from Where it went").tag("hidden")
         }.pickerStyle(.menu)
     }
     @MainActor private func load() async {
@@ -888,11 +900,13 @@ struct SpendingTransactionEditor: View {
         var choice: CategoryChoice
         var customName = ""
         var kind: String
+        var hiddenFromCategories: Bool
 
         init(value: JSONValue) {
             let category = value["category"].text
             choice = value["categoryIsManual"] == .bool(false) || category.isEmpty ? .automatic : .named(category)
             kind = value["kind"].text
+            hiddenFromCategories = value["hiddenFromCategories"].flag
         }
 
         var category: String {
@@ -1041,10 +1055,15 @@ struct SpendingTransactionEditor: View {
                     if amount <= 0 { Text("Credit / refund").tag("credit") }
                 }.pickerStyle(.menu)
             }
+            Section {
+                Toggle("Hide from Where it went",isOn:$draft.hiddenFromCategories)
+            } footer: {
+                Text("Only this transaction is excluded from the category breakdown. It stays in activity and spending totals.")
+            }
         }
         .onChange(of:savedDraft) { previous, current in
             // Refresh the form after saving, without replacing an unrelated draft mid-edit.
-            if draft == previous || (draft.category == current.category && draft.kind == current.kind) { draft = current }
+            if draft == previous || (draft.category == current.category && draft.kind == current.kind && draft.hiddenFromCategories == current.hiddenFromCategories) { draft = current }
         }
     }
 
@@ -1084,10 +1103,16 @@ struct SpendingTransactionEditor: View {
     }
 
     @MainActor private func save() async throws {
-        let next = try await store.json("api/bank/transaction",body:[
-            "id":value["id"].text,"revision":data["revision"].number,"category":draft.category,
-            "kind":draft.kind,"accountId":data["selectedAccountId"].text,"start":start,"end":end
-        ])
+        var body: [String:Any] = [
+            "id":value["id"].text,"revision":data["revision"].number,
+            "accountId":data["selectedAccountId"].text,"start":start,"end":end,
+            "hiddenFromCategories":draft.hiddenFromCategories
+        ]
+        if draft.choice != savedDraft.choice || draft.category != savedDraft.category || draft.kind != savedDraft.kind {
+            body["category"] = draft.category
+            body["kind"] = draft.kind
+        }
+        let next = try await store.json("api/bank/transaction",body:body)
         await onSave(next)
         if !inline { dismiss() }
     }
