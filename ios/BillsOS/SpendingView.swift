@@ -61,6 +61,127 @@ private struct BalanceStatus: View {
     return await PlatformBrowser.open(url)
 }
 
+private struct SpendingCategory: Identifiable {
+    let id: String
+    let name: String
+    let parent: String
+    init(_ row: JSONValue) {
+        id = row["key"].text
+        name = row["name"].text
+        parent = row["parent"].text
+    }
+}
+
+private func categoryLabel(_ key: String, in data: JSONValue) -> String {
+    data["categoryTree"].list.first {
+        $0["key"].text.caseInsensitiveCompare(key) == .orderedSame
+    }?["label"].text ?? key
+}
+
+private struct SpendingCategoryManager: View {
+    @EnvironmentObject private var store: BillsStore
+    @Environment(\.dismiss) private var dismiss
+    @State var catalog: JSONValue
+    @State private var editing = false
+    @State private var key = ""
+    @State private var name = ""
+    @State private var parent = ""
+    @State private var saving = false
+    @State private var error: String?
+
+    private var items: [SpendingCategory] { catalog["categoryTree"].list.map(SpendingCategory.init) }
+    private var roots: [SpendingCategory] { items.filter { $0.parent.isEmpty } }
+    private var hasChildren: Bool { !key.isEmpty && items.contains { $0.parent == key } }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if editing {
+                    Form {
+                        Section {
+                            TextField("Category name",text:$name).sparedayEntryField()
+                            if hasChildren {
+                                Text("Move the subcategories first to make this a subcategory.").foregroundStyle(.secondary)
+                            } else {
+                                Picker("Parent",selection:$parent) {
+                                    Text("None (top level)").tag("")
+                                    ForEach(roots.filter { $0.id != key }) { root in
+                                        Text(root.name).tag(root.id)
+                                    }
+                                }
+                            }
+                        } footer: {
+                            Text("Changes apply to your household’s past and future spending.")
+                        }
+                        if let error { Text(error).foregroundStyle(.red) }
+                        if saving { ProgressView("Saving category…") }
+                    }.formStyle(.grouped).disabled(saving)
+                } else {
+                    List {
+                        Button { edit(nil) } label: { Label("Add category",systemImage:"plus.circle") }
+                        ForEach(roots) { root in
+                            Section {
+                                row(root)
+                                ForEach(items.filter { $0.parent == root.id }) { child in
+                                    row(child).padding(.leading,24)
+                                }
+                                Button { edit(nil,under:root.id) } label: {
+                                    Label("Add subcategory",systemImage:"plus")
+                                }.padding(.leading,24).accessibilityLabel("Add subcategory under " + root.name)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle(editing ? (key.isEmpty ? "New category" : "Edit category") : "Categories")
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) {
+                    Button(editing ? "Cancel" : "Done") {
+                        if editing { editing = false } else { dismiss() }
+                    }.disabled(saving)
+                }
+                if editing {
+                    ToolbarItem(placement:.confirmationAction) {
+                        Button("Save") { Task { await save() } }
+                            .disabled(saving || name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            }
+        }.interactiveDismissDisabled(editing)
+    }
+
+    private func row(_ item: SpendingCategory) -> some View {
+        Button { edit(item) } label: {
+            HStack {
+                Label(item.name,systemImage:item.parent.isEmpty ? "folder" : "tag")
+                    .font(item.parent.isEmpty ? .headline : .body)
+                Spacer()
+                Image(systemName:"pencil").foregroundStyle(.secondary)
+            }.frame(minHeight:44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel("Edit " + categoryLabel(item.id,in:catalog))
+    }
+
+    private func edit(_ item: SpendingCategory?,under root: String = "") {
+        key = item?.id ?? ""
+        name = item?.name ?? ""
+        parent = item?.parent ?? root
+        error = nil
+        editing = true
+    }
+
+    @MainActor private func save() async {
+        guard !saving else { return }
+        saving = true
+        defer { saving = false }
+        do {
+            catalog = try await store.json("api/bank/category",body:[
+                "revision":catalog["revision"].number,"key":key,"name":name,"parent":parent
+            ])
+            editing = false
+        } catch { self.error = error.localizedDescription }
+    }
+}
+
 struct SpendingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.theme) private var theme
@@ -75,6 +196,7 @@ struct SpendingView: View {
     @State private var message: String?
     @State private var bankSettings = false
     @State private var showGuide = false
+    @State private var managingCategories = false
     @State private var showCategories = false
     @State private var selected: SourceSelection?
     @State private var disconnect: SourceSelection?
@@ -135,6 +257,9 @@ struct SpendingView: View {
         }
         .navigationTitle("Spending")
         .toolbar { ToolbarItemGroup(placement:.billsTrailing) {
+            if owner && !data["categoryTree"].list.isEmpty {
+                Button { managingCategories = true } label: { Label("Manage categories",systemImage:"tag") }
+            }
             Button { Task { await sync() } } label: { Label("Sync bank activity",systemImage:"arrow.clockwise") }.disabled(busy || store.spendingSyncInProgress || !owner || connection == .null || !account["authorized"].flag || !data["configured"].flag)
             Button { bankSettings = true } label: { Label("Accounts and spending settings",systemImage:"building.columns") }
         } }
@@ -146,6 +271,9 @@ struct SpendingView: View {
         .onChange(of:phase) { _, next in if next == .active { Task { await resumeConnection() } } }
         .onChange(of:store.spendingSyncInProgress) { _, syncing in
             if !syncing { Task { await resumeConnection() } }
+        }
+        .sheet(isPresented:$managingCategories,onDismiss:{ Task { await reload() } }) {
+            SpendingCategoryManager(catalog:data).billsSheetSize()
         }
         .sheet(isPresented:$bankSettings) { settingsSheet.billsSheetSize() }
         .sheet(isPresented:$showGuide) { guideSheet.billsSheetSize() }
@@ -353,10 +481,10 @@ struct SpendingView: View {
             ForEach(data["incomeCategories"].list.indices,id:\.self) { index in
                 let entry = data["incomeCategories"].list[index]
                 Button {
-                    showActivity(SpendingDrill(title:entry["name"].text,filter:"income",category:entry["name"].text))
+                    showActivity(SpendingDrill(title:categoryLabel(entry["name"].text,in:data),filter:"income",category:entry["name"].text))
                 } label: {
                     HStack {
-                        Text(entry["name"].text)
+                        Text(categoryLabel(entry["name"].text,in:data))
                         Spacer()
                         Text(dollars(entry["amountCents"]).dollars).monospacedDigit()
                         Image(systemName:"chevron.right").font(.caption)
@@ -427,13 +555,13 @@ struct SpendingView: View {
         let tint = net > 0 ? SpendingStyle.color(index) : Theme.positive
         let amount = (net < 0 ? "+" : "") + (abs(net)/100).dollars
         let share = net > 0 && total > 0 ? "\(Int((net/total*100).rounded()))% of net spending" : ""
-        return Button { showActivity(SpendingDrill(title:name.capitalized,filter:"posted",category:name)) } label: {
+        return Button { showActivity(SpendingDrill(title:categoryLabel(name,in:data),filter:"posted",category:name)) } label: {
             HStack(spacing:10) {
                 Image(systemName:SpendingStyle.icon(name)).frame(width:30,height:30)
                     .foregroundStyle(tint).background(tint.opacity(0.12),in:RoundedRectangle(cornerRadius:9))
                 SparedayValueRow {
                     VStack(alignment:.leading,spacing:3) {
-                        Text(name.capitalized).font(.subheadline.weight(.medium))
+                        Text(categoryLabel(name,in:data)).font(.subheadline.weight(.medium))
                         if c["inflowCents"].number > 0 {
                             Text("\(dollars(c["outflowCents"]).dollars) out · \(dollars(c["inflowCents"]).dollars) in")
                                 .font(.caption2).foregroundStyle(.secondary)
@@ -653,6 +781,7 @@ private struct SpendingTransactionRow: View {
     var body: some View {
         let amount = value["amountCents"].number
         let sign = amount < 0 ? "+" : showsActivityStatus ? "−" : ""
+        let label = value["categoryLabel"].text.isEmpty ? value["category"].text : value["categoryLabel"].text
         let status = value["pending"].flag ? " · Pending" : showsActivityStatus ? " · Posted" : ""
         HStack(alignment: .top, spacing: SparedayLayout.gap) {
             Image(systemName:value["kind"].text == "transfer" ? "arrow.left.arrow.right" : SpendingStyle.icon(value["category"].text)).font(.subheadline).foregroundStyle(Theme.positive).frame(width:34,height:34).background(Theme.positive.opacity(0.1),in:Circle())
@@ -660,7 +789,7 @@ private struct SpendingTransactionRow: View {
             SparedayValueRow {
                 VStack(alignment: .leading, spacing: SparedayLayout.tight) {
                     Text(value["merchant"].text).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
-                    Text(Dates.label(value["date"].text)+" · "+value["category"].text.capitalized+status).font(.caption).foregroundStyle(.secondary)
+                    Text(Dates.label(value["date"].text)+" · "+label+status).font(.caption).foregroundStyle(.secondary)
                     if value["hiddenFromCategories"].flag {
                         Label("Hidden from Where it went",systemImage:"eye.slash").font(.caption).foregroundStyle(.secondary)
                     }
@@ -946,6 +1075,10 @@ struct SpendingTransactionEditor: View {
     private var savedDraft: Draft { Draft(value:value) }
     private var amount: Double { value["amountCents"].number }
     private var categories: [String] {
+        let tree = data["categoryTree"].list
+        if !tree.isEmpty {
+            return tree.map { $0["key"].text }.filter { amount < 0 || !["Income","Delivery income"].contains($0) }
+        }
         var names: Set<String> = ["Fuel","Groceries","Dining","Coffee","Shopping","Household","Home","Personal care","Transportation","Entertainment","Travel","Health","Gifts","Kids & activities","Bills & utilities","Uncategorized"]
         if amount < 0 { names.formUnion(["Income","Delivery income"]) }
         names.formUnion(data["categories"].list.map { $0["name"].text })
@@ -954,8 +1087,17 @@ struct SpendingTransactionEditor: View {
         names.remove("")
         return names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
+    private var matchingCategories: [String] {
+        categories.filter { query.isEmpty || categoryLabel($0,in:data).localizedCaseInsensitiveContains(query) }
+    }
+    private var canCreateCategory: Bool {
+        !query.isEmpty && !categories.contains {
+            $0.localizedCaseInsensitiveCompare(query) == .orderedSame ||
+            categoryLabel($0,in:data).localizedCaseInsensitiveCompare(query) == .orderedSame
+        }
+    }
     private var automaticLabel: String {
-        let current = value["category"].text
+        let current = categoryLabel(value["category"].text,in:data)
         return savedDraft.choice == .automatic && !current.isEmpty ? "Automatic (\(current))" : "Automatic"
     }
 
@@ -1016,7 +1158,7 @@ struct SpendingTransactionEditor: View {
                         choosingCategory = true
                     } label: {
                         HStack(spacing: SparedayLayout.compact) {
-                            Text(draft.choice == .automatic ? automaticLabel : draft.category)
+                            Text(draft.choice == .automatic ? automaticLabel : categoryLabel(draft.category,in:data))
                                 .multilineTextAlignment(.leading)
                             Spacer(minLength: 0)
                             Image(systemName: "chevron.up.chevron.down").font(.caption)
@@ -1027,7 +1169,7 @@ struct SpendingTransactionEditor: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(.tint)
-                    .accessibilityLabel("Category: \(draft.choice == .automatic ? automaticLabel : draft.category)")
+                    .accessibilityLabel("Category: \(draft.choice == .automatic ? automaticLabel : categoryLabel(draft.category,in:data))")
                     .accessibilityHint("Opens the category picker")
                     .popover(isPresented:$choosingCategory) {
                         VStack(alignment: .leading, spacing: SparedayLayout.compact) {
@@ -1040,10 +1182,10 @@ struct SpendingTransactionEditor: View {
                                 .padding(.horizontal)
                             List {
                                 categoryOption(automaticLabel, choice: .automatic)
-                                ForEach(categories.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) },id:\.self) { name in
-                                    categoryOption(name, choice: .named(name))
+                                ForEach(matchingCategories,id:\.self) { name in
+                                    categoryOption(categoryLabel(name,in:data), choice: .named(name))
                                 }
-                                if !query.isEmpty && !categories.contains(where:{ $0.localizedCaseInsensitiveCompare(query) == .orderedSame }) {
+                                if canCreateCategory {
                                     Button("Create “\(query)”") {
                                         draft.customName = query
                                         choose(.custom)

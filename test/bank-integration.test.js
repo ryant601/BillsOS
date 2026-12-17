@@ -868,3 +868,32 @@ test('hide a single Upstart payment from Where it went without reclassifying a b
  assert.equal(restored.value.netCategories[0].amountCents,54237);
  assert.equal(restored.value.hiddenCategoryCount,0);
 });
+
+test('category paths follow renames and moves while transaction keys and totals stay stable',async()=>{
+ const d=ledger.applySync(fixture(),connection,update([
+  tx('meal',12,{personal_finance_category:{primary:'FOOD_AND_DRINK',detailed:'FOOD_AND_DRINK_FAST_FOOD'}}),
+  tx('market',40)
+ ]),[account],'2026-12-04T15:00:00Z');
+ const h=harness(link,d);
+ await h.request('transaction',{id:d.transactions.find(t=>t.providerId==='market').id,revision:d.revision,kind:'expense',category:'Groceries'});
+ const prior=(await h.request('overview')).value;
+ const edit=body=>h.request('category',{revision:h.read().revision,...body});
+ assert.equal(prior.transactions.find(t=>t.category==='Groceries').categoryLabel,'Shopping › Groceries');
+ assert.equal(prior.transactions.find(t=>t.category==='Fast Food').categoryLabel,'Dining › Fast Food');
+ assert.equal((await edit({key:'Shopping',name:'Stores'})).code,200);
+ assert.equal((await edit({key:'Groceries',name:'Market',parent:'Shopping'})).code,200);
+ const after=(await h.request('overview')).value;
+ assert.equal(after.transactions.find(t=>t.category==='Groceries').categoryLabel,'Stores › Market');
+ assert.deepEqual(after.totals,prior.totals);
+ assert.deepEqual(after.netCategories,prior.netCategories);
+ assert.equal((await edit({name:'Food'})).code,200);
+ assert.equal((await edit({key:'Groceries',name:'Market',parent:'Food'})).code,200);
+ assert.equal((await edit({name:'Misc',parent:'Food'})).code,200);
+ assert.equal((await edit({name:' misc ',parent:'Food'})).code,400);
+ assert.equal((await edit({key:'Food',name:'Food',parent:'Dining'})).code,400);
+ assert.equal((await edit({name:'Third level',parent:'Groceries'})).code,400);
+ assert.equal((await edit({name:'  '})).code,400);
+ assert.equal((await edit({name:'Stale',revision:d.revision})).code,409);
+ assert.equal((await h.request('category',{name:'No',revision:h.read().revision},{role:'viewer'})).code,403);
+ assert.equal((await h.request('overview')).value.transactions.find(t=>t.category==='Groceries').categoryLabel,'Food › Market');
+});
