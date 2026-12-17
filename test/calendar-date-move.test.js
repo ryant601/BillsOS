@@ -23,8 +23,27 @@ function loadHotfixMatchers() {
 test('calendar date matching is scoped to one occurrence month', () => {
   const generated = read('generated-v5.html');
   const hotfix = read('amount-balance-hotfix.js');
-  assert.match(generated, /function occurrenceMonth\(key,edit\)/);
-  assert.match(generated, /occurrenceMonth\(c,map\[c\]\)===month/);
+  const key = '2027-09-01|Discover|-125';
+  const edit = { sourceId: 'card', date: '2027-09-09' };
+  const context = { DATE_KEY: 'dates', AMOUNT_KEY: 'amounts',
+    projectionAdjustments: type => type === 'dates' ? { [key]: edit } : {} };
+  for (const name of ['rowKey', 'matchingOverride', 'validIso', 'applyCardEdits']) {
+    const fn = generated.split('\n').find(line => line.startsWith('function ' + name + '('));
+    assert.ok(fn, name);
+    vm.runInNewContext(fn, context);
+  }
+  const rows = ['08','09','10'].map(month => ({
+    iso: '2027-' + month + '-01', name: 'Discover', amount: -125, sourceId: 'card'
+  }));
+  const project = (month, input = rows) => Array.from(context.applyCardEdits(input,month,2027), r => r.iso);
+  assert.deepEqual(project(8), ['2027-08-01']);
+  assert.deepEqual(project(9), ['2027-09-09']);
+  assert.deepEqual(project(10), ['2027-10-01']);
+  const other = { ...rows[1], sourceId: 'other' };
+  assert.deepEqual(project(9,[other]), ['2027-09-01']);
+  assert.deepEqual(project(9,[...rows,other]), ['2027-09-01','2027-09-01']);
+  edit.deleted = true;
+  assert.deepEqual(project(9), ['2027-09-01']);
   assert.match(hotfix, /function occurrenceMonth\(key, edit\)/);
   assert.match(hotfix, /occurrenceMonth\(candidate, map\[candidate\]\) === month/);
 });

@@ -98,7 +98,9 @@ test('rendered and post-load calendar paths include all of 2027', () => {
   assert.match(read('billsos-balance-editor.js'), /'dec-2027': '12'/);
   assert.match(read('billsos-card-editor.js'), /panel&&panel\.dataset\.year/);
   assert.match(read('billsos-card-editor.js'), /'dec-2027':'12'/);
-  assert.match(read('generated-v5.html'), /function matchingOverride\(map,key\)/);
-  assert.match(read('generated-v5.html'), /dateEdit=matchingOverride\(dateMap,key\)/);
-  assert.match(read('generated-v5.html'), /function occurrenceMonth\(key,edit\)/);
+  const calendar = read('generated-v5.html');
+  for (const month of ['january','february','march','april','may','june',
+    'july','august','september','october','november','december']) {
+    assert.ok(calendar.includes(month + '-2027'), month);
+  }
 });
