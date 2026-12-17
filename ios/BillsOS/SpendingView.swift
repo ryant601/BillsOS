@@ -241,8 +241,12 @@ struct SpendingView: View {
                 BalanceStatus(account:account,connection:connection)
                 if account["authorized"].flag {
                     if connection["status"].text == "reconnect_required" {
-                        Button("Reconnect bank",systemImage:"link") { Task { await connect(connection["id"].text) } }
-                            .disabled(busy || store.spendingSyncInProgress)
+                        if store.sharedMember {
+                            Text("Your partner manages this bank connection.").font(.footnote).foregroundStyle(.secondary)
+                        } else {
+                            Button("Reconnect bank",systemImage:"link") { Task { await connect(connection["id"].text) } }
+                                .disabled(busy || store.spendingSyncInProgress)
+                        }
                     } else {
                         Button("Refresh balance",systemImage:"arrow.clockwise") {
                             Task { await perform {
@@ -520,7 +524,7 @@ struct SpendingView: View {
     private var connectionSection: some View {
         Section {
             Label("Everyday spending",systemImage:"cart").font(.headline)
-            Text("Connect your everyday checking account to review purchases, categories, and merchants. Sign-in opens in your browser; return here afterward to finish. Bank activity stays separate from the bills calendar.").font(.footnote).foregroundStyle(.secondary)
+            Text(store.sharedMember ? "Your household shares bank activity. You can sync it here without adding a second login." : "Connect your everyday checking account to review purchases, categories, and merchants. Sign-in opens in your browser; return here afterward to finish. Bank activity stays separate from the bills calendar.").font(.footnote).foregroundStyle(.secondary)
             if data["environment"].text == "sandbox" && data["configured"].flag { Label("Plaid test environment · sample accounts only",systemImage:"testtube.2").font(.footnote) }
             if data["setupRequired"].flag {
                 Text("Bank linking needs a one-time server setup before you can connect.").font(.subheadline)
@@ -529,7 +533,9 @@ struct SpendingView: View {
                     ForEach(data["missing"].list.indices,id:\.self) { i in Text(data["missing"].list[i].text).font(.caption.monospaced()) }
                 }
             }
-            Button { Task { await connect() } } label: { Label(busy ? "Working…" : "Add bank account",systemImage:"building.columns.fill") }.disabled(!owner || busy || !data["configured"].flag)
+            if !store.sharedMember {
+                Button { Task { await connect() } } label: { Label(busy ? "Working…" : "Add bank account",systemImage:"building.columns.fill") }.disabled(!owner || busy || !data["configured"].flag)
+            }
             ForEach(data["pendingLinks"].list.indices,id:\.self) { i in
                 let link = data["pendingLinks"].list[i]
                 Button("Check unfinished connection",systemImage:"arrow.clockwise") { Task { await finish(link["id"].text) } }.disabled(busy)
@@ -546,8 +552,12 @@ struct SpendingView: View {
                     if !c["lastError"].text.isEmpty { Text(c["lastError"].text).foregroundStyle(Theme.coral) }
                     if c["status"].text != "disconnected" {
                         Button("Sync bank activity",systemImage:"arrow.clockwise") { Task { await perform { _ = try await store.json("api/bank/sync",body:["connectionId":c["id"].text]); await reload() } } }.disabled(busy || !data["configured"].flag)
-                        Button("Reconnect",systemImage:"link") { Task { await connect(c["id"].text) } }.disabled(busy || !data["configured"].flag)
-                        Button("Disconnect bank",role:.destructive) { disconnect = SourceSelection(value:c) }.disabled(busy)
+                        if store.sharedMember {
+                            Text("Your partner manages this bank connection.").font(.footnote).foregroundStyle(.secondary)
+                        } else {
+                            Button("Reconnect",systemImage:"link") { Task { await connect(c["id"].text) } }.disabled(busy || !data["configured"].flag)
+                            Button("Disconnect bank",role:.destructive) { disconnect = SourceSelection(value:c) }.disabled(busy)
+                        }
                     }
                 }
             }
@@ -1182,8 +1192,12 @@ struct BillsCalendarAccountCard: View {
                 }
                 BalanceStatus(account:billsAccount,connection:bankConnection)
                 if bankConnection["status"].text == "reconnect_required" {
-                    Button("Reconnect bank",systemImage:"link") { Task { await reconnect() } }
-                        .disabled(loadingBank || store.spendingSyncInProgress)
+                    if store.sharedMember {
+                        Text("Your partner manages this bank connection.").font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        Button("Reconnect bank",systemImage:"link") { Task { await reconnect() } }
+                            .disabled(loadingBank || store.spendingSyncInProgress)
+                    }
                 }
                 if billsAccount["manualCents"] != .null {
                     Button("Remove manual balance") { Task { await saveManual(nil) } }.disabled(loadingBank)

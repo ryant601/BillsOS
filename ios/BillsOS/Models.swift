@@ -30,6 +30,7 @@ struct CalendarSnapshot: Codable {
     var sourceVersion: String? = nil
 }
 struct SessionInfo: Decodable {
+    let sharedMember: Bool?
     let authenticated: Bool
     let role: String
 }

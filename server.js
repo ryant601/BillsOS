@@ -12,9 +12,10 @@ const {
 const { cleanCalendarNotes } = require("./calendar-note-cleanup");
 
 const app = express();
-const access = createAccessControl(process.env);
 const DATA_DIR = process.env.BILLS_DATA_DIR || path.join(__dirname, "data");
-const pushAlerts = require("./mobile-push").create(DATA_DIR);
+const household = require("./household").create(DATA_DIR);
+const access = createAccessControl(process.env, household);
+const pushAlerts = require("./mobile-push").create(DATA_DIR,process.env,undefined,household.active);
 const CHECKMARK_FILE = path.join(DATA_DIR, "checkmarks.json");
 const BILLS_FILE = path.join(DATA_DIR, "bills.json");
 
@@ -33,7 +34,7 @@ app.use((req, res, next) => {
   const file = req.path;
   if (/^\/(?:data|history|backups?|test|scripts|node_modules|docs|ios)(?:\/|$)/i.test(file) ||
       /(?:^|\/)\./.test(file) || /\.(?:json|jsonl|env|log|bak|sql|md|enc)$/i.test(file) ||
-      /^\/(?:server|bank-ledger|bank-plaid|calendar-alerts|mobile-push|mobile-api|calendar-suggestion-manager|mobile-workspace|planning-workspace|mobile-history|mobile-widget|payment-plan-migration|liability-manager|credit-card-manager|access-control|assistant-api|bills-data-integrity|calendar-note-cleanup|calendar-adjustment-recovery|html-hotfix-loader|[^/]*-preload)\.js$/i.test(file)) {
+      /^\/(?:server|household|bank-ledger|bank-plaid|calendar-alerts|mobile-push|mobile-api|calendar-suggestion-manager|mobile-workspace|planning-workspace|mobile-history|mobile-widget|payment-plan-migration|liability-manager|credit-card-manager|access-control|assistant-api|bills-data-integrity|calendar-note-cleanup|calendar-adjustment-recovery|html-hotfix-loader|[^/]*-preload)\.js$/i.test(file)) {
     res.setHeader("Cache-Control", "no-store");
     return res.status(404).end();
   }
@@ -145,7 +146,7 @@ function archiveBillsData() {
 }
 
 function accessMarkup(session) {
-  const safeSession = JSON.stringify({ authenticated: true, role: session.role, username: session.username, viewOnly: session.role === "viewer" });
+  const safeSession = JSON.stringify({ authenticated: true, role: session.role, sharedMember: !!session.memberId, username: session.username, viewOnly: session.role === "viewer" });
   return `<script>window.BillsOSSession=${safeSession};document.documentElement.setAttribute("data-billsos-role",window.BillsOSSession.role);</script>\n<script defer src="/access-control-ui.js?v=20260827owner-viewer1"></script>`;
 }
 
@@ -293,10 +294,15 @@ app.get("/login", (req, res) => {
   res.send(loginPage());
 });
 
-app.post("/login", (req, res) => {
+household.registerJoin(app,access);
+app.post("/login", async (req, res) => {
   const { username, password } = req.body;
   if (!access.ready) return res.status(503).send(setupRequiredPage());
-  const account = access.authenticate(username, password);
+  let account = access.authenticate(username, password);
+  if (!account) {
+    try { account = await household.authenticate(username,password); }
+    catch { return res.status(503).send(loginPage("Please try again later.")); }
+  }
   if (account) {
     res.setHeader("Set-Cookie", `${access.COOKIE_NAME}=${encodeURIComponent(access.createSession(account))}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${access.SESSION_MAX_AGE_SECONDS}`);
     return res.redirect("/");
@@ -313,6 +319,7 @@ app.get("/logout", logout);
 app.post("/logout", logout);
 
 const widgetDependencies = {
+  active:household.active,
   readStore:()=>readJsonFile(path.join(DATA_DIR,'widget-links.json'),{links:[]}),
   writeStore:data=>writeJsonFile(path.join(DATA_DIR,'widget-links.json'),data),
   readBills:readBillsData, readCompleted:()=>readCheckmarks().completed,
@@ -325,7 +332,7 @@ app.get("/api/session", (req, res) => {
   const session = access.sessionFromRequest(req);
   if (!access.ready) return res.status(503).json({ authenticated: false, setupRequired: true, missing: access.missing });
   if (!session) return res.status(401).json({ authenticated: false, setupRequired: false });
-  res.json({ authenticated: true, role: session.role, username: session.username, viewOnly: session.role === "viewer" });
+  res.json({ authenticated: true, role: session.role, sharedMember: !!session.memberId, username: session.username, viewOnly: session.role === "viewer" });
 });
 
 app.use((req, res, next) => {
@@ -339,7 +346,7 @@ app.use((req, res, next) => {
     return res.redirect("/login");
   }
   req.billsosSession = session;
-  next();
+  require('./mobile-history').actor.run(session.username,next);
 });
 
 app.use((req, res, next) => {
@@ -378,6 +385,7 @@ function syncFixedPaymentPlans() {
   });
 }
 try { syncFixedPaymentPlans(); } catch (_err) { console.error('Payment plan migration could not complete; original tracker data is retained.'); }
+household.register(app,access);
 pushAlerts.register(app);
 require('./mobile-widget').registerOwner(app,widgetDependencies);
 require('./bank-plaid').register(app,{directory:DATA_DIR});

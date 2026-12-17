@@ -39,7 +39,7 @@ function provider(env) {
     });
   };
 }
-function create(directory, env=process.env, transport) {
+function create(directory, env=process.env, transport, active=()=>false) {
   const context = new AsyncLocalStorage();
   const file = path.join(directory,'.spareday-push.enc');
   let send, key, devices = [], timer;
@@ -73,6 +73,7 @@ function create(directory, env=process.env, transport) {
   }
   async function deliver(d,test,event) {
     try {
+      if (d.memberId && !active(d.memberId)) return false;
       const status = await send(d,test,event);
       if (status===410 && devices.includes(d)) remove(d.id);
       return status===200;
@@ -141,7 +142,7 @@ function create(directory, env=process.env, transport) {
           const rows = devices.filter(d=>d.id!==id && d.token!==token && d.expires>Date.now());
           const previous=devices.find(d=>d.token===token);
           save([...rows.slice(-19),{sent:previous?.sent,lastIdea:previous?.lastIdea,
-            ...prefs,id,platform,token,expires:req.billsosSession.expiresAt}]);
+            ...prefs,id,memberId:req.billsosSession.memberId,platform,token,expires:req.billsosSession.expiresAt}]);
           return res.json({ok:true});
         }
         const device = devices.find(d=>d.id===id && d.expires>Date.now());

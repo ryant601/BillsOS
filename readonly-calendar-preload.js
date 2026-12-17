@@ -104,7 +104,7 @@ function readonlyJson(_req, res) {
 if (!exportOnly) {
   function wrappedExpress(...args) {
     const app = originalExpress(...args);
-    const access = require('./access-control').createAccessControl(process.env);
+    const access = require('./access-control').createAccessControl(process.env,require('./household').create(DATA_DIR));
     function requireCalendarSession(req, res, next) {
       setReadonlyHeaders(res, 'no-store');
       if (!access.sessionFromRequest(req)) return res.status(401).json({ error: 'Authentication required' });

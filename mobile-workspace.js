@@ -124,7 +124,7 @@ function workspace(data,legacy,date=today()){
  const next=days.find(d=>d.date>=date&&d.items.some(r=>r.amount>0&&payIds.has(r.sourceId)&&(d.date>date||!s.completed[r.originalKey])));
  const until=next?engine.addDays(next.date,-1):engine.addDays(date,13),window=days.filter(d=>d.date>=date&&d.date<=until),low=window.reduce((a,b)=>!a||b.ending<a.ending?b:a,null);
  const floor=Number(s.recommendationPreferences?.mobileFloor?.value??950);
- return {revision:s.revision,sources:sources(data),history:history.entries(data).slice().reverse().map(({id,label,at,undone})=>({id,label,at,undone:!!undone})),floor,
+ return {revision:s.revision,sources:sources(data),history:history.entries(data).slice().reverse().map(({id,label,at,undone,author,undoneBy})=>({id,label,at,author,undoneBy,undone:!!undone})),floor,
  payday:{nextDate:next?.date||null,through:window.at(-1)?.date||date,income:window.flatMap(d=>d.items).filter(r=>r.amount>0).reduce((a,r)=>a+r.amount,0),outflow:-window.flatMap(d=>d.items).filter(r=>r.amount<0).reduce((a,r)=>a+r.amount,0),lowest:low?.ending??days.find(d=>d.date===date)?.beginning??0,lowestDate:low?.date||date,paydayToday:next?.date===date},viewOnly:false};
 }
 function forecastReport(data,date=today()){

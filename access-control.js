@@ -29,7 +29,7 @@ function parseCookies(header) {
   );
 }
 
-function createAccessControl(env = process.env) {
+function createAccessControl(env = process.env, household = null) {
   const owner = {
     role: "owner",
     username: firstValue(env.BILLS_OWNER_USERNAME, env.BILLS_USER, "ryan"),
@@ -62,9 +62,10 @@ function createAccessControl(env = process.env) {
   function createSession(account, now = Date.now()) {
     if (!account || account.enabled === false || missing.length) return "";
     const payload = Buffer.from(JSON.stringify({
+      memberId: account.memberId,
       role: account.role,
       username: account.username,
-      credentialTag: credentialTag(account),
+      credentialTag: account.memberId ? undefined : credentialTag(account),
       expiresAt: now + SESSION_MAX_AGE_SECONDS * 1000
     })).toString("base64url");
     return `${payload}.${sign(payload)}`;
@@ -76,6 +77,11 @@ function createAccessControl(env = process.env) {
     if (!payload || !signature || extra || !timingSafeEqual(signature, sign(payload))) return null;
     try {
       const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+      if (parsed.memberId) {
+        if (parsed.role!=="owner" || !household?.active(parsed.memberId) ||
+            !Number.isFinite(parsed.expiresAt) || parsed.expiresAt<=now) return null;
+        return {role:"owner",memberId:parsed.memberId,username:parsed.username,expiresAt:parsed.expiresAt};
+      }
       const account = parsed.role === "owner" ? owner : parsed.role === "viewer" ? viewer : null;
       if (!account || account.enabled === false || parsed.username !== account.username || parsed.credentialTag !== credentialTag(account)) return null;
       if (!Number.isFinite(parsed.expiresAt) || parsed.expiresAt <= now) return null;

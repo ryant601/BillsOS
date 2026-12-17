@@ -1,0 +1,110 @@
+'use strict';
+const test=require('node:test'), assert=require('node:assert/strict');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {create}=require('../household');
+const {createAccessControl}=require('../access-control');
+const primary={role:'owner',username:'original'};
+const env={BILLS_OWNER_USERNAME:'original',BILLS_OWNER_PASSWORD:'test owner only',BILLS_VIEWER_PASSWORD:'test viewer'};
+const login={username:'partner',password:'test password 9!'};
+function setup(t){
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'spareday-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ let now=Date.now();
+ const h=create(dir,()=>now), access=createAccessControl(env,h);
+ const routes={};
+ const app={get:(p,f)=>routes['GET '+p]=f,post:(p,f)=>routes['POST '+p]=f,use(){}};
+ h.registerJoin(app,access);h.register(app,access);
+ async function call(body,session=primary,url='/api/household'){
+  const res={code:200,setHeader(){},status(n){this.code=n;return this;},json(v){this.data=v;}};
+  const handler=routes[(body?'POST ':'GET ')+url];
+  await handler({is:()=>true,headers:{cookie:'billsos_session=test'},body,billsosSession:session,query:{}},res);
+  return res;
+ }
+ const invite=async()=> (await call({action:'invite'})).data.code;
+ const join=(code,values=login)=>call({code,...values},null,'/api/household/join');
+ return {h,app,dir,call,invite,join,access,advance:()=>now+=86400001};
+}
+test('private invitations expire, rotate, cancel and reject reserved names and weak passwords',async t=>{
+ const {call,invite,join,advance,dir}=setup(t);
+ assert.equal((await call({action:'invite'},{role:'viewer'})).code,403);
+ const expired=await invite();
+ assert.ok(!fs.readFileSync(path.join(dir,'.household.json'),'utf8').includes(expired));
+ assert.equal((await call()).data.code,undefined);
+ advance();
+ assert.equal((await join(expired)).code,409);
+ const old=await invite(),current=await invite();
+ assert.equal((await join(old)).code,409);
+ for(const username of ['Original','viewer','<script>'])assert.equal((await join(current,{...login,username})).code,400);
+ assert.equal((await join(current,{...login,password:'x'})).code,400);
+ await call({action:'cancel'});
+ assert.equal((await join(current)).code,409);
+});
+test('concurrent redemption creates one independent co-manager, survives restart and revokes sessions',async t=>{
+ const {h,invite,join,call,access,dir}=setup(t);
+ const original=access.createSession(access.owner);
+ const code=await invite();
+ assert.deepEqual((await Promise.all([join(code),join(code)])).map(r=>r.code).sort(),[200,409]);
+ assert.equal((await join(code)).code,409);
+ assert.equal((await call({action:'invite'})).code,409);
+ assert.equal(await h.authenticate(login.username,'incorrect secret'),null);
+ assert.ok(!fs.readFileSync(path.join(dir,'.household.json'),'utf8').includes(login.password));
+ const member=await create(dir).authenticate(login.username,login.password);
+ const token=access.createSession(member);
+ const session=access.readSession(token);
+ assert.equal(session.username,login.username);
+ assert.equal(access.requestAccessDecision(session,'POST','/api/bills').allowed,true);
+ assert.equal((await call({action:'remove',memberId:member.memberId},session)).code,403);
+ assert.equal((await call({action:'remove',memberId:'stale'})).code,409);
+ assert.equal((await call({action:'remove',memberId:member.memberId})).code,200);
+ assert.equal(access.readSession(token),null);
+ assert.equal(await h.authenticate(login.username,login.password),null);
+ assert.equal(access.readSession(original).username,'original');
+});
+test('partner reads shared bank history but cannot change the Plaid authorization or duplicate its feed',async t=>{
+ const {app,call}=setup(t);
+ let writes=0;
+ require('../bank-plaid').register(app,{store:{read:require('../bank-ledger').empty,write(){writes++}},call(){throw Error('Unexpected Plaid call');}});
+ const member={...primary,memberId:'other'};
+ assert.equal((await call(null,member,'/api/bank/overview')).code,200);
+ for(const route of ['link/start','link/cancel','link/finish','disconnect'])
+  assert.equal((await call({},member,'/api/bank/'+route)).code,403);
+ assert.equal(writes,0);
+});
+test('revoked partner cannot use a widget token or receive another remote alert',async t=>{
+ const {app,call,h,dir,invite,join}=setup(t);
+ await join(await invite());
+ const member=await h.authenticate(login.username,login.password);
+ member.expiresAt=Date.now()+3600000;
+ let widgets={links:[]},sent=0;
+ const deps={readStore:()=>widgets,writeStore:v=>widgets=v,credential:()=>123,active:h.active};
+ const widget=require('../mobile-widget');
+ widget.registerPublic(app,deps);widget.registerOwner(app,deps);
+ const code=(await call({},member,'/api/mobile/widget-link')).data.code;
+ const push=require('../mobile-push').create(dir,{APNS_PRIVATE_KEY:'test'},async()=>{sent++;return 200},h.active);
+ push.register(app);
+ const url='/api/mobile/push';
+ await call({action:'enable',token:'aa'.repeat(32),platform:'ios'},member,url);
+ await call({action:'test'},member,url);
+ assert.equal(sent,1);
+ await call({action:'remove',memberId:member.memberId});
+ assert.equal((await call({code},null,'/api/widget/connect')).code,401);
+ await push.tick(()=>({data:{bills:[],income:[],oneTimeEvents:[]},legacy:{}}),new Date('2026-01-02T12:30Z'));
+ assert.equal(sent,1);
+});
+test('both people edit one calendar, attribute history, and stale edits fail',async t=>{
+ const {app,call,invite,join,h,access}=setup(t);
+ await join(await invite());
+ const partner=access.readSession(access.createSession(await h.authenticate(login.username,login.password)));
+ const mobile=require('../mobile-api'),history=require('../mobile-history');
+ let data={bills:[{id:'card',name:'Example card',amount:100,dueDay:10,startMonth:'2026-12'}],income:[],oneTimeEvents:[]};
+ const before=mobile.snapshot(data);
+ const id=before.days.find(d=>d.date==='2026-12-10').items.find(i=>i.name==='Example card').id;
+ mobile.register(app,{readBills:()=>data,writeBills:next=>data=next,readCompleted:()=>({})});
+ const change=(session,revision,completed)=>history.actor.run(session.username,()=>call({id,revision,completed},session,'/api/mobile/completion'));
+ const saved=await change(partner,before.revision,true);
+ assert.equal(saved.code,200);
+ assert.equal(history.entries(data).at(-1).author,'partner');
+ assert.equal((await change(primary,before.revision,false)).code,409);
+ assert.equal((await change(primary,saved.data.revision,false)).code,200);
+ assert.equal(history.entries(data).at(-1).author,'original');
+});

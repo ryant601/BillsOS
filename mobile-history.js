@@ -1,5 +1,6 @@
 'use strict';
 const crypto=require('node:crypto');
+const actor=new (require('node:async_hooks').AsyncLocalStorage)();
 const {findSystemRow,applyCalendarStatePatch}=require('./bills-data-integrity');
 const copy=x=>x==null?null:structuredClone(x);
 const equal=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
@@ -19,7 +20,7 @@ function record(before,after,label,legacy={}){
   for(const key of new Set([...Object.keys(a),...Object.keys(b)]))if(!equal(a[key],b[key]))changes.push({collection,key,before:copy(a[key]),after:copy(b[key])});
  }
  if(!changes.length)return after;
- return put(after,[...entries(before),{id:crypto.randomUUID(),label,at:new Date().toISOString(),changes}]);
+ return put(after,[...entries(before),{id:crypto.randomUUID(),label,author:actor.getStore(),at:new Date().toISOString(),changes}]);
 }
 function undo(data,id){
  const history=copy(entries(data)),entry=history.find(e=>e.id===id&&!e.undone);
@@ -36,7 +37,7 @@ function undo(data,id){
    map[c.key]=c.collection==='completed'?(c.before||0):{...(c.before||{deleted:true}),updatedAt:now};s[c.collection]=map;
   }
  }
- entry.undone=true;
+ entry.undone=true;entry.undoneBy=actor.getStore();
  return put(applyCalendarStatePatch(next,{baseRevision:state(data).revision||0,calendarState:s}),history);
 }
-module.exports={record,undo,entries};
+module.exports={actor,record,undo,entries};

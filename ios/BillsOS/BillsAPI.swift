@@ -286,6 +286,7 @@ enum APIError: LocalizedError {
         } catch { self.error = error.localizedDescription }
     }
     #endif
+    @Published private(set) var sharedMember = false
     @Published var signedIn = false
     @Published var loading = false
     @Published var saving: String?
@@ -351,6 +352,7 @@ enum APIError: LocalizedError {
         do {
             let (data,_) = try await request("api/session")
             let info = try JSONDecoder().decode(SessionInfo.self,from:data)
+            sharedMember = info.sharedMember == true
             signedIn = info.authenticated
             #if os(macOS)
             guard signedIn else {
@@ -407,6 +409,7 @@ enum APIError: LocalizedError {
             }
             justVerifiedLogin = verified && info.authenticated
             #endif
+            sharedMember = info.sharedMember == true
             signedIn = info.authenticated
             #if os(macOS)
             if signedIn && !persisted && !UserDefaults.standard.bool(forKey: "macSavedLogin") && keychainWarning == nil {

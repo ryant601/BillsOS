@@ -204,6 +204,11 @@ struct MacSettingsView: View {
         NavigationStack {
             Form {
                 AppearancePicker()
+                if !store.demo && store.snapshot?.viewOnly == false {
+                    Section {
+                        NavigationLink { HouseholdSettingsView() } label: { Label("Household",systemImage:"person.2.fill") }
+                    }
+                }
                 Section("Privacy") { AppLockSettings() }
                 Section("Notifications") { NavigationLink { NotificationSettingsView() } label: { Label("Notifications",systemImage:"bell.badge") } }
                 Section("Web workspace") {

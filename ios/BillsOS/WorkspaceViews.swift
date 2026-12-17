@@ -673,8 +673,11 @@ struct RecentChangesView: View {
                 let entry = entries[i]
                 VStack(alignment:.leading,spacing:8) {
                     Text(entry["label"].text).bold()
+                    if !entry["author"].text.isEmpty {
+                        Label(entry["author"].text,systemImage:"person").font(.caption).foregroundStyle(.secondary)
+                    }
                     Text(Dates.timestamp(entry["at"].text)?.formatted(date:.abbreviated,time:.shortened) ?? entry["at"].text).font(.caption).foregroundStyle(.secondary)
-                    if entry["undone"].flag { Text("Undone").foregroundStyle(Theme.positive) }
+                    if entry["undone"].flag { Text(entry["undoneBy"].text.isEmpty ? "Undone" : "Undone by " + entry["undoneBy"].text).foregroundStyle(Theme.positive) }
                     else { AsyncAction(title:"Undo this change",disabled:store.snapshot?.viewOnly != false || store.saving != nil) { try await store.mutate("undo",values:["id":entry["id"].text]) } }
                 }
             }

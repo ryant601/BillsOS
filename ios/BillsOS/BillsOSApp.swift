@@ -80,6 +80,7 @@ struct BuildVersionLabel: View {
 }
 
 struct LoginView: View {
+    @State private var joining = false
     @Environment(\.theme) private var theme
     @EnvironmentObject private var store: BillsStore
     @State private var username = ""
@@ -89,7 +90,7 @@ struct LoginView: View {
     @AppStorage("macSavedLogin") private var savedLogin = false
     @Environment(\.scenePhase) private var phase
     private var shouldPrompt: Bool {
-        savedLogin && store.offerSavedLogin && !store.loading && !store.readingLogin && phase == .active
+        !joining && savedLogin && store.offerSavedLogin && !store.loading && !store.readingLogin && phase == .active
     }
     #endif
     var body: some View {
@@ -124,6 +125,9 @@ struct LoginView: View {
                             HStack { Spacer(); if store.loading { ProgressView() } else { Text("Continue").bold() }; Spacer() }.padding(8)
                         }.buttonStyle(.borderedProminent).disabled(store.loading || username.isEmpty || password.isEmpty)
                     }
+                    Button("Join a household", systemImage:"person.2.fill") { joining = true }
+                        .disabled(store.loading)
+                        .sheet(isPresented:$joining) { JoinHouseholdView().billsSheetSize() }
                     Button("Explore with sample data",systemImage:"sparkles") { store.showDemo() }
                     Text("Use the same login as the Spareday website.").font(.footnote).foregroundStyle(.secondary)
                     BuildVersionLabel()
@@ -741,6 +745,11 @@ struct SettingsView: View {
                 AppBackground()
                 List {
                     AppearancePicker()
+                    if !store.demo && store.snapshot?.viewOnly == false {
+                        Section {
+                            NavigationLink { HouseholdSettingsView() } label: { Label("Household",systemImage:"person.2.fill") }
+                        }
+                    }
                     Section("Privacy") { AppLockSettings() }
                     Section {
                         NavigationLink { NotificationSettingsView() } label: { Label("Notifications",systemImage:"bell.badge") }
@@ -851,5 +860,159 @@ struct AddItemForm: View {
                 dismiss()
             }
         }.tint(theme.accent)
+    }
+}
+
+struct JoinHouseholdView: View {
+    @EnvironmentObject private var store: BillsStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var code = ""
+    @State private var username = ""
+    @State private var password = ""
+    @State private var confirmation = ""
+    @State private var busy = false
+    @State private var error: String?
+    private var cleanCode: String { code.trimmingCharacters(in:.whitespacesAndNewlines) }
+    private var name: String { username.trimmingCharacters(in:.whitespacesAndNewlines) }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text("Use the private code from your partner. You’ll both be able to view balances and transactions, edit bills and manage your shared plan.")
+                    TextField("Invitation code", text:$code)
+                        .billsCapitalization(.never).autocorrectionDisabled()
+                } header: { Text("Your invitation") }
+                Section {
+                    TextField("Username", text:$username).textContentType(.username)
+                        .billsCapitalization(.never).autocorrectionDisabled()
+                    SecureField("New password", text:$password).textContentType(.newPassword)
+                    SecureField("Confirm password", text:$confirmation).textContentType(.newPassword)
+                } header: { Text("Your Spareday login") } footer: {
+                    Text("Use at least 12 characters. Your bank login stays separate.")
+                }
+                if !confirmation.isEmpty && confirmation != password {
+                    Text("Passwords don’t match.").foregroundStyle(Theme.coral)
+                }
+                if let error { Text(error).foregroundStyle(Theme.coral) }
+                Button {
+                    Task { await join() }
+                } label: {
+                    if busy { ProgressView() } else { Text("Join household") }
+                }.buttonStyle(.borderedProminent)
+                    .disabled(cleanCode.isEmpty || name.isEmpty || password.count < 12 || password != confirmation || store.loading)
+            }
+            .formStyle(.grouped)
+            .disabled(busy)
+            .navigationTitle("Join household")
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
+            }
+        }.interactiveDismissDisabled(busy)
+    }
+
+    @MainActor private func join() async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let result = try await store.json("api/household/join",body:["code":cleanCode,"username":name,"password":password])
+            guard result["joined"].flag else { throw APIError.message("Couldn’t confirm membership.") }
+            await store.login(username:name,password:password)
+            password = ""
+            confirmation = ""
+            if !store.signedIn {
+                store.error = "Account created. Sign in with your new Spareday username and password."
+                dismiss()
+            }
+        } catch { self.error = error.localizedDescription }
+    }
+}
+
+struct HouseholdSettingsView: View {
+    @EnvironmentObject private var store: BillsStore
+    @Environment(\.scenePhase) private var phase
+    @State private var info: JSONValue = .null
+    @State private var code = ""
+    @State private var error: String?
+    @State private var busy = false
+    @State private var removing = false
+    private var partner: String { info["partner"].text }
+    private var invited: Bool { !info["expires"].text.isEmpty }
+
+    var body: some View {
+        Form {
+            if info != .null {
+                Section {
+                    member(info["primary"].text, me: !info["joined"].flag)
+                    if !partner.isEmpty { member(partner, me: info["joined"].flag) }
+                } header: { Text("Household members") } footer: {
+                    Text("Both partners can edit bills, spending, debt and reports. Each device has its own alerts and appearance.")
+                }
+                Section {
+                    Label("One shared transaction history",systemImage:"building.columns")
+                    Text("Both partners can refresh balances and activity. Only the person who connected the bank can reconnect or disconnect it. No second bank login is needed.")
+                        .foregroundStyle(.secondary).font(.subheadline)
+                } header: { Text("Bank connections") }
+                if !info["joined"].flag {
+                    if partner.isEmpty {
+                        Section {
+                            if !code.isEmpty {
+                                Text(code).font(.body.monospaced()).textSelection(.enabled)
+                                    .privacySensitive()
+                                ShareLink(item:code) { Label("Share code privately",systemImage:"square.and.arrow.up") }
+                            }
+                            if let date = Dates.timestamp(info["expires"].text) {
+                                Text("Expires \(date.formatted(date:.abbreviated,time:.shortened))").font(.footnote)
+                            }
+                            Button(invited ? "Replace invitation code" : "Create invitation code") {
+                                Task { await update("invite") }
+                            }
+                            if invited {
+                                Button("Cancel invitation",role:.destructive) { Task { await update("cancel") } }
+                            }
+                        } header: { Text("Invite your partner") } footer: {
+                            Text("Anyone with this single-use code can join and edit your finances. Share it only with your partner. It expires in 24 hours. Replacing it cancels the old code.")
+                        }
+                    } else {
+                        Section {
+                            Button("Remove household access",role:.destructive) { removing = true }
+                        }
+                    }
+                }
+            }
+            if busy { ProgressView() }
+            if let error { Text(error).foregroundStyle(Theme.coral) }
+            Button("Refresh household", systemImage:"arrow.clockwise") { Task { await update() } }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Household")
+        .disabled(busy)
+        .task { await update() }
+        .onChange(of:phase) { _, next in if next == .active { Task { await update() } } }
+        .confirmationDialog("Remove access for \(partner)?",isPresented:$removing,titleVisibility:.visible) {
+            Button("Remove access",role:.destructive) { Task { await update("remove") } }
+        } message: {
+            Text("This removes their login and stops future access. Shared bills, transactions and bank connections stay in place.")
+        }
+    }
+
+    private func member(_ name:String, me:Bool) -> some View {
+        Label(me ? "\(name) (you)" : name, systemImage:"person.crop.circle")
+    }
+
+    @MainActor private func update(_ action:String? = nil) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let body: [String:Any]? = action.map { ["action":$0,"memberId":info["memberId"].text] }
+            let next = try await store.json("api/household",body:body)
+            if action != nil || next["expires"].text != info["expires"].text {
+                code = next["code"].text
+            }
+            info = next
+            error = nil
+        } catch { self.error = error.localizedDescription }
     }
 }
