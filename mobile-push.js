@@ -113,7 +113,7 @@ function create(directory, env=process.env, transport) {
       const event=alerts.completion(before,after,legacy);
       if (event) {
         for (const d of devices) if (d.expires>Date.now() && d.paid!==false)
-          void deliver(d,false,alerts.payload(event,d.names));
+          void deliver(d,false,alerts.payload(event,d.names,d.paidAmounts));
         return;
       }
     }
@@ -131,7 +131,7 @@ function create(directory, env=process.env, transport) {
       const id = session(req);
       const {action,platform,token} = req.body || {};
       const prefs={};
-      for (const k of ['weekly','daily','paid','relief','names']) {
+      for (const k of ['weekly','daily','paid','relief','names','paidAmounts']) {
         if (typeof req.body?.[k]==='boolean') prefs[k]=req.body[k];
       }
       try {

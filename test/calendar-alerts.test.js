@@ -46,15 +46,31 @@ test('delivery survives restart, respects device preferences and only retries fa
   let post,run;
   const service=require('../mobile-push').create(dir,{APNS_PRIVATE_KEY:'fixture'},async(d,_,event)=>{
     sent.push(d.platform+'-'+event.kind);
+    if (event.kind==='paid') sent.push(event.alert.body);
     return sent.length===1?503:200;
   });
   service.register({post(_,fn){post=fn},use(fn){run=fn}});
   const request=platform=>({headers:{cookie:'billsos_session='+platform},billsosSession:{role:'owner',expiresAt:Date.parse('2099-01-01')}});
-  return {enable:platform=>post({...request(platform),body:{action:'enable',token:(platform==='ios'?'a':'b').repeat(64),platform,paid:platform==='ios'}},{setHeader(){},json(){}}),
+  return {enable:platform=>post({...request(platform),body:{action:'enable',token:(platform==='ios'?'a':'b').repeat(64),platform,paid:platform==='ios',names:true,paidAmounts:true}},{setHeader(){},json(){}}),
    tick:()=>service.tick(()=>({data,legacy:{}}),new Date(date+'T12:30Z')),
    check:()=>run(request('ios'),{},()=>service.changed(data,paid,{}))};
  }
  const s=start();await s.enable('ios');await s.enable('mac');await s.tick();
  await start().tick();await start().tick();start().check();
- assert.deepEqual(sent,['ios-daily','mac-daily','ios-daily','ios-paid']);
+ assert.deepEqual(sent,['ios-daily','mac-daily','ios-daily','ios-paid','Example card marked paid · $100.00']);
+});
+
+test('paid details respect both lock-screen choices and stay out of other alerts',()=>{
+ const event=alerts.completion(data,paid,{});
+ const body=(names,amounts)=>alerts.payload(event,names,amounts).alert.body;
+ assert.equal(body(true,false),'Example card marked paid');
+ assert.equal(body(false,true),'Bill marked paid · $100.00');
+ assert.equal(body(false,false),event.body);
+ const row={name:'Internet',amount:-1234.56};
+ event.rows.push(row);
+ assert.equal(body(true,true),'2 bills marked paid\nExample card · $100.00\nInternet · $1,234.56');
+ event.rows.push(row,row,{name:'Hidden',amount:-12});
+ assert.match(body(true,true),/\+1 more$/);
+ assert.doesNotMatch(body(true,true),/Hidden/);
+ assert.doesNotMatch(alerts.payload({...event,kind:'daily'},true,true).alert.body,/\$/);
 });

@@ -325,7 +325,7 @@ struct NotificationSettingsView: View {
         }
     }
     private func pushOption(_ title: String, _ key: String) -> some View {
-        Toggle(title, isOn:Binding(get:{ live.options[key] ?? (key != "names") }, set:{ value in
+        Toggle(title, isOn:Binding(get:{ live.options[key] ?? (key != "names" && key != "paidAmounts") }, set:{ value in
             Task { await live.update(key,value:value,store:store) }
         }))
     }
@@ -338,6 +338,8 @@ struct NotificationSettingsView: View {
                 pushOption("Celebrate bills marked paid","paid")
                 pushOption("Cash flow ideas · 8 AM","relief")
                 pushOption("Show bill names on the lock screen","names")
+                pushOption("Show amounts in paid alerts","paidAmounts")
+                Text("Paid alerts can show the bill name and amount on this device’s lock screen.").font(.footnote).foregroundStyle(.secondary)
                 Text("Ideas open Plan ahead for review. Marking a bill paid records a checkmark and never sends money.").font(.footnote).foregroundStyle(.secondary)
                 Button("Send a test push") { Task { await live.perform("test",store:store) } }
                 Button("Turn off push",role:.destructive) { Task { await live.perform("disable",store:store) } }

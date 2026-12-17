@@ -53,10 +53,21 @@ function prepare(data,legacy,{kind,date}) {
   const floor=Number(state.recommendationPreferences?.mobileFloor?.value??950);
   return relief(require('./mobile-workspace').suggestions(data,date,floor),days,date);
 }
-function payload(event,names) {
+const dollars=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
+function payload(event,names,paidAmounts=false) {
   const {kind,date,title,rows}=event;
   let body=event.body;
-  if (names && rows.length) {
+  if (kind==='paid' && rows.length && (names || paidAmounts)) {
+    const details=rows.slice(0,4).map(row=>{
+      const name=String(row.name || '').replace(/\s+/g,' ').trim();
+      const label=names && name ? Array.from(name).slice(0,48).join('') : 'Bill';
+      const amount=paidAmounts && Number.isFinite(row.amount) ? dollars.format(Math.abs(row.amount)) : '';
+      return rows.length===1 ? label+' marked paid'+(amount?' · '+amount:'')
+        : [names?label:'',amount].filter(Boolean).join(' · ');
+    });
+    body=rows.length===1 ? details[0] : rows.length+' bills marked paid\n'+details.join('\n')+
+      (rows.length>4?'\n+'+(rows.length-4)+' more':'');
+  } else if (names && rows.length) {
     const labels=rows.slice(0,4).map(r=>String(r.name).slice(0,40)).join(', ');
     body+=' '+labels+(rows.length>4?' and '+(rows.length-4)+' more':'');
   }
