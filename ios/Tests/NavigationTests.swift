@@ -8,6 +8,9 @@ import Foundation
         let days = [CashDay(date:"2026-12-11",beginning:0,ending:0,items:[Payment(id:"fund",name:"Fund Spending Account",amount:-2000,completed:false,canComplete:true)]),CashDay(date:"2026-12-04",beginning:0,ending:0,items:[Payment(id:"today",name:"Fund Spending Account",amount:-2000,completed:false,canComplete:true)])]
         precondition(SpendingFunding.next(in:days,after:"2026-12-04")?.date == "2026-12-11")
         precondition(SpendingFunding.days(from:"2026-03-07",to:"2026-03-09") == 2,"DST must not change the calendar-day count")
+        precondition(SpendingFunding.rangeLabel("2026-12-11","2026-12-11") == "Dec 11, 2026")
+        precondition(SpendingFunding.rangeLabel("2026-11-27","2026-12-10") == "Nov 27 – Dec 10, 2026")
+        precondition(SpendingFunding.rangeLabel("2026-12-25","2027-01-07") == "Dec 25, 2026 – Jan 7, 2027")
         testDailyGuide()
         precondition(SpendingFunding.postedDate("2026-12-04") == "Friday, Dec 4, 2026")
         precondition(SpendingFunding.age(of:"2026-12-04",today:"2026-12-04") == "Today")

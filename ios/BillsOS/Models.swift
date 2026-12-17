@@ -128,6 +128,20 @@ struct SpendingFunding {
         guard let a = parser.date(from:start+"T12:00:00Z"), let b = parser.date(from:end+"T12:00:00Z") else { return 0 }
         return Int((b.timeIntervalSince(a)/86400).rounded())
     }
+    static func rangeLabel(_ start: String,_ end: String) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier:"en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT:0)
+        formatter.dateFormat = "yyyy-MM-dd"
+        guard let first = formatter.date(from:start), let last = formatter.date(from:end) else {
+            return start + " – " + end
+        }
+        formatter.dateFormat = "MMM d, yyyy"
+        let finish = formatter.string(from:last)
+        if start == end { return finish }
+        if start.prefix(4) == end.prefix(4) { formatter.dateFormat = "MMM d" }
+        return formatter.string(from:first) + " – " + finish
+    }
     static func postedDate(_ value: String) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier:"en_US_POSIX")
