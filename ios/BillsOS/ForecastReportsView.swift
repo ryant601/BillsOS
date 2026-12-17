@@ -4,8 +4,33 @@ import Charts
 struct ReportCategory: Identifiable { let name: String; let amount: Double; var id: String { name } }
 struct ForecastReportsView: View {
     @EnvironmentObject private var store: BillsStore
-    @Environment(\.scenePhase) private var phase
     @State private var deliveryRefresh = 0
+    var body: some View {
+        ZStack {
+            AppBackground()
+            ScrollView {
+                VStack(alignment:.leading,spacing:20) {
+                    if store.signedIn && !store.demo && store.snapshot?.viewOnly == false {
+                        DeliveryIncomeCard(refreshID:deliveryRefresh)
+                    }
+                    NavigationLink { HouseholdForecastReport() } label: {
+                        Panel {
+                            HStack {
+                                Label("Household cash-flow forecast",systemImage:"calendar")
+                                Spacer()
+                                Image(systemName:"chevron.right").foregroundStyle(.secondary)
+                            }
+                        }
+                    }.buttonStyle(.plain)
+                }.padding(20)
+            }.refreshable { deliveryRefresh += 1 }
+        }.navigationTitle("Reports")
+    }
+}
+
+private struct HouseholdForecastReport: View {
+    @EnvironmentObject private var store: BillsStore
+    @Environment(\.scenePhase) private var phase
     @State private var report: JSONValue = .null
     @State private var from = ""
     @State private var through = ""
@@ -29,10 +54,6 @@ struct ForecastReportsView: View {
             AppBackground()
             ScrollView {
                 VStack(alignment:.leading,spacing:20) {
-                    if store.signedIn && !store.demo && store.snapshot?.viewOnly == false {
-                        DeliveryIncomeCard(refreshID:deliveryRefresh)
-                    }
-                    Text("Cash-flow forecast").font(.sparedayHeading(.title2))
                     Text("Based on your saved plan.").font(.subheadline).foregroundStyle(.secondary)
                     if loading { ProgressView("Loading forecast reports…") }
                     if let error { Text(error).foregroundStyle(Theme.coral); Button("Try again") { Task { await load() } } }
@@ -47,8 +68,8 @@ struct ForecastReportsView: View {
                         }
                     } else if !loading && error == nil { Text(store.demo ? "Sign in to see reports for your saved plan." : "No forecast months available.") }
                 }.padding(20)
-            }.refreshable { deliveryRefresh += 1; await load() }
-        }.navigationTitle("Reports").task { await load() }.onChange(of:phase) { _, next in if next == .active { Task { await load() } } }
+            }.refreshable { await load() }
+        }.navigationTitle("Household forecast").task { await load() }.onChange(of:phase) { _, next in if next == .active { Task { await load() } } }
     }
     private var rangePicker: some View {
         Panel {
@@ -179,7 +200,13 @@ private struct DeliveryIncomeCard: View {
     @Environment(\.scenePhase) private var phase
     let refreshID: Int
     @State private var data: JSONValue = .null
-    @State private var period = "week"
+    @State private var period = "month"
+    @State private var draftMonth = ""
+    @State private var draftAmount = ""
+    @State private var priorTarget = 0
+    @State private var editingGoal = false
+    @State private var removingGoal = false
+    @State private var goalError: String?
     @State private var chosen = ""
     @State private var showing = false
     @State private var filter = "review"
@@ -196,6 +223,7 @@ private struct DeliveryIncomeCard: View {
     private var key: String { chosen.isEmpty ? current : chosen }
     private var periods: [String] {
         var keys = Set(data["deposits"].list.map { $0[period].text })
+        if period == "month" { keys.formUnion(data["goals"].list.map { $0["month"].text }) }
         keys.insert(current)
         return keys.sorted(by:>)
     }
@@ -229,6 +257,8 @@ private struct DeliveryIncomeCard: View {
                 } value: {
                     Text("\(Int(summary["count"].number)) confirmed").font(.subheadline).foregroundStyle(.secondary)
                 }
+                if period == "month" { monthlyGoal }
+                if !breakdown.isEmpty { Text("By platform").font(.headline) }
                 ForEach(breakdown,id:\.self) { name in
                     let cents = summary["byPlatform"][name].number
                     VStack(spacing:5) {
@@ -261,7 +291,130 @@ private struct DeliveryIncomeCard: View {
         }
         .task(id:"\(refreshID)-\(store.depositRevision)-\(store.bankLinkRevision)") { await load() }
         .onChange(of:phase) { _, next in if next == .active { Task { await load() } } }
+        .sheet(isPresented:$editingGoal) { goalEditor }
         .sheet(isPresented:$showing) { log.billsSheetSize() }
+    }
+
+    private var goal: JSONValue {
+        data["goals"].list.first { $0["month"].text == key } ?? .null
+    }
+
+    private var monthlyGoal: some View {
+        let target = goal["targetCents"].number
+        let earned = goal["earnedCents"].number
+        let remaining = goal["remainingCents"].number
+        let surplus = goal["surplusCents"].number
+        return VStack(alignment:.leading,spacing:10) {
+            SparedayValueRow {
+                Label("Monthly goal",systemImage:"target").font(.headline)
+            } value: {
+                Button(target > 0 ? "Edit goal" : "Set goal") {
+                    draftMonth = key
+                    priorTarget = Int(target)
+                    draftAmount = target > 0 ? String(format:"%.2f",locale:Locale(identifier:"en_US_POSIX"),target/100) : ""
+                    goalError = nil
+                    editingGoal = true
+                }.buttonStyle(.borderless).disabled(saving)
+            }
+            if target > 0 {
+                SparedayValueRow {
+                    Text("\((earned/100).dollars) of \((target/100).dollars)").monospacedDigit()
+                } value: {
+                    Text("\(Int((earned / target * 100).rounded(.down)))%")
+                        .font(.headline).monospacedDigit().foregroundStyle(theme.accent)
+                }
+                ProgressView(value:min(earned,target),total:target)
+                    .tint(theme.accent).accessibilityLabel("Monthly delivery goal")
+                if remaining > 0 {
+                    Text("\((remaining/100).dollars) to go").font(.subheadline.weight(.medium))
+                } else {
+                    Label(surplus > 0 ? "\((surplus/100).dollars) above goal" : "Goal reached",
+                          systemImage:"checkmark.circle.fill").font(.subheadline.bold()).foregroundStyle(Theme.positive)
+                }
+            } else {
+                Text("Set a target for \(Dates.monthLabel(key)) to track confirmed deposits.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+        }.padding(16).frame(maxWidth:.infinity,alignment:.leading)
+            .background(theme.accent.opacity(0.08),in:RoundedRectangle(cornerRadius:SparedayLayout.highlightRadius))
+    }
+
+    private var draftCents: Int? {
+        let amount = draftAmount.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard amount.range(of:#"^\$?(?:[0-9]{1,8}|[0-9]{1,3}(?:,[0-9]{3}){1,2})(?:\.[0-9]{1,2})?$"#,options:.regularExpression) != nil else { return nil }
+        let digits = amount.replacingOccurrences(of:"$",with:"").replacingOccurrences(of:",",with:"")
+        let parts = digits.split(separator:".")
+        guard let dollars = Int(parts[0]), dollars <= 99999999 else { return nil }
+        let cents = parts.count == 2 ? Int((String(parts[1])+"0").prefix(2)) ?? 0 : 0
+        let result = dollars*100 + cents
+        return result > 0 ? result : nil
+    }
+
+    private var goalEditor: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Goal in dollars",text:$draftAmount)
+                        .billsKeyboard(.decimalPad).sparedayEntryField()
+                    if !draftAmount.isEmpty && draftCents == nil {
+                        Text("Enter a positive dollar amount with up to two decimal places.").font(.footnote).foregroundStyle(Theme.coral)
+                    }
+                } header: {
+                    Text(Dates.monthLabel(draftMonth))
+                } footer: {
+                    Text("This target applies only to this month. It won’t change your bills or projected balance.")
+                }
+                if let goalError { Text(goalError).foregroundStyle(Theme.coral) }
+                if priorTarget > 0 {
+                    Button("Remove goal",role:.destructive) { removingGoal = true }
+                        .confirmationDialog("Remove this month’s goal?",isPresented:$removingGoal,titleVisibility:.visible) {
+                            Button("Remove goal",role:.destructive) { Task { await saveGoal(nil) } }
+                        }
+                }
+            }.disabled(saving)
+            .navigationTitle("Delivery income goal")
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) { Button("Cancel") { editingGoal = false }.disabled(saving) }
+                ToolbarItem(placement:.confirmationAction) {
+                    Button("Save") {
+                        if let cents = draftCents { Task { await saveGoal(cents) } }
+                    }.disabled(saving || draftCents == nil)
+                }
+            }
+        }.interactiveDismissDisabled(saving)
+        #if os(macOS)
+        .frame(minWidth:400,idealWidth:460,minHeight:280,idealHeight:340)
+        #else
+        .presentationDetents([.medium,.large])
+        #endif
+    }
+
+    @MainActor private func saveGoal(_ cents:Int?) async {
+        guard owner, !saving else { return }
+        saving = true
+        generation += 1
+        defer { saving = false }
+        var body:[String:Any] = ["month":draftMonth,"targetCents":NSNull(),"previousCents":NSNull()]
+        if let cents { body["targetCents"] = cents }
+        if priorTarget > 0 { body["previousCents"] = priorTarget }
+        do {
+            let fresh = try await store.json("api/bank/delivery-goal",body:body)
+            guard owner else { return }
+            data = fresh
+            error = nil
+            editingGoal = false
+        } catch {
+            goalError = error.localizedDescription
+            if let fresh = try? await store.json("api/bank/delivery"), owner {
+                data = fresh
+                let latest = fresh["goals"].list.first { $0["month"].text == draftMonth }
+                let saved = Int(latest?["targetCents"].number ?? 0)
+                if saved != priorTarget {
+                    priorTarget = saved
+                    goalError = saved > 0 ? "The saved goal is now \((Double(saved)/100).dollars). Review before saving again." : "This goal was removed on another device."
+                }
+            }
+        }
     }
 
     private var range: some View {

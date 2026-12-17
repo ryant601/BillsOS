@@ -688,3 +688,45 @@ test('delivery review handles a pending replacement, restores a transfer on undo
  assert.equal(report.deposits.filter(row=>row.cents===2400).length,1);
  assert.equal(report.deposits.find(row=>row.id===t.id).state,'excluded');
 });
+test('monthly delivery goals track confirmed deposits from both accounts without forecasting or moving money',async()=>{
+ const d=deliveryFixture(),h=harness(link,d);
+ const set=(month,targetCents,previousCents=null)=>h.request('delivery-goal',{month,targetCents,previousCents});
+ const nov='2026-11',dec='2026-12';
+ const before=await set(nov,18000);
+ assert.deepEqual(before.value.goals,[{month:nov,targetCents:18000,earnedCents:0,remainingCents:18000,surplusCents:0}]);
+ assert.deepEqual(h.read().transactions,d.transactions);
+ await set(dec,40000);
+ const classify=async(hint,choice)=>{
+  const id=before.value.deposits.find(t=>t.hint===hint).id;
+  return (await h.request('delivery',{id,choice,revision:h.read().revision})).value.goals;
+ };
+ const progress=await classify('Uber','Uber');
+ assert.equal(progress.find(g=>g.month===nov).remainingCents,16766);
+ const met=await classify('Roadie','Roadie');
+ assert.deepEqual(met.find(g=>g.month===nov),{month:nov,targetCents:18000,earnedCents:18579,remainingCents:0,surplusCents:579});
+ assert.equal(met.find(g=>g.month===dec).earnedCents,0);
+ const edited=await set(nov,18579,18000);
+ assert.equal(edited.value.goals[0].remainingCents,0);
+ assert.equal(edited.value.goals[0].surplusCents,0);
+ const reduced=await classify('Roadie','excluded');
+ assert.equal(reduced[0].remainingCents,17345);
+ const removed=await set(nov,null,18579);
+ assert.deepEqual(removed.value.goals.map(g=>g.month),[dec]);
+ assert.equal(removed.value.totals.find(t=>t.key===nov).cents,1234);
+ assert.equal(h.calls.length,0);
+});
+test('goal changes reject invalid values, unauthorized writes and outdated edits from another device',async()=>{
+ const h=harness(link,deliveryFixture());
+ const body={month:'2026-12',targetCents:50000,previousCents:null};
+ assert.equal((await h.request('delivery-goal',body,{role:'viewer'})).code,403);
+ for(const targetCents of [0,-100,2.1,'5000',10000000000,undefined]){
+  assert.equal((await h.request('delivery-goal',{...body,targetCents})).code,400);
+ }
+ for(const month of ['2026-00','2026-13','2026-12-04','__proto__']){
+  assert.equal((await h.request('delivery-goal',{...body,month})).code,400);
+ }
+ assert.equal((await h.request('delivery-goal',body)).code,200);
+ assert.equal((await h.request('delivery-goal',{...body,targetCents:70000})).code,409);
+ const next=ledger.applySync(h.read(),connection,update(),[{...account,mask:'3829'},billsChecking],'2026-12-04T14:00:00Z');
+ assert.equal((await harness(link,next).request('delivery')).value.goals[0].targetCents,50000);
+});

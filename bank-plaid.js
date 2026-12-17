@@ -344,8 +344,30 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
    }
   }
   deposits.sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id));
-  return {revision:data.revision,today:view.today,platforms,sources,deposits,totals:[...totals.values()]};
+  const goals=Object.entries(data.deliveryGoals||{}).map(([month,targetCents])=>{
+   const earnedCents=totals.get(month)?.cents||0;
+   return {month,targetCents,earnedCents,remainingCents:Math.max(0,targetCents-earnedCents),
+    surplusCents:Math.max(0,earnedCents-targetCents)};
+  });
+  return {revision:data.revision,today:view.today,platforms,sources,deposits,totals:[...totals.values()],goals};
  }
+ // Compare only the edited month's goal so an unrelated bank refresh does
+ // not invalidate a draft. No forecast or transaction is written by this route.
+ route('post','delivery-goal',req=>{
+  const {month,targetCents,previousCents}=req.body||{};
+  if(typeof month!=='string' || !/^20[0-9]{2}-(0[1-9]|1[0-2])$/.test(month) ||
+     (targetCents!==null && (!Number.isSafeInteger(targetCents)||targetCents<1||targetCents>9999999999))){
+   throw new BankError('INVALID_GOAL','Choose a month and enter a positive amount in dollars and cents.');
+  }
+  const data=read();
+  data.deliveryGoals??={};
+  if((data.deliveryGoals[month]??null)!==previousCents)
+   throw new BankError('STALE','This goal changed on another device. Review the updated amount before saving.');
+  if(targetCents===null)delete data.deliveryGoals[month];
+  else data.deliveryGoals[month]=targetCents;
+  save(data);
+  return deliveryReport(data);
+ });
  route('get','delivery',()=>deliveryReport(read()));
  route('post','delivery',req=>{
   const data=current(req.body);
