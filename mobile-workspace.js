@@ -1,7 +1,7 @@
 'use strict';
 const crypto=require('node:crypto');
 const {projection}=require('./credit-card-manager');
-const {calendarState,snapshot,newCalendarItem}=require('./mobile-api');
+const {calendarState,snapshot,newCalendarItem,removableSources}=require('./mobile-api');
 const {applyCalendarStatePatch}=require('./bills-data-integrity');
 const history=require('./mobile-history');
 const recommendations=require('./negative-balance-recommendations');
@@ -187,6 +187,22 @@ function register(app,{readBills,readCompleted,writeBills,currentDate=today}){
  route('workspace',(data,legacy,_,req)=>({...workspace(data,legacy,currentDate()),viewOnly:req.billsosSession.role!=='owner'}),true);
  route('relief',(data,legacy)=>({choices:require('./calendar-alerts').prepare(data,legacy,{kind:'relief',date:currentDate()})?.rows || []}),true);
  route('suggestions',(data,_,__,req)=>({choices:suggestions(data,currentDate(),Math.min(2000,Math.max(0,(req.query.floor==null?950:Number(req.query.floor)))))}),true);
+ route('occurrence-delete',(data,legacy,input)=>{
+  const row=rowFor(data,input.id),collection=removableSources(data).get(row.sourceId);
+  if(!collection||row.sourceId!==input.sourceId)throw Error('This item cannot be removed. Refresh the calendar.');
+  const state=calendarState(data,legacy);
+  state.completed={...state.completed};
+  delete state.completed[row.originalKey];
+  const next=applyCalendarStatePatch(data,{baseRevision:state.revision,calendarState:state});
+  if(collection==='bills'){
+   // A moved payment is still generated from its original scheduled day.
+   const bill=next.bills.find(b=>b.id===row.sourceId);
+   bill.excludedDates=[...new Set([...(bill.excludedDates||[]),row.originalKey.slice(0,10)])].sort();
+  }else{
+   next.oneTimeEvents=next.oneTimeEvents.filter(item=>item.id!==row.sourceId);
+  }
+  return save(data,next,'Deleted '+row.name+' · '+row.iso,legacy);
+ });
  route('occurrence-preview',(data,legacy,input)=>occurrencePreview(data,legacy,input,currentDate()));
  route('occurrence',(data,legacy,input)=>{if(input.fingerprint!==fingerprint(data))throw Error('Preview the current calendar impact again before saving.');const row=rowFor(data,input.id);
   const next=editOccurrence(data,input,legacy);

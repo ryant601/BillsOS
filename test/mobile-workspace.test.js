@@ -221,3 +221,26 @@ test('web calendar applies moves only to a unique original key and matching sour
  assert.deepEqual(dates([{...row,sourceId:'other'}]),['2026-12-10']);
  assert.deepEqual(dates([row,row]),['2026-12-10','2026-12-10']);
 });
+
+test('delete a moved bill by original date, retain next month, and undo',()=>{
+ let data=api.editOccurrence(fixture(),{id,date:'2027-01-05',amount:80,notes:'Moved'});
+ const routes=new Map();
+ api.register({get(){},post(p,f){routes.set(p,f);}},{readBills:()=>structuredClone(data),readCompleted:()=>({}),writeBills:s=>(data=s),currentDate:()=> '2026-12-03'});
+ const remove=(body,role='owner')=>{
+  const res={code:200,setHeader(){},status(n){this.code=n;return this;},json(v){this.value=v;}};
+  routes.get('/api/mobile/occurrence-delete')({body,billsosSession:{role}},res);
+  return res;
+ };
+ const before=snapshot(data),input={id,sourceId:'card',revision:before.revision,sourceVersion:before.sourceVersion};
+ assert.equal(before.days.flatMap(d=>d.items).find(r=>r.id===id).canDeleteOccurrence,true);
+ assert.equal(remove(input,'viewer').code,403);
+ assert.equal(remove({...input,revision:0}).code,409);
+ assert.notEqual(remove({...input,id:'2026-12-04|Salary|2000',sourceId:'pay'}).code,200);
+ const result=remove(input);
+ assert.equal(result.code,200);
+ assert.deepEqual(data.bills[0].excludedDates,['2026-12-10']);
+ assert.deepEqual(result.value.days.flatMap(d=>d.items),before.days.flatMap(d=>d.items).filter(r=>r.id!==id));
+ assert.equal(result.value.days.at(-1).ending,before.days.at(-1).ending+80);
+ assert.equal(remove(input).code,409);
+ assert.deepEqual(snapshot(history.undo(data,history.entries(data).at(-1).id)).days,before.days);
+});

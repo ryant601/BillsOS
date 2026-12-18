@@ -17,10 +17,28 @@ function applyWebCompletion(data,completed,legacy={}) {
  const state=calendarState(data,legacy);
  return applyCalendarStatePatch(data,{baseRevision:state.revision,calendarState:{...state,completed}});
 }
+function removableSources(data) {
+ const eligible=new Map(),seen=new Set();
+ for(const collection of ['bills','income','oneTimeEvents']){
+  for(const item of data[collection]||[]){
+   const id=item.id;
+   if(!id||String(id).startsWith('__billsos_'))continue;
+   if(seen.has(id)){eligible.delete(id);continue;}
+   seen.add(id);
+   if(collection==='bills')eligible.set(id,collection);
+   if(collection==='oneTimeEvents' && !String(id).startsWith('balance-') &&
+      (item.type==='expense'||String(id).startsWith('mobile-split-')) &&
+      new Set([item.date,item.iso,item.startDate,item.effectiveDate].filter(Boolean)).size===1)
+    eligible.set(id,collection);
+  }
+ }
+ return eligible;
+}
 function snapshot(data,legacy={}) {
+ const removable=removableSources(data);
  const state=calendarState(data,legacy);
  const days=projection(data).map(day=>({date:day.date,beginning:day.beginning,ending:day.ending,
-  items:day.items.filter(row=>row.type!=='balance-opening-adjustment').map(row=>({id:row.originalKey,name:row.name,amount:row.amount,completed:!!state.completed[row.originalKey],canComplete:row.sourceId!=='balance-ending-'+day.date,notes:state.notesAdjustments[row.originalKey]?.notes??row.notes??'',date:day.date,sourceId:row.sourceId||null,incomeSource:(data.income||[]).some(i=>i.id===row.sourceId)}))}));
+  items:day.items.filter(row=>row.type!=='balance-opening-adjustment').map(row=>({id:row.originalKey,canDeleteOccurrence:removable.has(row.sourceId),name:row.name,amount:row.amount,completed:!!state.completed[row.originalKey],canComplete:row.sourceId!=='balance-ending-'+day.date,notes:state.notesAdjustments[row.originalKey]?.notes??row.notes??'',date:day.date,sourceId:row.sourceId||null,incomeSource:(data.income||[]).some(i=>i.id===row.sourceId)}))}));
  return {sourceVersion:data.updatedAt||null,revision:state.revision,generatedAt:new Date().toISOString(),through:days.at(-1)?.date,days};
 }
 function newCalendarItem(input) {
@@ -90,4 +108,4 @@ function register(app,{readBills,readCompleted,writeBills}) {
   }catch(_){res.status(500).json({error:'Payment was not confirmed. Refresh before retrying.'});}
  });
 }
-module.exports={register,snapshot,calendarState,completionSnapshot,applyWebCompletion,newCalendarItem};
+module.exports={removableSources,register,snapshot,calendarState,completionSnapshot,applyWebCompletion,newCalendarItem};

@@ -12,6 +12,7 @@ struct Payment: Codable, Identifiable {
     var date: String? = nil
     var sourceId: String? = nil
     var incomeSource: Bool? = nil
+    var canDeleteOccurrence: Bool? = nil
     var isReconciliation: Bool { sourceId == "balance-ending-" + (date ?? String(id.prefix(10))) }
 }
 struct CashDay: Codable, Identifiable {

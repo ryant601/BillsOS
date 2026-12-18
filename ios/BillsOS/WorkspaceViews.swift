@@ -241,6 +241,8 @@ struct OccurrenceEditor: View {
     @State private var secondAmount = ""
     @State private var secondDate: Date
 
+    @State private var confirmingDelete = false
+    @State private var deleteError: String?
     @State private var confirmedMove: String?
     @FocusState private var editingAmount: String?
 
@@ -334,7 +336,7 @@ struct OccurrenceEditor: View {
         guard let snapshot = store.snapshot else { return true }
         guard let day = snapshot.days.first(where:{ $0.items.contains { $0.id == payment.id } }),
               let current = day.items.first(where:{ $0.id == payment.id }) else { return true }
-        return day.date != originalDate || current.amount != payment.amount ||
+        return current.sourceId != payment.sourceId || day.date != originalDate || current.amount != payment.amount ||
             (current.notes ?? "") != (payment.notes ?? "") || current.completed != payment.completed
     }
     private var changed: Bool { Dates.iso(date) != originalDate || Double(amount) != abs(payment.amount) || notes != (payment.notes ?? "") || split }
@@ -351,6 +353,39 @@ struct OccurrenceEditor: View {
             }
         } else {
             occurrenceForm
+        }
+    }
+
+    @ViewBuilder private var deleteControl: some View {
+        if payment.canDeleteOccurrence == true, store.snapshot?.viewOnly == false, !store.demo {
+            Button(role: .destructive) {
+                editingAmount = nil
+                confirmingDelete = true
+            } label: {
+                Label("Delete this occurrence", systemImage: "trash")
+            }
+            .disabled(originalItemChanged || store.saving != nil)
+            .alert("Delete this occurrence?", isPresented: $confirmingDelete) {
+                Button("Cancel", role: .cancel) {}
+                Button("Delete", role: .destructive) {
+                    Task { await deleteOccurrence() }
+                }
+            } message: {
+                Text("Remove \(payment.name) (\(abs(payment.amount).dollars)) on \(originalDate) from the calendar? Other dates will stay unchanged. This won’t cancel a bank payment.")
+            }
+            if let deleteError {
+                Text(deleteError).font(.footnote).foregroundStyle(Theme.coral)
+            }
+        }
+    }
+
+    @MainActor private func deleteOccurrence() async {
+        guard !originalItemChanged, let sourceID = payment.sourceId else { return }
+        do {
+            try await store.mutate("occurrence-delete", values: ["id": payment.id, "sourceId": sourceID])
+            if let close { close() } else { dismiss() }
+        } catch {
+            deleteError = RequestFeedback.message(error)
         }
     }
 
@@ -374,6 +409,7 @@ struct OccurrenceEditor: View {
                         paymentFields(title: "Second payment", value: $secondAmount, day: $secondDate)
                         Text(splitMessage).font(.footnote)
                     }
+                    deleteControl
                     if originalItemChanged {
                         Text("This occurrence changed elsewhere. Reopen it to review the latest details.").foregroundStyle(Theme.coral)
                     }
@@ -399,6 +435,7 @@ struct OccurrenceEditor: View {
                     }
                     Text("Changes apply to this occurrence only.").font(.footnote).foregroundStyle(.secondary)
                 }
+                Section { deleteControl }
                 if originalItemChanged {
                     Section { Text("This occurrence changed elsewhere. Reopen it to review the latest details.").foregroundStyle(Theme.coral) }
                 }
