@@ -244,3 +244,25 @@ test('delete a moved bill by original date, retain next month, and undo',()=>{
  assert.equal(remove(input).code,409);
  assert.deepEqual(snapshot(history.undo(data,history.entries(data).at(-1).id)).days,before.days);
 });
+
+test('Pay in 4 signed installments expose Delete and preserve the other installment',()=>{
+ for(const shared of [true,false]){
+  let data=fixture();
+  const payment={id:'part',name:'Pay in 4',date:'2026-12-15',type:'adjustment',amount:-72.01};
+  if(shared)payment.iso='2026-12-29';
+  else data.oneTimeEvents.push({...payment,id:'other',date:'2026-12-29'});
+  data.oneTimeEvents.push(payment,{...payment,iso:undefined,name:'Balance correction',id:'balance-ending-2026-12-15'},{...payment,id:'deposit',amount:72.01});
+  const key='2026-12-15|Pay in 4|-72.01';
+  data=api.editOccurrence(data,{id:key,date:'2026-12-18',amount:72.01});
+  const before=snapshot(data),items=before.days.flatMap(d=>d.items);
+  assert.equal(items.find(r=>r.id===key).canDeleteOccurrence,true);
+  assert.ok(items.filter(r=>r.sourceId==='deposit'||r.sourceId.startsWith('balance-')).every(r=>!r.canDeleteOccurrence));
+  let remove;
+  api.register({get(){},post(path,fn){if(path.endsWith('/occurrence-delete'))remove=fn;}},{readBills:()=>data,readCompleted:()=>({}),writeBills:d=>(data=d)});
+  remove({body:{id:key,sourceId:'part',revision:before.revision,sourceVersion:null},billsosSession:{role:'owner'}},
+   {setHeader(){},status(n){throw Error(String(n));},json(result){
+    assert.deepEqual(result.days.flatMap(d=>d.items),items.filter(r=>r.id!==key));
+   }});
+  assert.deepEqual(snapshot(history.undo(data,history.entries(data).at(-1).id)).days,before.days);
+ }
+});

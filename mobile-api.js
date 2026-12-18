@@ -26,10 +26,14 @@ function removableSources(data) {
    if(seen.has(id)){eligible.delete(id);continue;}
    seen.add(id);
    if(collection==='bills')eligible.set(id,collection);
-   if(collection==='oneTimeEvents' && !String(id).startsWith('balance-') &&
-      (item.type==='expense'||String(id).startsWith('mobile-split-')) &&
-      new Set([item.date,item.iso,item.startDate,item.effectiveDate].filter(Boolean)).size===1)
-    eligible.set(id,collection);
+   if(collection!=='oneTimeEvents'||String(id).startsWith('balance-'))continue;
+   // Older installment plans and liability payments use signed adjustments.
+   const type=String(item.type||'').toLowerCase();
+   if(/income|balance|correction|meta/.test(type)||item.requestedBalance!=null||
+      item.correctionDirection||/balance correction/i.test(item.name||'')||
+      /manual balance correction/i.test(item.notes||''))continue;
+   if(type.includes('adjustment') && (!(Number(item.amount??item.value)<0)||['add','increase','positive'].includes(String(item.direction||'').toLowerCase())))continue;
+   eligible.set(id,collection);
   }
  }
  return eligible;

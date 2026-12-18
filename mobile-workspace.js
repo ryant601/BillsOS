@@ -189,7 +189,7 @@ function register(app,{readBills,readCompleted,writeBills,currentDate=today}){
  route('suggestions',(data,_,__,req)=>({choices:suggestions(data,currentDate(),Math.min(2000,Math.max(0,(req.query.floor==null?950:Number(req.query.floor)))))}),true);
  route('occurrence-delete',(data,legacy,input)=>{
   const row=rowFor(data,input.id),collection=removableSources(data).get(row.sourceId);
-  if(!collection||row.sourceId!==input.sourceId)throw Error('This item cannot be removed. Refresh the calendar.');
+  if(!collection||row.sourceId!==input.sourceId||(collection==='oneTimeEvents'&&row.amount>0))throw Error('This item cannot be removed. Refresh the calendar.');
   const state=calendarState(data,legacy);
   state.completed={...state.completed};
   delete state.completed[row.originalKey];
@@ -199,7 +199,10 @@ function register(app,{readBills,readCompleted,writeBills,currentDate=today}){
    const bill=next.bills.find(b=>b.id===row.sourceId);
    bill.excludedDates=[...new Set([...(bill.excludedDates||[]),row.originalKey.slice(0,10)])].sort();
   }else{
-   next.oneTimeEvents=next.oneTimeEvents.filter(item=>item.id!==row.sourceId);
+   const event=next.oneTimeEvents.find(item=>item.id===row.sourceId);
+   const fields=['date','iso','startDate','effectiveDate'];
+   for(const field of fields)if(event[field]===row.originalKey.slice(0,10))delete event[field];
+   if(!fields.some(field=>event[field]))next.oneTimeEvents=next.oneTimeEvents.filter(item=>item!==event);
   }
   return save(data,next,'Deleted '+row.name+' · '+row.iso,legacy);
  });
