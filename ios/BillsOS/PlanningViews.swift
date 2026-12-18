@@ -196,7 +196,7 @@ struct PocketEditor: View {
                 dismiss()
             }
             .confirmationDialog("Remove this earmark? Money stays in its account.",isPresented:$removing) {
-                Button("Remove pocket",role:.destructive) { Task { do { try await store.plan("remove-pocket",values:["id":id]); dismiss() } catch { self.error = error.localizedDescription } } }
+                Button("Remove pocket",role:.destructive) { Task { do { try await store.plan("remove-pocket",values:["id":id]); dismiss() } catch { self.error = RequestFeedback.message(error) } } }
             }
         }
     }
@@ -386,6 +386,6 @@ struct SearchPlanView: View {
             if let error { Text(error).foregroundStyle(Theme.coral) }
         }.navigationTitle("Search").searchable(text:$query,prompt:"Bill, card, debt or income")
         .sheet(item:$selected) { SourceEditor(row:$0.value).billsSheetSize() }
-        .task { do { cards = try await store.json("api/credit-cards"); liabilities = try await store.json("api/liabilities") } catch { self.error = error.localizedDescription } }
+        .task { do { cards = try await store.json("api/credit-cards"); liabilities = try await store.json("api/liabilities") } catch { self.error = RequestFeedback.refresh(error) } }
     }
 }

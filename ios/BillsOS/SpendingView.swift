@@ -143,7 +143,7 @@ private struct MerchantRuleEditor: View {
             ])
             dismiss()
             catalog = result
-        } catch { failure = error.localizedDescription }
+        } catch { failure = RequestFeedback.message(error) }
     }
 }
 
@@ -315,7 +315,7 @@ private struct SpendingCategoryManager: View {
                 "revision":catalog["revision"].number,"key":key,"destination":destination
             ])
             editing = false
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = RequestFeedback.message(error) }
     }
 
     private func row(_ item: SpendingCategory) -> some View {
@@ -348,7 +348,7 @@ private struct SpendingCategoryManager: View {
                 "revision":catalog["revision"].number,"key":key,"name":name,"parent":parent
             ])
             editing = false
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = RequestFeedback.message(error) }
     }
 }
 
@@ -944,10 +944,15 @@ struct SpendingView: View {
     }
     @MainActor private func perform(_ action: () async throws -> Void) async {
         guard owner, !busy else { return }; busy = true; error = nil; message = nil; defer { busy = false }
-        do { try await action() } catch { let failure = error.localizedDescription; await reload(); self.error = failure }
+        do { try await action() }
+        catch {
+            guard let failure = RequestFeedback.refresh(error) else { return }
+            await reload()
+            if !Task.isCancelled { self.error = failure }
+        }
     }
     @MainActor private func reload(period: JSONValue? = nil) async {
-        guard owner else { return }
+        guard owner, !Task.isCancelled else { return }
         requestVersion += 1
         let version = requestVersion
         loading = true
@@ -957,30 +962,41 @@ struct SpendingView: View {
         let previousAccount = data["selectedAccountId"]
         do {
             let (live,result) = try await store.spendingPeriod(requested,previousAccount:previousAccount,compare:false)
-            guard version == requestVersion else { return }
+            guard version == requestVersion, !Task.isCancelled else { return }
             currentPeriod = live
             data = result
             error = nil
         }
-        catch { if version == requestVersion { self.error = error.localizedDescription } }
+        catch { if version == requestVersion, let failure = RequestFeedback.refresh(error) { self.error = failure } }
     }
     @MainActor private func sync() async {
         guard owner, !store.spendingSyncInProgress else { return }
         guard connection != .null, account["authorized"].flag else { await reload(); return }
         await perform {
             let id = connection["id"].text
-            _ = try? await store.json("api/bank/balance",body:["connectionId":id])
+            var balanceFailure: String?
+            do { _ = try await store.json("api/bank/balance",body:["connectionId":id]) }
+            catch {
+                guard let failure = RequestFeedback.refresh(error) else { return }
+                balanceFailure = failure
+            }
+            try Task.checkCancellation()
             store.bankLinkRevision += 1
             await reload()
-            guard connection["status"].text != "reconnect_required" else { return }
+            try Task.checkCancellation()
+            guard connection["status"].text != "reconnect_required" else {
+                if let balanceFailure { error = balanceFailure }
+                return
+            }
             _ = try await store.json("api/bank/sync",body:["connectionId":id])
             await reload()
+            if !Task.isCancelled, error == nil, let balanceFailure { error = balanceFailure }
         }
     }
     @MainActor private func resumeConnection() async {
         guard owner, !busy else { return }
         await reload()
-        if !store.spendingSyncInProgress, let pending = data["pendingLinks"].list.first { await finish(pending["id"].text) }
+        if !Task.isCancelled, !store.spendingSyncInProgress, let pending = data["pendingLinks"].list.first { await finish(pending["id"].text) }
     }
     @MainActor private func connect(_ id: String? = nil) async {
         guard owner, !busy else { return }; busy = true; error = nil; message = nil
@@ -990,7 +1006,7 @@ struct SpendingView: View {
             if opened { message = "Finish in your browser, then return to the Spending tab. We’ll verify your connection here." }
             else { error = "Could not open your browser. Check your unfinished connection or try again." }
             await reload()
-        } catch { busy = false; self.error = error.localizedDescription }
+        } catch { busy = false; self.error = RequestFeedback.refresh(error) }
     }
     @MainActor private func finish(_ id: String) async {
         await perform {
@@ -1273,7 +1289,7 @@ private struct SpendingActivityView: View {
             let result = try await store.json("api/bank/overview"+spendingQuery(period:"custom",start:start,end:end,filter:request.filter == "all" ? filter : request.filter,category:request.category,merchant:request.merchant,search:search,account:accountId))
             guard version == generation, !Task.isCancelled else { return }; data = result; error = nil
         } catch is CancellationError { }
-        catch { if version == generation { self.error = error.localizedDescription } }
+        catch { if version == generation, let failure = RequestFeedback.refresh(error) { self.error = failure } }
     }
 }
 struct SpendingTransactionEditor: View {
@@ -1763,7 +1779,7 @@ struct BillsCalendarAccountCard: View {
         do {
             let opened = try await openBankLink(store,id:bankConnection["id"].text)
             bankError = opened ? "Finish in your browser, then return to Spending." : "Could not open the bank link."
-        } catch { bankError = error.localizedDescription }
+        } catch { bankError = RequestFeedback.refresh(error) }
     }
 
     @MainActor private func saveManual(_ cents: Int?) async {
@@ -1775,7 +1791,7 @@ struct BillsCalendarAccountCard: View {
             _ = try await store.json("api/bank/manual-balance",body:body)
             loadingBank = false
             await loadBank()
-        } catch { loadingBank = false; bankError = error.localizedDescription }
+        } catch { loadingBank = false; bankError = RequestFeedback.message(error) }
     }
 
     @MainActor private func loadBank(sync: Bool = false) async {
@@ -1794,7 +1810,7 @@ struct BillsCalendarAccountCard: View {
             if sync, bankConnection != .null {
                 do {
                     _ = try await store.json("api/bank/balance",body:["connectionId":bankConnection["id"].text])
-                } catch { if sync { bankError = error.localizedDescription } }
+                } catch { if sync { bankError = RequestFeedback.refresh(error) } }
             }
             let start = Dates.iso(Calendar.current.date(byAdding:.day,value:-89,to:Date()) ?? Date())
             let query = "api/bank/overview?period=custom&start=\(start)&end=\(Dates.today)"
@@ -1819,7 +1835,7 @@ struct BillsCalendarAccountCard: View {
             }
         } catch is CancellationError {
         } catch {
-            if !Task.isCancelled, canViewBillsAccount { bankError = error.localizedDescription }
+            if !Task.isCancelled, canViewBillsAccount { bankError = RequestFeedback.refresh(error) }
         }
     }
 }

@@ -12,11 +12,28 @@ import Foundation
         precondition(SpendingFunding.rangeLabel("2026-11-27","2026-12-10") == "Nov 27 – Dec 10, 2026")
         precondition(SpendingFunding.rangeLabel("2026-12-25","2027-01-07") == "Dec 25, 2026 – Jan 7, 2027")
         testDailyGuide()
+        testRequestFeedback()
         precondition(SpendingFunding.postedDate("2026-12-04") == "Friday, Dec 4, 2026")
         precondition(SpendingFunding.age(of:"2026-12-04",today:"2026-12-04") == "Today")
         precondition(SpendingFunding.age(of:"2026-12-03",today:"2026-12-04") == "Yesterday")
         precondition(SpendingFunding.age(of:"2026-03-07",today:"2026-03-09") == "2 days ago")
         print("Five-tab navigation identifiers and Calendar routing passed.")
+    }
+
+    static func testRequestFeedback() {
+        struct ServiceFailure: LocalizedError {
+            var errorDescription: String? { "Reconnect the bank account." }
+        }
+        let cancellations: [Error] = [CancellationError(), URLError(.cancelled),
+                             NSError(domain:NSURLErrorDomain,code:NSURLErrorCancelled)]
+        for error in cancellations {
+            precondition(RequestFeedback.refresh(error) == nil)
+            precondition(RequestFeedback.message(error).contains("interrupted"))
+        }
+        precondition(RequestFeedback.refresh(ServiceFailure()) == "Reconnect the bank account.")
+        precondition(RequestFeedback.refresh(URLError(.timedOut))?.contains("timed out") == true)
+        precondition(RequestFeedback.refresh(URLError(.notConnectedToInternet))?.contains("offline") == true)
+        precondition(RequestFeedback.refresh(NSError(domain:"other",code:NSURLErrorCancelled)) != nil)
     }
 
     static func testDailyGuide() {

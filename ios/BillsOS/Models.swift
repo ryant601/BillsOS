@@ -170,3 +170,35 @@ struct SpendingFunding {
                           isAfternoon: isAfternoon)
     }
 }
+
+// A cancelled read leaves the last successful snapshot intact. A write may
+// already have reached the server, so never imply that retrying it is safe.
+enum RequestFeedback {
+    static func cancelled(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        let failure = error as NSError
+        return failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled
+    }
+
+    static func refresh(_ error: Error) -> String? {
+        guard !Task.isCancelled, !cancelled(error) else { return nil }
+        return message(error)
+    }
+
+    static func message(_ error: Error) -> String {
+        if cancelled(error) { return "The request was interrupted. Check for changes before trying again." }
+        if let url = error as? URLError {
+            switch url.code {
+            case .timedOut: return "The request timed out. Refresh to check the latest information."
+            case .notConnectedToInternet: return "You’re offline. Reconnect and refresh."
+            default: return "Couldn’t reach Spareday. Check your connection and refresh."
+            }
+        }
+        if let description = (error as? LocalizedError)?.errorDescription, !description.isEmpty {
+            return description
+        }
+        if let explanation = (error as NSError).userInfo[NSLocalizedDescriptionKey] as? String,
+           !explanation.isEmpty, !explanation.contains("Swift.") { return explanation }
+        return "Spareday couldn’t complete the request. Refresh and try again."
+    }
+}

@@ -492,7 +492,7 @@ struct MacWeekWorkspace: View {
                 await store.refresh()
                 guard candidate == draft, !Task.isCancelled else { return }
             }
-            self.error = error.localizedDescription
+            self.error = RequestFeedback.refresh(error)
         }
     }
 
@@ -514,7 +514,7 @@ struct MacWeekWorkspace: View {
             await store.refresh()
             if preview.draft == draft {
                 await loadPreview(preview.draft)
-                if activePreview == nil && self.error == nil { self.error = error.localizedDescription }
+                if activePreview == nil && self.error == nil { self.error = RequestFeedback.message(error) }
             }
         }
     }

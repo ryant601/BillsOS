@@ -80,7 +80,7 @@ struct DebtAccountsContent: View {
         loading = true; error = nil
         defer { loading = false }
         do { cards = try await store.json("api/credit-cards"); liabilities = try await store.json("api/liabilities") }
-        catch { self.error = error.localizedDescription }
+        catch { self.error = RequestFeedback.refresh(error) }
     }
 }
 struct CardAccountSummary: View {
@@ -149,7 +149,7 @@ struct CardAccountView: View {
             }
         }.navigationTitle(card["name"].text).billsTitleStyle()
         .sheet(isPresented:$editing) { CardBalanceEditor(card:card,revision:Int(portfolio["revision"].number)) { portfolio = $0 }.billsSheetSize() }
-        .refreshable { do { portfolio = try await store.json("api/credit-cards") } catch { store.error = error.localizedDescription } }
+        .refreshable { do { portfolio = try await store.json("api/credit-cards") } catch { store.error = RequestFeedback.refresh(error) } }
     }
 }
 struct LiabilityAccountView: View {
@@ -200,10 +200,10 @@ struct LiabilityAccountView: View {
         .sheet(isPresented:$editing) { LiabilityEditor(item:item,portfolio:$portfolio).billsSheetSize() }
         .confirmationDialog("Remove from tracking? Existing calendar payments will stay in place.",isPresented:$confirmRemoval,titleVisibility:.visible) {
             Button("Remove from tracking",role:.destructive) {
-                Task { do { portfolio = try await store.json("api/liabilities/remove",body:["id":id,"revision":portfolio["revision"].number]); dismiss() } catch { removalError = error.localizedDescription } }
+                Task { do { portfolio = try await store.json("api/liabilities/remove",body:["id":id,"revision":portfolio["revision"].number]); dismiss() } catch { removalError = RequestFeedback.message(error) } }
             }
         }
-        .refreshable { do { portfolio = try await store.json("api/liabilities") } catch { store.error = error.localizedDescription } }
+        .refreshable { do { portfolio = try await store.json("api/liabilities") } catch { store.error = RequestFeedback.refresh(error) } }
     }
     private var planned: [Payment] {
         var ids = Set(portfolio["planned"].list.filter { $0["liabilityId"].text == id }.map { $0["id"].text })

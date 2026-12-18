@@ -156,7 +156,7 @@ private struct HouseholdForecastReport: View {
         loading = true; error = nil
         defer { loading = false }
         do { report = try await store.json("api/mobile/reports"); if !months.contains(where:{$0["key"].text == from}) || !months.contains(where:{$0["key"].text == through}) { chooseRange(1) } }
-        catch { self.error = error.localizedDescription }
+        catch { self.error = RequestFeedback.refresh(error) }
     }
 }
 struct ForecastReportCharts: View {
@@ -422,7 +422,7 @@ private struct DeliveryIncomeCard: View {
             error = nil
             editingGoal = false
         } catch {
-            goalError = error.localizedDescription
+            goalError = RequestFeedback.message(error)
             if let fresh = try? await store.json("api/bank/delivery"), owner {
                 data = fresh
                 let latest = fresh["goals"].list.first { $0["month"].text == draftMonth }
@@ -537,7 +537,7 @@ private struct DeliveryIncomeCard: View {
             data = fresh
             error = nil
         } catch {
-            if ticket == generation && !Task.isCancelled { self.error = error.localizedDescription }
+            if ticket == generation && !Task.isCancelled { self.error = RequestFeedback.refresh(error) }
         }
     }
 
@@ -556,7 +556,7 @@ private struct DeliveryIncomeCard: View {
             store.bankLinkRevision += 1
         } catch {
             if let fresh = try? await store.json("api/bank/delivery"), owner { data = fresh }
-            self.error = error.localizedDescription
+            self.error = RequestFeedback.message(error)
         }
     }
 }
@@ -617,7 +617,7 @@ private struct BiweeklySpendingReport: View {
             current = live
             data = result
         } catch {
-            if request == version && !Task.isCancelled { retryPeriod = period; failure = error.localizedDescription }
+            if request == version && !Task.isCancelled { retryPeriod = period; failure = RequestFeedback.refresh(error) }
         }
     }
 }

@@ -426,7 +426,7 @@ struct TodayHome: View {
             report = result
             failed = result["today"].text.isEmpty
         } catch {
-            if version == request { report = .null; failed = true }
+            if version == request, RequestFeedback.refresh(error) != nil { report = .null; failed = true }
         }
     }
     @MainActor private func refresh() async {
@@ -925,7 +925,7 @@ struct JoinHouseholdView: View {
                 store.error = "Account created. Sign in with your new Spareday username and password."
                 dismiss()
             }
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = RequestFeedback.message(error) }
     }
 }
 
@@ -1013,6 +1013,6 @@ struct HouseholdSettingsView: View {
             }
             info = next
             error = nil
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = RequestFeedback.message(error) }
     }
 }

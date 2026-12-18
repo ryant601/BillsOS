@@ -112,7 +112,7 @@ struct DebtPlannerView: View {
                 if case .object(let values) = draft["allocations"] { allocations = values.mapValues(\.text) }
                 localEdited = edited.timeIntervalSince1970
             }
-        } catch { message = error.localizedDescription } }
+        } catch { message = RequestFeedback.refresh(error) } }
         .sheet(item:$selected) { selection in CardBalanceEditor(card:selection.value,revision:Int(cards["revision"].number)) { updated in cards = updated; result = .null }.billsSheetSize() }
     }
     private var bonusSummary: some View {

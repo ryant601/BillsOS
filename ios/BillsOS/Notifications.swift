@@ -73,7 +73,7 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
             options[name] = value
             UserDefaults.standard.set(options,forKey:"spareday.pushOptions")
             status = "Saved on this device."
-        } catch { status = error.localizedDescription }
+        } catch { status = RequestFeedback.message(error) }
     }
     private weak var store: BillsStore?
     private var registered = false
@@ -126,7 +126,7 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
             enabled = true
             UserDefaults.standard.set(true,forKey:Self.key)
             status = "Connected on this device."
-        } catch { status = error.localizedDescription }
+        } catch { status = RequestFeedback.message(error) }
     }
     func perform(_ action: String, store: BillsStore) async {
         guard !busy, !store.demo else { return }
@@ -136,7 +136,7 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
             _ = try await store.json("api/mobile/push", body:["action":action])
             if action == "disable" { reset() }
             else { status = "Apple accepted the test. Check Notification Center." }
-        } catch { status = error.localizedDescription }
+        } catch { status = RequestFeedback.message(error) }
     }
     func reset() {
         attempt += 1
@@ -316,7 +316,7 @@ struct NotificationSettingsView: View {
                         await updatePermission()
                         guard NotificationPermission.allowed(permission) else { reminders = false; message = "Allow notifications in system settings first."; return }
                         await reschedule()
-                    } catch { reminders = false; message = error.localizedDescription }
+                    } catch { reminders = false; message = RequestFeedback.message(error) }
                 } else { await PlanNotifications.stopReminders() }
             }
         }
@@ -358,7 +358,7 @@ struct NotificationSettingsView: View {
             await updatePermission()
             guard NotificationPermission.allowed(permission) else { message = "Allow notifications in system settings first."; return }
             live.register(store)
-        } catch { message = error.localizedDescription }
+        } catch { message = RequestFeedback.message(error) }
     }
     private func reschedule() async {
         guard !store.demo else { return }
@@ -397,7 +397,7 @@ struct NotificationSettingsView: View {
             try await center.add(request)
             message = "Sample alert scheduled for 10 seconds from now. Tap it to open Calendar."
         } catch {
-            message = "Could not schedule the preview: \(error.localizedDescription)"
+            message = "Could not schedule the preview: \(RequestFeedback.message(error))"
         }
     }
 }

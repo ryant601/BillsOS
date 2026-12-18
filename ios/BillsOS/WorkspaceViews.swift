@@ -22,7 +22,7 @@ struct AsyncAction: View {
                 Task {
                     defer { busy = false }
                     do { try await action() }
-                    catch { self.error = error.localizedDescription }
+                    catch { self.error = RequestFeedback.message(error) }
                 }
             } label: {
                 HStack(spacing: 8) {
@@ -91,7 +91,7 @@ private struct SaveCancelEditor: ViewModifier {
             Task {
                 defer { saving = false }
                 do { try await save() }
-                catch { self.error = error.localizedDescription }
+                catch { self.error = RequestFeedback.message(error) }
             }
         } label: {
             if saving { ProgressView().controlSize(.small).accessibilityLabel("Saving") }
@@ -542,7 +542,7 @@ struct ControlCenterView: View {
     private func updateOrganization(_ action: String, values: [String:Any]) {
         Task {
             do { try await store.plan(action,values:values); visibilityError = nil }
-            catch { visibilityError = error.localizedDescription }
+            catch { visibilityError = RequestFeedback.message(error) }
         }
     }
 
@@ -715,7 +715,7 @@ struct SuggestionsView: View {
             floor = store.workspace["floor"] == .null ? 950 : store.workspace["floor"].number
             if !store.demo {
                 do { let result = try await store.json(reliefOnly ? "api/mobile/relief" : "api/mobile/suggestions?floor=\(Int(floor))"); choices = result["choices"].list; if choices.isEmpty { message = "No eligible payment changes improve the forecast at this cushion." } }
-                catch { message = error.localizedDescription }
+                catch { message = RequestFeedback.refresh(error) }
             }
         }
     }

@@ -609,7 +609,7 @@ struct MacCalendarView: View {
             }
         } catch is CancellationError {
         } catch {
-            if !Task.isCancelled, canViewBank { bankError = error.localizedDescription }
+            if !Task.isCancelled, canViewBank { bankError = RequestFeedback.refresh(error) }
         }
     }
     private func selectMonth() { if !months.contains(month) { let current = String(Dates.today.prefix(7)); month = months.contains(current) ? current : months.first ?? "" } }

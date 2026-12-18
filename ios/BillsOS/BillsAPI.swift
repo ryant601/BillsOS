@@ -283,7 +283,7 @@ enum APIError: LocalizedError {
             guard !Task.isCancelled, !signedIn, !demo,
                   UserDefaults.standard.bool(forKey: "macSavedLogin") else { return }
             await loginWithCredentials(username: login.username, password: login.password, remember: false, verified: true)
-        } catch { self.error = error.localizedDescription }
+        } catch { if let failure = RequestFeedback.refresh(error) { self.error = failure } }
     }
     #endif
     @Published private(set) var sharedMember = false
@@ -364,7 +364,7 @@ enum APIError: LocalizedError {
             bankOwner = info.authenticated && info.role == "owner"
             refreshLinkedAccounts(includeActivity: true)
             await refresh()
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = RequestFeedback.refresh(error) }
     }
     func login(username: String, password: String, remember: Bool = false) async {
         #if os(macOS)
@@ -421,7 +421,7 @@ enum APIError: LocalizedError {
             bankOwner = info.authenticated && info.role == "owner"
             refreshLinkedAccounts(includeActivity: true)
             await refresh()
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = RequestFeedback.message(error) }
     }
     private var bankOwner = false
     private var lastBankCheck: Date?
@@ -465,7 +465,7 @@ enum APIError: LocalizedError {
             error = nil
             await refreshWorkspace()
         } catch {
-            if !Task.isCancelled { self.error = error.localizedDescription }
+            if !Task.isCancelled { self.error = RequestFeedback.refresh(error) }
         }
     }
     func toggle(_ payment: Payment) async {
@@ -478,7 +478,7 @@ enum APIError: LocalizedError {
             self.snapshot = try JSONDecoder().decode(CalendarSnapshot.self,from:data)
             error = nil
             await refreshWorkspace()
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = RequestFeedback.message(error) }
     }
     func addItem(_ input: NewItemInput) async throws {
         guard !demo, let snapshot, !snapshot.viewOnly, saving == nil else { throw APIError.message("Sign in with an owner account to add calendar items.") }
@@ -524,7 +524,7 @@ enum APIError: LocalizedError {
             LiveAlerts.shared.restore(self)
             await PlanNotifications.refresh(snapshot:snapshot, floor:workspace["floor"].number)
         } catch {
-            if !Task.isCancelled { self.error = error.localizedDescription }
+            if !Task.isCancelled { self.error = RequestFeedback.refresh(error) }
         }
     }
     func mutate(_ action: String, values: [String:Any], retryingCalendarConflict: Bool = false) async throws {
