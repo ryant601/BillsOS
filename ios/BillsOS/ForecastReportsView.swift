@@ -11,6 +11,15 @@ struct ForecastReportsView: View {
             ScrollView {
                 VStack(alignment:.leading,spacing:20) {
                     if store.signedIn && !store.demo && store.snapshot?.viewOnly == false {
+                        NavigationLink { BiweeklySpendingReport() } label: {
+                            Panel {
+                                HStack {
+                                    Label("Biweekly spending comparison",systemImage:"chart.bar.xaxis")
+                                    Spacer()
+                                    Image(systemName:"chevron.right").foregroundStyle(.secondary)
+                                }
+                            }
+                        }.buttonStyle(.plain)
                         DeliveryIncomeCard(refreshID:deliveryRefresh)
                     }
                     NavigationLink { HouseholdForecastReport() } label: {
@@ -554,4 +563,167 @@ private struct DeliveryIncomeCard: View {
 
 private extension JSONValue {
     var deliveryRowID: String { self["id"].text }
+}
+
+private struct BiweeklySpendingReport: View {
+    @EnvironmentObject private var store: BillsStore
+    @Environment(\.scenePhase) private var phase
+    @State private var current: JSONValue = .null
+    @State private var data: JSONValue = .null
+    @State private var loading = false
+    @State private var failure: String?
+    @State private var retryPeriod: JSONValue = .null
+    @State private var version = 0
+
+    var body: some View {
+        ZStack {
+            AppBackground()
+            ScrollView {
+                VStack(alignment:.leading,spacing:20) {
+                    if loading { ProgressView("Loading spending periods…") }
+                    if let failure {
+                        Text(failure).foregroundStyle(Theme.coral)
+                        Button("Try again") { Task { await load(retryPeriod) } }
+                    }
+                    if !data["selectedAccountId"].text.isEmpty {
+                        SpendingPeriodPicker(currentPeriod:current,data:data) { period in
+                            Task { await load(period) }
+                        }.disabled(loading)
+                        SpendingComparisonCard(comparison:data["periodComparison"])
+                            .id(data["selectedAccountId"].text + data["start"].text + data["end"].text)
+                    } else if !loading && failure == nil {
+                        ContentUnavailableView("No spending account",systemImage:"building.columns",
+                            description:Text("Choose an account in Spending to compare purchases."))
+                    }
+                }.frame(maxWidth:800).padding(20).frame(maxWidth:.infinity)
+            }.refreshable { await load() }
+        }
+        .navigationTitle("Spending comparison").billsTitleStyle()
+        .task { await load() }
+        .onChange(of:phase) { _, next in if next == .active { Task { await load() } } }
+        .onChange(of:store.spendingSyncInProgress) { _, syncing in if !syncing { Task { await load() } } }
+    }
+
+    @MainActor private func load(_ selection: JSONValue? = nil) async {
+        version += 1
+        let request = version
+        let period = selection ?? (data["period"].text == "custom" ? data : .null)
+        loading = true
+        failure = nil
+        defer { if request == version { loading = false } }
+        do {
+            let (live,result) = try await store.spendingPeriod(period,previousAccount:data["selectedAccountId"],compare:true)
+            guard request == version else { return }
+            current = live
+            data = result
+        } catch {
+            if request == version && !Task.isCancelled { retryPeriod = period; failure = error.localizedDescription }
+        }
+    }
+}
+
+private struct SpendingComparisonCard: View {
+    @Environment(\.theme) private var theme
+    let comparison: JSONValue
+    @State private var showFull = false
+    @State private var expanded = false
+
+    private var canMatch: Bool { comparison["matched"] != .null }
+    private var report: JSONValue { comparison[canMatch && !showFull ? "matched" : "full"] }
+    private var selected: JSONValue { report["selected"] }
+    private var previous: JSONValue { report["previous"] }
+    private var changes: [JSONValue] { report["categories"].list.filter { $0["delta"].number != 0 } }
+
+    private var headline: String {
+        let baseline = previous["cents"].number
+        let delta = selected["cents"].number - baseline
+        guard delta != 0 else { return "Same spending" }
+        let amount = (abs(delta)/100).dollars
+        let direction = delta > 0 ? "more" : "less"
+        guard baseline > 0 else { return "\(amount) more" }
+        let percent = (abs(delta)/baseline).formatted(.percent.precision(.fractionLength(0...1)))
+        return "\(amount) \(direction) (\(percent))"
+    }
+
+    var body: some View {
+        Panel {
+            Text("Biweekly comparison").font(.sparedayHeading(.title3))
+            if comparison["full"] == .null {
+                Text("A comparison will appear when the bank has synced enough history for the previous period.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                if canMatch {
+                    Picker("Compare posted purchases",selection:$showFull) {
+                        Text("Same days").tag(false)
+                        Text("Full totals").tag(true)
+                    }.pickerStyle(.segmented)
+                }
+                VStack(alignment:.leading,spacing:4) {
+                    Text(headline).font(.title2.bold()).monospacedDigit()
+                    Text(basis).font(.subheadline).foregroundStyle(.secondary)
+                }
+                periodBar(selected,title:"Selected",color:theme.accent)
+                periodBar(previous,title:"Previous",color:.secondary)
+                if !changes.isEmpty {
+                    Divider()
+                    Text("Category changes").font(.headline)
+                    ForEach(0..<(expanded ? changes.count : min(3,changes.count)),id:\.self) { index in
+                        changeRow(changes[index])
+                    }
+                    if changes.count > 3 {
+                        Button(expanded ? "Show fewer" : "See all category changes") { expanded.toggle() }
+                            .font(.footnote.bold())
+                    }
+                }
+                Text("Posted purchases only. Excludes pending charges, refunds and transfers. Subcategories roll up to their parent.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var basis: String {
+        let days = Int(selected["days"].number)
+        let prior = Int(previous["days"].number)
+        if days != prior { return "Selected \(days) days vs. previous \(prior) days" }
+        return days == 1 ? "First day of each period" : "First \(days) days of each period"
+    }
+
+    private func periodBar(_ period: JSONValue,title: String,color: Color) -> some View {
+        let cents = period["cents"].number
+        let peak = max(1,max(selected["cents"].number,previous["cents"].number))
+        let perDay = cents / 100 / max(1,period["days"].number)
+        let count = Int(period["count"].number)
+        return VStack(alignment:.leading,spacing:6) {
+            SparedayValueRow {
+                Text(title).font(.subheadline.weight(.medium))
+            } value: {
+                Text((cents/100).dollars).font(.headline).monospacedDigit()
+            }
+            GeometryReader { box in
+                Capsule().fill(color.opacity(0.13))
+                    .overlay(alignment:.leading) {
+                        Capsule().fill(color).frame(width:box.size.width * CGFloat(cents / peak))
+                    }
+            }.frame(height:8).accessibilityHidden(true)
+            Text(SpendingFunding.rangeLabel(period["start"].text,period["end"].text))
+                .font(.subheadline)
+            Text(perDay.dollars + " per day · " + String(count) + (count == 1 ? " purchase" : " purchases"))
+                .font(.caption).foregroundStyle(.secondary)
+        }.accessibilityElement(children:.combine)
+    }
+
+    private func changeRow(_ row: JSONValue) -> some View {
+        let delta = row["delta"].number
+        return SparedayValueRow {
+            VStack(alignment:.leading,spacing:3) {
+                Text(row["name"].text).font(.subheadline.weight(.medium))
+                Text((row["previous"].number/100).dollars + " → " + (row["selected"].number/100).dollars)
+                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            }
+        } value: {
+            Text((delta > 0 ? "+" : "−") + (abs(delta)/100).dollars)
+                .font(.subheadline.bold()).monospacedDigit()
+                .foregroundStyle(delta < 0 ? Theme.positive : Color.primary)
+        }.accessibilityElement(children:.combine)
+    }
 }

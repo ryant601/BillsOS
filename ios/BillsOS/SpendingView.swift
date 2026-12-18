@@ -352,110 +352,76 @@ private struct SpendingCategoryManager: View {
     }
 }
 
-private struct SpendingComparisonCard: View {
+extension BillsStore {
+    func spendingPeriod(_ requested: JSONValue,previousAccount: JSONValue,compare: Bool) async throws -> (JSONValue,JSONValue) {
+        let options = compare ? "&compare=cycles" : ""
+        let live = try await json("api/bank/overview?period=cycle" + options)
+        guard requested != .null, live["selectedAccountId"] == previousAccount,
+              let window = live["archive"].list.first(where: {
+                  $0["start"] == requested["start"] && $0["end"] == requested["end"]
+              }) else { return (live,live) }
+        try Task.checkCancellation()
+        let query = spendingQuery(period:"custom",start:window["start"].text,end:window["end"].text,
+                                  account:live["selectedAccountId"].text)
+        let archive = try await json("api/bank/overview" + query + options)
+        return (live,archive)
+    }
+}
+
+struct SpendingPeriodPicker: View {
     @Environment(\.theme) private var theme
-    let comparison: JSONValue
-    @State private var showFull = false
-    @State private var expanded = false
-
-    private var canMatch: Bool { comparison["matched"] != .null }
-    private var report: JSONValue { comparison[canMatch && !showFull ? "matched" : "full"] }
-    private var selected: JSONValue { report["selected"] }
-    private var previous: JSONValue { report["previous"] }
-    private var changes: [JSONValue] { report["categories"].list.filter { $0["delta"].number != 0 } }
-
-    private var headline: String {
-        let baseline = previous["cents"].number
-        let delta = selected["cents"].number - baseline
-        guard delta != 0 else { return "Same spending" }
-        let amount = (abs(delta)/100).dollars
-        let direction = delta > 0 ? "more" : "less"
-        guard baseline > 0 else { return "\(amount) more" }
-        let percent = (abs(delta)/baseline).formatted(.percent.precision(.fractionLength(0...1)))
-        return "\(amount) \(direction) (\(percent))"
-    }
-
+    let currentPeriod: JSONValue
+    let data: JSONValue
+    let select: (JSONValue) -> Void
+    private var archived: Bool { data["period"].text == "custom" }
     var body: some View {
-        Panel {
-            Text("Biweekly comparison").font(.sparedayHeading(.title3))
-            if comparison["full"] == .null {
-                Text("A comparison will appear when the bank has synced enough history for the previous period.")
-                    .font(.subheadline).foregroundStyle(.secondary)
-            } else {
-                if canMatch {
-                    Picker("Compare posted purchases",selection:$showFull) {
-                        Text("Same days").tag(false)
-                        Text("Full totals").tag(true)
-                    }.pickerStyle(.segmented)
+        let periods = currentPeriod["archive"].list
+        let range = SpendingFunding.rangeLabel(data["start"].text,data["end"].text)
+        return Menu {
+            Button {
+                select(.null)
+            } label: {
+                let dates = SpendingFunding.rangeLabel(currentPeriod["start"].text,currentPeriod["end"].text)
+                Label("Current · " + dates,systemImage:archived ? "calendar" : "checkmark")
+            }
+            if !periods.isEmpty {
+                Section("Archived periods") {
+                    ForEach(periods.indices,id:\.self) { index in
+                        let period = periods[index]
+                        let selected = archived && period["start"] == data["start"] && period["end"] == data["end"]
+                        Button {
+                            select(period)
+                        } label: {
+                            Label(SpendingFunding.rangeLabel(period["start"].text,period["end"].text),
+                                  systemImage:selected ? "checkmark" : "archivebox")
+                        }
+                    }
                 }
+            }
+        } label: {
+            HStack(spacing:12) {
+                Image(systemName:archived ? "archivebox" : "calendar")
+                    .foregroundStyle(theme.accent).frame(width:36,height:36)
+                    .background(theme.accent.opacity(0.1),in:RoundedRectangle(cornerRadius:12))
                 VStack(alignment:.leading,spacing:4) {
-                    Text(headline).font(.title2.bold()).monospacedDigit()
-                    Text(basis).font(.subheadline).foregroundStyle(.secondary)
+                    Text(archived ? "Archived period" : "Current period · " + data["periodLabel"].text)
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    Text(range).font(.headline).foregroundStyle(.primary)
+                        .fixedSize(horizontal:false,vertical:true)
                 }
-                periodBar(selected,title:"Selected",color:theme.accent)
-                periodBar(previous,title:"Previous",color:.secondary)
-                if !changes.isEmpty {
-                    Divider()
-                    Text("Category changes").font(.headline)
-                    ForEach(0..<(expanded ? changes.count : min(3,changes.count)),id:\.self) { index in
-                        changeRow(changes[index])
-                    }
-                    if changes.count > 3 {
-                        Button(expanded ? "Show fewer" : "See all category changes") { expanded.toggle() }
-                            .font(.footnote.bold())
-                    }
-                }
-                Text("Posted purchases only. Excludes pending charges, refunds and transfers. Subcategories roll up to their parent.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+                Spacer(minLength:0)
+                if !periods.isEmpty { Image(systemName:"chevron.down").font(.subheadline.bold()).foregroundStyle(theme.accent) }
+            }.multilineTextAlignment(.leading).padding(16).background(theme.panel,in:RoundedRectangle(cornerRadius:20))
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .disabled(periods.isEmpty)
+        .accessibilityLabel("Spending period")
+        .accessibilityValue((archived ? "Archived, " : "Current, ") + range)
+        .accessibilityHint(periods.isEmpty ? "No earlier periods available" : "Choose a current or archived spending period")
     }
 
-    private var basis: String {
-        let days = Int(selected["days"].number)
-        let prior = Int(previous["days"].number)
-        if days != prior { return "Selected \(days) days vs. previous \(prior) days" }
-        return days == 1 ? "First day of each period" : "First \(days) days of each period"
-    }
-
-    private func periodBar(_ period: JSONValue,title: String,color: Color) -> some View {
-        let cents = period["cents"].number
-        let peak = max(1,max(selected["cents"].number,previous["cents"].number))
-        let perDay = cents / 100 / max(1,period["days"].number)
-        let count = Int(period["count"].number)
-        return VStack(alignment:.leading,spacing:6) {
-            SparedayValueRow {
-                Text(title).font(.subheadline.weight(.medium))
-            } value: {
-                Text((cents/100).dollars).font(.headline).monospacedDigit()
-            }
-            GeometryReader { box in
-                Capsule().fill(color.opacity(0.13))
-                    .overlay(alignment:.leading) {
-                        Capsule().fill(color).frame(width:box.size.width * CGFloat(cents / peak))
-                    }
-            }.frame(height:8).accessibilityHidden(true)
-            Text(SpendingFunding.rangeLabel(period["start"].text,period["end"].text))
-                .font(.subheadline)
-            Text(perDay.dollars + " per day · " + String(count) + (count == 1 ? " purchase" : " purchases"))
-                .font(.caption).foregroundStyle(.secondary)
-        }.accessibilityElement(children:.combine)
-    }
-
-    private func changeRow(_ row: JSONValue) -> some View {
-        let delta = row["delta"].number
-        return SparedayValueRow {
-            VStack(alignment:.leading,spacing:3) {
-                Text(row["name"].text).font(.subheadline.weight(.medium))
-                Text((row["previous"].number/100).dollars + " → " + (row["selected"].number/100).dollars)
-                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-            }
-        } value: {
-            Text((delta > 0 ? "+" : "−") + (abs(delta)/100).dollars)
-                .font(.subheadline.bold()).monospacedDigit()
-                .foregroundStyle(delta < 0 ? Theme.positive : Color.primary)
-        }.accessibilityElement(children:.combine)
-    }
 }
 
 struct SpendingView: View {
@@ -494,54 +460,6 @@ struct SpendingView: View {
     @State private var currentPeriod: JSONValue = .null
     private var archived: Bool { data["period"].text == "custom" }
 
-    private var periodPicker: some View {
-        let periods = currentPeriod["archive"].list
-        let range = SpendingFunding.rangeLabel(data["start"].text,data["end"].text)
-        return Menu {
-            Button {
-                Task { await reload(period:.null) }
-            } label: {
-                let dates = SpendingFunding.rangeLabel(currentPeriod["start"].text,currentPeriod["end"].text)
-                Label("Current · " + dates,systemImage:archived ? "calendar" : "checkmark")
-            }
-            if !periods.isEmpty {
-                Section("Archived periods") {
-                    ForEach(periods.indices,id:\.self) { index in
-                        let period = periods[index]
-                        let selected = archived && period["start"] == data["start"] && period["end"] == data["end"]
-                        Button {
-                            Task { await reload(period:period) }
-                        } label: {
-                            Label(SpendingFunding.rangeLabel(period["start"].text,period["end"].text),
-                                  systemImage:selected ? "checkmark" : "archivebox")
-                        }
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing:12) {
-                Image(systemName:archived ? "archivebox" : "calendar")
-                    .foregroundStyle(theme.accent).frame(width:36,height:36)
-                    .background(theme.accent.opacity(0.1),in:RoundedRectangle(cornerRadius:12))
-                VStack(alignment:.leading,spacing:4) {
-                    Text(archived ? "Archived period" : "Current period · " + data["periodLabel"].text)
-                        .font(.subheadline).foregroundStyle(.secondary)
-                    Text(range).font(.headline).foregroundStyle(.primary)
-                        .fixedSize(horizontal:false,vertical:true)
-                }
-                Spacer(minLength:0)
-                if !periods.isEmpty { Image(systemName:"chevron.down").font(.subheadline.bold()).foregroundStyle(theme.accent) }
-            }.multilineTextAlignment(.leading).padding(16).background(theme.panel,in:RoundedRectangle(cornerRadius:20))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .disabled(loading || busy || store.spendingSyncInProgress || periods.isEmpty)
-        .accessibilityLabel("Spending period")
-        .accessibilityValue((archived ? "Archived, " : "Current, ") + range)
-        .accessibilityHint(periods.isEmpty ? "No earlier periods available" : "Choose a current or archived spending period")
-    }
-
     private func nextFunding(at now: Date) -> SpendingFunding? {
         SpendingFunding.next(in: store.snapshot?.days ?? [], after: Dates.iso(now))
     }
@@ -563,13 +481,14 @@ struct SpendingView: View {
                         if loading || store.spendingSyncInProgress { ProgressView("Updating spending…").frame(maxWidth:.infinity) }
                         if owner && data != .null {
                             if account != .null {
-                                periodPicker
+                                SpendingPeriodPicker(currentPeriod:currentPeriod,data:data) { period in
+                                    Task { await reload(period:period) }
+                                }.disabled(loading || busy || store.spendingSyncInProgress)
                                 #if os(macOS)
                                 macDashboard(width: viewport.size.width - 40)
                                 #else
                                 if !archived { balanceCard }
                                 summaryCard
-                                comparisonCard
                                 if data["transactionCount"].number > 0 {
                                     if !data["netCategories"].list.isEmpty || data["hiddenCategoryCount"].number > 0 { categoriesCard }
                                     if !data["insights"]["daily"].list.isEmpty { dailyCard }
@@ -623,13 +542,12 @@ struct SpendingView: View {
 
         return VStack(alignment: .leading, spacing: dashboardSpacing) {
 
+            if archived { summaryCard }
             LazyVGrid(columns: width >= 820 ? [column, column] : [column], alignment: .leading, spacing: dashboardSpacing) {
-                if !archived { balanceCard }
-                summaryCard
-                if archived { comparisonCard }
-            }
-            if !archived { comparisonCard }
-            LazyVGrid(columns: width >= 820 ? [column, column] : [column], alignment: .leading, spacing: dashboardSpacing) {
+                if !archived {
+                    balanceCard
+                    summaryCard
+                }
                 if hasActivity && (hasCategories || hasMerchants) {
                     VStack(alignment: .leading, spacing: dashboardSpacing) {
                         if hasCategories { categoriesCard }
@@ -790,10 +708,6 @@ struct SpendingView: View {
         .background(theme.accent.opacity(0.08),in:RoundedRectangle(cornerRadius:18))
         .overlay(RoundedRectangle(cornerRadius:18).stroke(theme.accent.opacity(0.25)))
         .accessibilityElement(children:.combine)
-    }
-    private var comparisonCard: some View {
-        SpendingComparisonCard(comparison:data["periodComparison"])
-            .id(account["id"].text + data["start"].text + data["end"].text)
     }
     private var summaryCard: some View {
         Panel {
@@ -1042,17 +956,7 @@ struct SpendingView: View {
         let requested = period ?? (archived ? data : .null)
         let previousAccount = data["selectedAccountId"]
         do {
-            let live = try await store.json("api/bank/overview?period=cycle&compare=cycles")
-            guard version == requestVersion else { return }
-            var result = live
-            if requested != .null && live["selectedAccountId"] == previousAccount,
-               let window = live["archive"].list.first(where: {
-                   $0["start"] == requested["start"] && $0["end"] == requested["end"]
-               }) {
-                let query = spendingQuery(period:"custom",start:window["start"].text,end:window["end"].text,
-                                          account:live["selectedAccountId"].text)
-                result = try await store.json("api/bank/overview" + query + "&compare=cycles")
-            }
+            let (live,result) = try await store.spendingPeriod(requested,previousAccount:previousAccount,compare:false)
             guard version == requestVersion else { return }
             currentPeriod = live
             data = result
