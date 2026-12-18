@@ -7,7 +7,7 @@ const connection={id:'plaid:sandbox:item',environment:'sandbox',itemId:'item',ac
 const tx=(id,amount=10,extra={})=>({transaction_id:id,account_id:'checking',amount,date:'2026-12-04',name:'Sample merchant',merchant_name:'Sample merchant',iso_currency_code:'USD',pending:false,personal_finance_category:{primary:'FOOD_AND_DRINK'},...extra});
 const update=(added=[],modified=[],removed=[])=>({added,modified,removed,cursor:'next',updateStatus:'HISTORICAL_UPDATE_COMPLETE'});
 function fixture(){return {...ledger.empty(),connections:[structuredClone(connection)]};}
-function harness(apiCall,initial=ledger.empty(),options={}){let data=structuredClone(initial);const routes=new Map(),calls=[];const store={read:()=>structuredClone(data),write(next){data=structuredClone(next);return next;}};register({get(p,f){routes.set('GET '+p,f);},post(p,f){routes.set('POST '+p,f);}},{env,directory:'unused',store,call:async(p,b)=>{calls.push({p,b});return apiCall(p,b);},now:()=>new Date('2026-12-04T15:00:00Z'),...options});return {calls,read:store.read,async request(endpoint,body=null,{role='owner',cookie='test-cookie'}={}){const res={code:200,setHeader(){},status(n){this.code=n;return this;},json(v){this.value=v;}};await routes.get((body?'POST':'GET')+' /api/bank/'+endpoint)({body:body||{},query:{},headers:{cookie},billsosSession:{role,username:'test-owner'}},res);return res;}};}
+function harness(apiCall,initial=ledger.empty(),options={}){let data=structuredClone(initial);const routes=new Map(),calls=[];const store={read:()=>structuredClone(data),write(next){data=structuredClone(next);return next;}};register({get(p,f){routes.set('GET '+p,f);},post(p,f){routes.set('POST '+p,f);}},{env,directory:'unused',store,call:async(p,b)=>{calls.push({p,b});return apiCall(p,b);},now:()=>new Date('2026-12-04T15:00:00Z'),...options});return {calls,read:store.read,async request(endpoint,body=null,{role='owner',memberId=null,cookie='test-cookie'}={}){const res={code:200,setHeader(){},status(n){this.code=n;return this;},json(v){this.value=v;}};await routes.get((body?'POST':'GET')+' /api/bank/'+endpoint)({body:body||{},query:{},headers:{cookie},billsosSession:{role,memberId,username:'test-owner'}},res);return res;}};}
 const link=(p,b)=>{
  if(p==='/link/token/create')return {link_token:'synthetic-link-token',hosted_link_url:'https://secure.plaid.com/hl/test',expiration:'2026-12-04T15:30:00Z'};
  if(p==='/link/token/get')return {link_sessions:[{finished_at:'2026-12-04T15:01:00Z',results:{item_add_results:[{public_token:'synthetic-public-token',institution:{name:'Sample Bank'}}]}}]};
@@ -921,7 +921,7 @@ test('remove Coffee into Dining › Coffee, including future imports and subsequ
  assert.deepEqual(overview.categoryTree.filter(i=>i.name==='Coffee').map(i=>i.label),['Dining › Coffee']);
  assert.equal(overview.netCategories.length,1);
  assert.equal(overview.netCategories[0].amountCents,1200);
- assert.ok(overview.transactions.every(t=>t.category===destination&&t.categoryLabel==='Dining › Coffee'));
+ assert.ok(overview.transactions.every(t=>t.categoryKey===destination&&t.category==='Dining › Coffee'&&t.categoryLabel===t.category));
  const synced=ledger.applySync(h.read(),connection,update([coffee('new')]),[account],'2026-12-04T16:00:00Z');
  const v=ledger.present(synced,configuration(env),{category:destination},new Date('2026-12-04T16:00:00Z'));
  assert.equal(v.transactions.length,4);
@@ -1050,4 +1050,30 @@ test('archived comparisons respect shorter transfer periods, zero spend and insu
  assert.equal(matched.selected.cents,0);
  assert.equal(view('2026-12-30','2027-01-01'),null);
  assert.equal(view('2027-01-02','2027-01-04').matched,null);
+});
+
+test('shared older phones see readable custom categories and preserve their keys when editing pending activity',async()=>{
+ const data=ledger.applySync(fixture(),connection,update([
+  tx('pending',1,{merchant_name:'QuickChek',pending:true}),tx('posted',16.81,{merchant_name:'Acme Markets'})
+ ]),[account],'2026-12-04T15:00:00Z');
+ const h=harness(link,data),member={memberId:'partner'};
+ const created=await h.request('category',{revision:data.revision,name:'Groceries',parent:'Dining'});
+ const label='Dining › Groceries',key=created.value.categoryTree.find(i=>i.label===label).key;
+ assert.match(key,/^custom-/);
+ for(const t of data.transactions){
+  const result=await h.request('transaction',{id:t.id,kind:'expense',category:key,revision:h.read().revision});
+  assert.equal(result.code,200);
+ }
+ const shared=(await h.request('overview',null,member)).value;
+ assert.deepEqual(shared.transactions,(await h.request('overview')).value.transactions);
+ assert.ok(shared.transactions.every(t=>t.category===label&&t.categoryLabel===label&&t.categoryKey===key));
+ assert.equal(shared.netCategories[0].name,label);
+ assert.deepEqual(shared.categoryChoices,[label]);
+ const changed=await h.request('transaction',{id:data.transactions[0].id,revision:h.read().revision,kind:'expense',category:label},member);
+ assert.equal(changed.code,200);
+ assert.equal(changed.value.transactions.length,2);
+ assert.ok(h.read().transactions.every(t=>t.userCategory===key));
+ const renamed=await h.request('category',{revision:h.read().revision,key,name:'Snacks',parent:'Dining'});
+ assert.equal(renamed.code,200);
+ assert.equal((await h.request('overview',null,member)).value.transactions[0].category,'Dining › Snacks');
 });

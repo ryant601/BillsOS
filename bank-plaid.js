@@ -498,10 +498,11 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
   return {revision:data.revision,categoryTree:ledger.categoryCatalog(data,environment),merchantRules:ledger.merchantRules(data,environment)};
  });
  route('post','transaction',req=>{const data=current(req.body),t=data.transactions.find(t=>t.id===req.body.id);if(!t)throw new BankError('NOT_FOUND','Choose a spending transaction.');
+  const category=ledger.categoryReference(ledger.categoryCatalog(data,config().environment),req.body.category);
   if(req.body.alwaysCategorize===true){
    const env=config().environment;
    if(!ledger.purchase(t)||req.body.kind!=='expense'||!data.connections.some(c=>c.id===t.connectionId&&c.environment===env&&!c.disconnected))throw new BankError('INVALID_INPUT','Choose an active purchase.');
-   const error=ledger.setMerchantRule(data,env,t.merchant,req.body.category,'always');
+   const error=ledger.setMerchantRule(data,env,t.merchant,category,'always');
    if(error)throw new BankError('INVALID_INPUT',error);
   }
   if(Object.hasOwn(req.body,'hiddenFromCategories')){
@@ -514,7 +515,7 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
     return present(data,req.body);
    }
   }
-  const category=String(req.body.category||'').trim(),kind=req.body.kind;if(category.length>80||!['expense','transfer','income','credit'].includes(kind)||(kind==='expense'&&t.amountCents<0)||(kind==='credit'&&t.amountCents>0)||(kind==='income'&&t.amountCents>=0))throw new BankError('INVALID_INPUT','Choose a valid category and transaction kind.');if(kind!=='income' || category.toLowerCase()!=='delivery income'){
+  const kind=req.body.kind;if(category.length>80||!['expense','transfer','income','credit'].includes(kind)||(kind==='expense'&&t.amountCents<0)||(kind==='credit'&&t.amountCents>0)||(kind==='income'&&t.amountCents>=0))throw new BankError('INVALID_INPUT','Choose a valid category and transaction kind.');if(kind!=='income' || category.toLowerCase()!=='delivery income'){
    delete t.deliveryPlatform;
    delete t.beforeDelivery;
   }else delete t.deliveryIgnored;

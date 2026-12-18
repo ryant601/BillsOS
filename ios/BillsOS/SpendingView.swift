@@ -730,7 +730,7 @@ struct SpendingView: View {
             ForEach(data["incomeCategories"].list.indices,id:\.self) { index in
                 let entry = data["incomeCategories"].list[index]
                 Button {
-                    showActivity(SpendingDrill(title:categoryLabel(entry["name"].text,in:data),filter:"income",category:entry["name"].text))
+                    showActivity(SpendingDrill(title:categoryLabel(entry["name"].text,in:data),filter:"income",category:entry["categoryKey"].text.isEmpty ? entry["name"].text : entry["categoryKey"].text))
                 } label: {
                     HStack {
                         Text(categoryLabel(entry["name"].text,in:data))
@@ -790,7 +790,7 @@ struct SpendingView: View {
         let tint = net > 0 ? SpendingStyle.color(index) : Theme.positive
         let amount = (net < 0 ? "+" : "") + (abs(net)/100).dollars
         let share = net > 0 && total > 0 ? "\(Int((net/total*100).rounded()))% of net spending" : ""
-        return Button { showActivity(SpendingDrill(title:categoryLabel(name,in:data),filter:"posted",category:name)) } label: {
+        return Button { showActivity(SpendingDrill(title:categoryLabel(name,in:data),filter:"posted",category:c["categoryKey"].text.isEmpty ? name : c["categoryKey"].text)) } label: {
             HStack(spacing:10) {
                 Image(systemName:SpendingStyle.icon(name)).frame(width:30,height:30)
                     .foregroundStyle(tint).background(tint.opacity(0.12),in:RoundedRectangle(cornerRadius:9))
@@ -1028,7 +1028,7 @@ private struct SpendingTransactionRow: View {
         let label = value["categoryLabel"].text.isEmpty ? value["category"].text : value["categoryLabel"].text
         let status = value["pending"].flag ? " · Pending" : showsActivityStatus ? " · Posted" : ""
         HStack(alignment: .top, spacing: SparedayLayout.gap) {
-            Image(systemName:value["kind"].text == "transfer" ? "arrow.left.arrow.right" : SpendingStyle.icon(value["category"].text)).font(.subheadline).foregroundStyle(Theme.positive).frame(width:34,height:34).background(Theme.positive.opacity(0.1),in:Circle())
+            Image(systemName:value["kind"].text == "transfer" ? "arrow.left.arrow.right" : SpendingStyle.icon(label)).font(.subheadline).foregroundStyle(Theme.positive).frame(width:34,height:34).background(Theme.positive.opacity(0.1),in:Circle())
                 .accessibilityHidden(true)
             SparedayValueRow {
                 VStack(alignment: .leading, spacing: SparedayLayout.tight) {
@@ -1291,7 +1291,7 @@ struct SpendingTransactionEditor: View {
         var hiddenFromCategories: Bool
 
         init(value: JSONValue) {
-            let category = value["category"].text
+            let category = value["categoryKey"].text.isEmpty ? value["category"].text : value["categoryKey"].text
             choice = value["categoryIsManual"] == .bool(false) || category.isEmpty ? .automatic : .named(category)
             kind = value["kind"].text
             hiddenFromCategories = value["hiddenFromCategories"].flag
@@ -1350,7 +1350,7 @@ struct SpendingTransactionEditor: View {
         }
     }
     private var automaticLabel: String {
-        let current = categoryLabel(value["category"].text,in:data)
+        let current = value["categoryLabel"].text.isEmpty ? categoryLabel(value["category"].text,in:data) : value["categoryLabel"].text
         return savedDraft.choice == .automatic && !current.isEmpty ? "Automatic (\(current))" : "Automatic"
     }
 
