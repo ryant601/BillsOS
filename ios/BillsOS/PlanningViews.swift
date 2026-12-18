@@ -117,7 +117,7 @@ struct BreathingRoomView: View {
                 }
             }
             Section("Payments with an end date") {
-                if store.planning["endings"].list.isEmpty { Text("Add end months to bills in Manage to track future relief.") }
+                if store.planning["endings"].list.isEmpty { Text("Add end months to bills in Hub → Recurring bills to track future relief.") }
                 ForEach(store.planning["endings"].list.indices,id:\.self) { i in
                     let b = store.planning["endings"].list[i]
                     VStack(alignment:.leading,spacing:6) {
@@ -362,7 +362,7 @@ struct SearchPlanView: View {
                     let row = sources[i]
                     Button(row["name"].text) { selected = SourceSelection(value:row) }.disabled(store.snapshot?.viewOnly != false)
                 }
-                if query.isEmpty && sources.isEmpty { Text("Search a name, or favorite an item from Manage for quick access.").foregroundStyle(.secondary) }
+                if query.isEmpty && sources.isEmpty { Text("Search a name, or favorite an item from Hub → Recurring bills for quick access.").foregroundStyle(.secondary) }
             }
             if !query.isEmpty {
                 Section("Cards") {

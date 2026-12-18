@@ -174,8 +174,8 @@ struct LiabilityAccountView: View {
             }
             Section("Payments") {
                 if !item["linkedBillId"].text.isEmpty {
-                    Text("This account is linked to an existing bill. Manage its schedule in Manage to avoid duplicate payments.")
-                    Button("Open Manage",systemImage:"slider.horizontal.3") { NotificationRoute.shared.tab = .manage }
+                    Text("This account is linked to an existing bill. Manage its schedule in Hub → Recurring bills to avoid duplicate payments.")
+                    Button("Open Hub",systemImage:"slider.horizontal.3") { NotificationRoute.shared.tab = .manage }
                 } else {
                     NavigationLink { LiabilityPaymentView(item:item,revision:Int(portfolio["revision"].number),portfolio:$portfolio) } label: { Label("Plan payments",systemImage:"calendar.badge.plus") }
                         .disabled(item["archived"].flag || store.snapshot?.viewOnly != false)

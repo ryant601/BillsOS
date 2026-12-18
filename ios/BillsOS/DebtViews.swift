@@ -341,7 +341,7 @@ struct CardBalanceEditor: View {
                 MoneyField(title:"APR (%)",value:$apr)
                 MoneyField(title:"Monthly payment ($, optional)",value:$payment)
                 MoneyField(title:"Credit limit ($, optional)",value:$limit)
-                Text("Payment and limit values update the tracker. Change scheduled bill amounts in Manage.").font(.footnote).foregroundStyle(.secondary)
+                Text("Payment and limit values update the tracker. Change scheduled bill amounts in Hub → Recurring bills.").font(.footnote).foregroundStyle(.secondary)
                 DatePicker("Balance as of",selection:$date,in:...Date(),displayedComponents:.date)
             }.navigationTitle("Card details").environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
             .saveCancelEditor {

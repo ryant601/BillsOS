@@ -129,8 +129,8 @@ final class MacNotificationDelegate: NSObject, NSApplicationDelegate, UNUserNoti
 private enum MacSection: String, CaseIterable, Identifiable {
     case today, week, calendar, spending, debt, plan, manage, reports, settings
     var id: String { rawValue }
-    var title: String { switch self { case .today: return "Today"; case .week: return "This Week"; case .calendar: return "Bills Calendar"; case .spending: return "Spending"; case .debt: return "Debt"; case .plan: return "Your plan"; case .manage: return "Manage"; case .reports: return "Reports"; case .settings: return "Settings" } }
-    var icon: String { switch self { case .today: return "sun.max.fill"; case .week: return "calendar.badge.clock"; case .calendar: return "calendar"; case .spending: return "cart.fill"; case .debt: return "creditcard"; case .plan: return "leaf"; case .manage: return "slider.horizontal.3"; case .reports: return "chart.bar.xaxis"; case .settings: return "gearshape" } }
+    var title: String { switch self { case .today: return "Today"; case .week: return "This Week"; case .calendar: return "Bills Calendar"; case .spending: return "Spending"; case .debt: return "Debt"; case .plan: return "Your plan"; case .manage: return "Hub"; case .reports: return "Reports"; case .settings: return "Settings" } }
+    var icon: String { switch self { case .today: return "sun.max.fill"; case .week: return "calendar.badge.clock"; case .calendar: return "calendar"; case .spending: return "cart.fill"; case .debt: return "creditcard"; case .plan: return "leaf"; case .manage: return "square.grid.2x2.fill"; case .reports: return "chart.bar.xaxis"; case .settings: return "gearshape" } }
 }
 struct MacWorkspaceView: View {
     @Environment(\.theme) private var theme

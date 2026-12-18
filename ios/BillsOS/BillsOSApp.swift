@@ -172,11 +172,11 @@ struct WorkspaceView: View {
 
     var body: some View {
         TabView(selection:$route.tab) {
-            TodayHome().tabItem { Label(tabTitle("Today", matching:"Manage"),systemImage:"sun.max.fill").accessibilityLabel("Today") }.tag(AppTab.thisWeek)
+            TodayHome().tabItem { Label(tabTitle("Today", matching:"Hub"),systemImage:"sun.max.fill").accessibilityLabel("Today") }.tag(AppTab.thisWeek)
             PaymentCalendarView().tabItem { Label("Bills Calendar",systemImage:"calendar") }.tag(AppTab.calendar)
             NavigationStack { SpendingView() }.tabItem { Label("Spending",systemImage:"cart.fill") }.tag(AppTab.spending)
             NavigationStack { ForecastReportsView() }.tabItem { Label(tabTitle("Reports", matching: "Bills Calendar"), systemImage: "chart.bar.xaxis").accessibilityLabel("Reports") }.tag(AppTab.reports)
-            NavigationStack { ControlCenterView() }.tabItem { Label(tabTitle("Manage", matching: "Today"), systemImage: "slider.horizontal.3").accessibilityLabel("Manage") }.tag(AppTab.manage)
+            NavigationStack { ControlCenterView() }.tabItem { Label(tabTitle("Hub", matching: "Today"), systemImage: "square.grid.2x2.fill").accessibilityLabel("Hub") }.tag(AppTab.manage)
         }
     }
 }

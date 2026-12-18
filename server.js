@@ -34,7 +34,7 @@ app.use((req, res, next) => {
   const file = req.path;
   if (/^\/(?:data|history|backups?|test|scripts|node_modules|docs|ios)(?:\/|$)/i.test(file) ||
       /(?:^|\/)\./.test(file) || /\.(?:json|jsonl|env|log|bak|sql|md|enc)$/i.test(file) ||
-      /^\/(?:server|household|bank-ledger|bank-plaid|calendar-alerts|mobile-push|mobile-api|calendar-suggestion-manager|mobile-workspace|planning-workspace|mobile-history|mobile-widget|payment-plan-migration|liability-manager|credit-card-manager|access-control|assistant-api|bills-data-integrity|calendar-note-cleanup|calendar-adjustment-recovery|html-hotfix-loader|[^/]*-preload)\.js$/i.test(file)) {
+      /^\/(?:server|retirement|household|bank-ledger|bank-plaid|calendar-alerts|mobile-push|mobile-api|calendar-suggestion-manager|mobile-workspace|planning-workspace|mobile-history|mobile-widget|payment-plan-migration|liability-manager|credit-card-manager|access-control|assistant-api|bills-data-integrity|calendar-note-cleanup|calendar-adjustment-recovery|html-hotfix-loader|[^/]*-preload)\.js$/i.test(file)) {
     res.setHeader("Cache-Control", "no-store");
     return res.status(404).end();
   }
@@ -389,6 +389,7 @@ household.register(app,access);
 pushAlerts.register(app);
 require('./mobile-widget').registerOwner(app,widgetDependencies);
 require('./bank-plaid').register(app,{directory:DATA_DIR});
+require('./retirement').register(app,{directory:path.join(DATA_DIR,'retirement')});
 require('./planning-workspace').register(app, {
   readBills:readBillsData, readCompleted:()=>readCheckmarks().completed,
   readPlanning:()=>readTrackerStore('planning','pockets'),

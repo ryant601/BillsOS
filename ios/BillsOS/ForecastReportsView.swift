@@ -21,6 +21,7 @@ struct ForecastReportsView: View {
                             }
                         }.buttonStyle(.plain)
                         DeliveryIncomeCard(refreshID:deliveryRefresh)
+                        RetirementReportCard(refreshID: deliveryRefresh)
                     }
                     NavigationLink { HouseholdForecastReport() } label: {
                         Panel {
@@ -725,5 +726,307 @@ private struct SpendingComparisonCard: View {
                 .font(.subheadline.bold()).monospacedDigit()
                 .foregroundStyle(delta < 0 ? Theme.positive : Color.primary)
         }.accessibilityElement(children:.combine)
+    }
+}
+
+private struct RetirementTrend: View {
+    @Environment(\.theme) private var theme
+    let points: [JSONValue]
+    private func amount(_ row: JSONValue) -> Double { row["cents"].number / 100 }
+    var body: some View {
+        if let start = points.first, let end = points.last, points.count > 1 {
+            let delta = amount(end) - amount(start)
+            let percent = amount(start) > 0 ? (delta / amount(start)).formatted(.percent.precision(.fractionLength(1))) : ""
+            VStack(alignment: .leading, spacing: 8) {
+                Text("\(delta > 0 ? "+" : "")\(delta.dollars)  \(percent)")
+                    .font(.headline).monospacedDigit().foregroundStyle(delta < 0 ? Theme.coral : theme.accent)
+                Text("\(start["date"].text) – \(end["date"].text)").font(.caption).foregroundStyle(.secondary)
+                Chart(points.indices, id: \.self) { i in
+                    let day = Dates.date(points[i]["date"].text)
+                    LineMark(x: .value("Date", day), y: .value("Balance", amount(points[i])))
+                        .foregroundStyle(theme.accent)
+                    PointMark(x: .value("Date", day), y: .value("Balance", amount(points[i])))
+                        .foregroundStyle(theme.accent)
+                }.chartYScale(domain: .automatic(includesZero: false)).frame(height: 156)
+            }
+        } else {
+            Text("Add a second dated balance to see the change.").font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct RetirementReportCard: View {
+    @EnvironmentObject private var store: BillsStore
+    let refreshID: Int
+    @State private var data: JSONValue = .null
+    @State private var selection = ""
+    @State private var error: String?
+    private var accounts: [JSONValue] { data["accounts"].list }
+    private var selected: JSONValue? { accounts.first { $0["id"].text == selection } }
+    private var points: [JSONValue] { selected?["points"].list ?? data["combined"].list }
+    private var total: Double { accounts.reduce(0.0) { $0 + ($1["points"].list.last?["cents"].number ?? 0) } / 100 }
+
+    var body: some View {
+        Panel {
+            Label("Investment growth", systemImage: "chart.line.uptrend.xyaxis").font(.headline)
+            if let error {
+                Text(error).foregroundStyle(Theme.coral)
+                Button("Retry") { Task { await load() } }
+            } else if data == .null {
+                ProgressView("Loading investments")
+            } else if accounts.isEmpty {
+                Text("Link a retirement plan or enter a statement balance to start tracking growth.")
+            } else {
+                Picker("Account", selection: $selection) {
+                    Text("All plans").tag("")
+                    ForEach(accounts.indices, id: \.self) { i in
+                        Text(accounts[i]["provider"].text + " · " + accounts[i]["name"].text).tag(accounts[i]["id"].text)
+                    }
+                }.pickerStyle(.menu)
+                if selected == nil {
+                    Text(total.dollars).font(.title.bold()).monospacedDigit()
+                    Text(accounts.count == 1 ? "Latest balance" : "Latest balances · \(accounts.count) plans").font(.subheadline).foregroundStyle(.secondary)
+                    ForEach(accounts.indices, id: \.self) { i in
+                        let plan = accounts[i]
+                        if let point = plan["points"].list.last {
+                            Text("\(plan["provider"].text) · \(plan["name"].text) · \(point["date"].text) · \((point["cents"].number / 100).dollars)").font(.caption)
+                        }
+                    }
+                } else if let last = points.last {
+                    Text((last["cents"].number / 100).dollars).font(.title.bold()).monospacedDigit()
+                    Text(last["date"].text).font(.caption)
+                }
+                if selected == nil && accounts.count > 1 {
+                    Text("Combined change uses dates with a balance for every plan.").font(.footnote).foregroundStyle(.secondary)
+                }
+                RetirementTrend(points: points)
+                Text("Balance change includes contributions, withdrawals and market movement. Linked dates show when balances were retrieved.").font(.footnote).foregroundStyle(.secondary)
+                if data["connections"].list.contains(where: { !$0["warning"].text.isEmpty }) {
+                    Text("Some balances could not be refreshed. Review your connections.").foregroundStyle(Theme.coral)
+                }
+            }
+            NavigationLink("View investments") { RetirementView() }
+        }.task(id: refreshID) { await load() }
+    }
+    @MainActor private func load() async {
+        do {
+            data = try await store.json("api/retirement", body: ["action":"refresh"])
+            if selected == nil { selection = "" }
+            error = nil
+        } catch { self.error = RequestFeedback.refresh(error) }
+    }
+}
+
+private struct BalanceDraft: Identifiable {
+    let id = UUID()
+    let plan: JSONValue
+    let point: JSONValue
+    let revision: Double
+}
+
+struct RetirementView: View {
+    @EnvironmentObject private var store: BillsStore
+    @Environment(\.scenePhase) private var phase
+    @State private var data: JSONValue = .null
+    @State private var draft: BalanceDraft?
+    @State private var busy = false
+    @State private var error: String?
+    @State private var disconnect: JSONValue?
+    @State private var provider: String?
+    private var accounts: [JSONValue] { data["accounts"].list }
+    private var connections: [JSONValue] { data["connections"].list }
+    private var pending: Bool { !data["pending"].text.isEmpty }
+
+    var body: some View {
+        ZStack {
+            AppBackground()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if busy { ProgressView("Updating investments") }
+                    if let error {
+                        Text(error).foregroundStyle(Theme.coral)
+                        Button("Retry refresh") { refresh() }
+                    }
+                    if data != .null {
+                        if !accounts.isEmpty {
+                            Panel {
+                                Text("Household retirement").font(.headline)
+                                let total = accounts.reduce(0.0) { $0 + ($1["points"].list.last?["cents"].number ?? 0) }
+                                Text((total / 100).dollars).font(.largeTitle.bold()).monospacedDigit()
+                                Text("Latest balance from each plan · Excluded from spendable cash").font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                        linkPanel
+                        ForEach(accounts.indices, id: \.self) { index in
+                            planCard(accounts[index])
+                        }
+                    }
+                }.frame(maxWidth: 760).padding(20).disabled(busy)
+            }.refreshable { await run("refresh", ["force":true]) }
+        }.navigationTitle("Investments")
+        .toolbar {
+            ToolbarItem(placement: .billsTrailing) {
+                Button("Refresh", systemImage:"arrow.clockwise") { refresh() }.disabled(busy)
+            }
+        }
+        .task { await run("refresh") }
+        .onChange(of: phase) { _, next in
+            if next == .active && pending { Task { await run("finish") } }
+        }
+        .sheet(item: $draft) { item in
+            StatementEditor(item: item, providers: data["providers"].list.map { $0.text }) { values in
+                data = try await store.json("api/retirement", body: values)
+                error = nil
+            }.billsSheetSize()
+        }
+        .alert("Share linked balances?", isPresented: Binding(get: { provider != nil }, set: { if !$0 { provider = nil } }), presenting: provider) { name in
+            Button("Continue to Plaid") { Task { await run("start", ["provider":name]) } }
+            Button("Cancel", role:.cancel) {}
+        } message: { name in
+            Text("Search for \(name) and select only retirement accounts. All authorized USD investment balances will be visible to your household. Avoid linking a plan already listed. Return here after linking.")
+        }
+        .alert("Disconnect this provider?", isPresented: Binding(get: { disconnect != nil }, set: { if !$0 { disconnect = nil } }), presenting: disconnect) { connection in
+            Button("Disconnect", role:.destructive) { Task { await run("disconnect", ["id":connection["id"].text]) } }
+            Button("Cancel", role:.cancel) {}
+        } message: { connection in
+            Text("Stop updates from \(connection["provider"].text)? Saved balances will remain as manual entries.")
+        }
+    }
+
+    private var linkPanel: some View {
+        Panel {
+            Text("Retirement plans").font(.headline)
+            Text("Shared with both household members. Your connections refresh on sign-in or when you open Investments or Reports, up to every six hours.").font(.footnote).foregroundStyle(.secondary)
+            ForEach(connections.indices, id: \.self) { i in
+                let link = connections[i]
+                Label(link["provider"].text, systemImage:"link").font(.headline)
+                if !link["warning"].text.isEmpty { Text(link["warning"].text).foregroundStyle(Theme.coral) }
+                if link["mine"].flag {
+                    Button("Disconnect", role:.destructive) { disconnect = link }
+                } else { Text("Linked by your household member").font(.caption) }
+            }
+            if pending {
+                Text("Return from Plaid to finish linking \(data["pending"].text).")
+                Button("Finish linking") { Task { await run("finish") } }.buttonStyle(.borderedProminent)
+                Button("Cancel linking") { Task { await run("cancel") } }
+            } else if data["available"].flag {
+                ForEach(["Fidelity NetBenefits","TIAA"], id: \.self) { name in
+                    if !connections.contains(where: { $0["mine"].flag && $0["provider"].text == name }) {
+                        Button("Link " + name, systemImage:"link.badge.plus") { provider = name }.buttonStyle(.bordered)
+                    }
+                }
+            } else { Text("Live linking is unavailable. You can enter a statement balance below.") }
+            Button("Add a plan manually", systemImage:"plus.circle") { edit(.null) }
+        }
+    }
+
+    private func planCard(_ plan: JSONValue) -> some View {
+        let points = plan["points"].list
+        return Panel {
+            Text(plan["provider"].text).font(.subheadline).foregroundStyle(.secondary)
+            Text(plan["name"].text).font(.headline)
+            if let last = points.last {
+                Text((last["cents"].number / 100).dollars).font(.title2.bold()).monospacedDigit()
+                Text((plan["linked"].flag ? "Retrieved " : "Statement ") + last["date"].text).font(.caption)
+            }
+            if !plan["linked"].flag { Button("Record balance") { edit(plan) } }
+            DisclosureGroup("Balance history") {
+                ForEach(Array(points.indices.reversed()), id: \.self) { i in
+                    let point = points[i]
+                    let label = point["date"].text + " · " + (point["cents"].number / 100).dollars
+                    if plan["linked"].flag { Text(label) }
+                    else { Button(label) { edit(plan, point) } }
+                }
+            }
+        }
+    }
+    private func edit(_ plan: JSONValue, _ point: JSONValue = .null) {
+        draft = BalanceDraft(plan: plan, point: point, revision: data["revision"].number)
+    }
+    private func refresh() { Task { await run("refresh", ["force":true]) } }
+    @MainActor private func run(_ action: String, _ extra: [String:Any] = [:]) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        var body = extra
+        body["action"] = action
+        body["revision"] = data["revision"].number
+        do {
+            let result = try await store.json("api/retirement", body: body)
+            if action == "start" {
+                data = try await store.json("api/retirement")
+                guard let url = BankLinkValidation.hostedURL(result["url"].text), await PlatformBrowser.open(url) else {
+                    throw APIError.message("Could not open Plaid. Cancel linking and try again.")
+                }
+            } else { data = result }
+            error = nil
+        } catch { self.error = RequestFeedback.refresh(error) }
+    }
+}
+
+private struct StatementEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    let item: BalanceDraft
+    let providers: [String]
+    let save: ([String:Any]) async throws -> Void
+    @State private var provider = "Fidelity NetBenefits"
+    @State private var name = ""
+    @State private var day = Date()
+    @State private var amount = ""
+    @State private var confirming = false
+    @State private var removing = false
+    @State private var error: String?
+    private var creating: Bool { item.plan == .null }
+    private var editing: Bool { item.point != .null }
+    private var date: String { editing ? item.point["date"].text : Dates.iso(day) }
+    private var duplicate: Bool { !editing && item.plan["points"].list.contains { $0["date"].text == date } }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if creating {
+                    Picker("Provider", selection: $provider) {
+                        ForEach(providers, id: \.self) { Text($0).tag($0) }
+                    }
+                    TextField("Plan name", text: $name).sparedayEntryField()
+                } else { Text(item.plan["name"].text).font(.headline) }
+                if editing { Text(date) }
+                else { DatePicker("Statement date", selection: $day, in: ...Date(), displayedComponents: .date) }
+                Section("Balance in USD") {
+                    MoneyField(title:"0.00",value:$amount)
+                    Text("Shared with your household. Enter a balance only, without account numbers.").font(.footnote)
+                    if duplicate { Text("This date already has a balance. Tap it in Balance history to edit it.").foregroundStyle(Theme.coral) }
+                }
+                if editing {
+                    Button("Remove balance", role:.destructive) { confirming = true }
+                    if let error { Text(error).foregroundStyle(Theme.coral) }
+                }
+            }.formStyle(.grouped).environment(\.timeZone, Dates.timeZone)
+            .navigationTitle(creating ? "Add retirement plan" : "Statement balance")
+            .onAppear {
+                if editing { amount = String(format:"%.2f", locale:Locale(identifier:"en_US_POSIX"), item.point["cents"].number / 100) }
+            }
+            .alert("Remove this balance?", isPresented:$confirming) {
+                Button("Remove",role:.destructive) {
+                    removing = true
+                    Task {
+                        defer { removing = false }
+                        do { try await submit("remove") }
+                        catch { self.error = RequestFeedback.message(error) }
+                    }
+                }
+                Button("Cancel",role:.cancel) {}
+            } message: {
+                Text(item.plan["points"].list.count == 1 ? "This is the only balance. The plan will also be removed for both household members." : "Remove the entry for \(date) for both household members?")
+            }
+            .saveCancelEditor(disabled: duplicate || amount.isEmpty || (creating && name.isEmpty)) {
+                try await submit(creating ? "create" : "save")
+            }.disabled(removing).interactiveDismissDisabled(removing)
+        }
+    }
+    @MainActor private func submit(_ action: String) async throws {
+        try await save(["id":item.plan["id"].text,"action":action,"provider":provider,"name":name,
+                        "balance":amount.trimmingCharacters(in:.whitespacesAndNewlines),"date":date,"revision":item.revision])
+        dismiss()
     }
 }

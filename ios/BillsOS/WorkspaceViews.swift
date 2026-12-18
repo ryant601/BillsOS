@@ -494,12 +494,73 @@ struct OccurrenceEditor: View {
 struct SourceSelection: Identifiable { let value: JSONValue; var id: String { value["collection"].text+value["id"].text } }
 struct ControlCenterView: View {
     @EnvironmentObject private var store: BillsStore
+    @Environment(\.theme) private var theme
+    @State private var settings = false
+
+    private func card(_ title: String, _ icon: String, _ detail: String) -> some View {
+        Panel {
+            HStack(spacing: 12) {
+                Image(systemName: icon).font(.title3).foregroundStyle(theme.accent)
+                    .frame(width: 44, height: 44).background(theme.accent.opacity(0.1), in: Circle())
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.headline)
+                    Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                }.multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+            }
+        }.contentShape(Rectangle())
+    }
+
+    var body: some View {
+        let sources = store.workspace["sources"].list
+        let count = sources.filter { $0["collection"].text == "bills" && $0["active"] != .bool(false) }.count
+        ZStack {
+            AppBackground()
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 320, maximum: 560), spacing: 16)], spacing: 16) {
+                    NavigationLink { ScheduleLibrary() } label: {
+                        card("Recurring bills", "calendar.badge.clock", sources.isEmpty ? "Edit schedules and add bills" : "\(count) active · Edit schedules and amounts")
+                    }
+                    if store.signedIn && !store.demo && store.snapshot?.viewOnly == false {
+                        NavigationLink { RetirementView() } label: {
+                            card("Investments", "chart.line.uptrend.xyaxis", "Retirement accounts and balance history")
+                        }
+                    }
+                    NavigationLink { ScheduleLibrary(section: "income") } label: {
+                        card("Income & funding", "banknote", "Paychecks and spending transfers")
+                    }
+                    NavigationLink { ScheduleLibrary(section: "oneTimeEvents") } label: {
+                        card("One-time items", "calendar.badge.plus", "Individual payments and deposits")
+                    }
+                    NavigationLink { DebtAccountsContent() } label: {
+                        card("Debt", "creditcard", "Credit cards and loans")
+                    }
+                    NavigationLink { PlanningHubView() } label: {
+                        card("Your plan", "leaf", "Savings and cash-flow tools")
+                    }
+                    NavigationLink { RecentChangesView() } label: {
+                        card("Recent changes", "clock.arrow.circlepath", store.workspace["history"].list.first?["label"].text ?? "Review and undo calendar edits")
+                    }
+                    Button { settings = true } label: {
+                        card("Settings", "gearshape", "Household, appearance and alerts")
+                    }
+                }.buttonStyle(.plain).padding(20)
+            }.refreshable { await store.refresh() }
+        }.navigationTitle("Hub")
+        .sheet(isPresented: $settings) { SettingsView().billsSheetSize() }
+        .task { await store.refresh() }
+    }
+}
+
+private struct ScheduleLibrary: View {
+    init(section: String = "bills") { _section = State(initialValue: section) }
+    @EnvironmentObject private var store: BillsStore
     @State private var search = ""
     @State private var section = "bills"
     @State private var selected: SourceSelection?
     @State private var income = false
     @AppStorage("manage-show-hidden") private var showHidden = false
-    @State private var settings = false
     @State private var visibilityError: String?
     private func isHidden(_ row: JSONValue) -> Bool {
         store.planning["hiddenSources"].list.contains { $0["sourceId"] == row["id"] && $0["collection"] == row["collection"] }
@@ -523,12 +584,6 @@ struct ControlCenterView: View {
         let rows = showHidden ? matches : matches.filter { !$0.hidden }
         List {
             Section {
-                NavigationLink { PlanningHubView() } label: { Label("Your plan",systemImage:"leaf") }
-                #if os(iOS)
-                NavigationLink { DebtAccountsContent() } label: { Label("Debt",systemImage:"creditcard") }
-                #endif
-            }
-            Section {
                 Picker("Section",selection:$section) {
                     Text("Bills").tag("bills"); Text("Income").tag("income"); Text("One-time").tag("oneTimeEvents"); Text("Funding").tag("funding")
                 }.pickerStyle(.menu)
@@ -543,7 +598,7 @@ struct ControlCenterView: View {
                 let (row, hidden) = rows[i]
                 Button { selected = SourceSelection(value:row) } label: {
                     HStack {
-                        VStack(alignment:.leading) { Text(row["name"].text); if hidden { Label("Hidden from Manage",systemImage:"eye.slash").font(.caption).foregroundStyle(.secondary) }; Text(row["active"] == .bool(false) ? "Inactive" : row["date"].text.isEmpty ? "Recurring schedule" : Dates.label(row["date"].text)).font(.caption).foregroundStyle(.secondary) }
+                        VStack(alignment:.leading) { Text(row["name"].text); if hidden { Label("Hidden from Schedules",systemImage:"eye.slash").font(.caption).foregroundStyle(.secondary) }; Text(row["active"] == .bool(false) ? "Inactive" : row["date"].text.isEmpty ? "Recurring schedule" : Dates.label(row["date"].text)).font(.caption).foregroundStyle(.secondary) }
                         Spacer(); Text(abs(row["amount"].number).dollars).monospacedDigit()
                     }
                 }.disabled(store.demo || store.snapshot?.viewOnly != false)
@@ -558,9 +613,7 @@ struct ControlCenterView: View {
                     visibilityButton(row,hidden:hidden)
                 }
             }
-        }.navigationTitle("Manage").searchable(text:$search,prompt:"Search saved items")
-        .toolbar { ToolbarItemGroup(placement:.billsTrailing) { NavigationLink { RecentChangesView() } label: { Label("Recent changes",systemImage:"clock.arrow.circlepath") }; Button { settings = true } label: { Label("Settings",systemImage:"gearshape") } } }
-        .sheet(isPresented:$settings) { SettingsView().billsSheetSize() }
+        }.navigationTitle("Schedules").searchable(text:$search,prompt:"Search saved items")
         .refreshable { await store.refresh() }
         .sheet(item:$selected) { SourceEditor(row:$0.value).billsSheetSize() }
         .sheet(isPresented:$income) { IncomeForm().billsSheetSize() }
@@ -571,7 +624,7 @@ struct ControlCenterView: View {
     }
 
     private func visibilityButton(_ row: JSONValue, hidden: Bool) -> some View {
-        return Button(hidden ? "Restore in Manage" : "Hide from Manage",systemImage:hidden ? "eye" : "eye.slash") {
+        return Button(hidden ? "Restore in Schedules" : "Hide from Schedules",systemImage:hidden ? "eye" : "eye.slash") {
             updateOrganization("source-visibility",values:["id":row["id"].text,"collection":row["collection"].text,"hidden":!hidden])
         }.disabled(!canOrganize)
     }
