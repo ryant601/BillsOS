@@ -432,14 +432,32 @@ function protectPockets(input, readPlanning) {
   if(!Number.isFinite(earmarked)||earmarked<0||!Number.isFinite(cashFloor)||cashFloor<0||buffer>1000000)throw new Error('Review your cash floor and bill-pay savings pockets before planning debt payments.');
   return {input:{...input,buffer},earmarked,cashFloor,buffer};
 }
+function bonusExcluded(item){
+  return item.includeInBonus === false || (item.includeInBonus !== true && (item.fixedPaymentPlan || /^fixed payment plan$/i.test(item.category||'')));
+}
+function sameDebt(card,item){
+  return card.id===item.originCardId || (item.linkedBillId && card.sourceBillId===item.linkedBillId);
+}
 function comparePlan(data, input, deps) {
     const date = deps.currentDate();
     let portfolio = discover(data, deps.readStore(), date);
     const omitted = [];
-    if (input.sandbox) for (const item of deps.readLiabilities?.().items || []) {
+    const liabilities=input.sandbox ? deps.readLiabilities?.().items || [] : [];
+    const blocked=new Set(portfolio.filter(isPaymentPlan).map(c=>c.id));
+    for(const item of liabilities){
+      if(item.removed||item.archived||!bonusExcluded(item))continue;
+      blocked.add('liability:'+item.id);
+      for(const card of portfolio)if(sameDebt(card,item))blocked.add(card.id);
+    }
+    if(input.sandbox){
+      portfolio=portfolio.filter(c=>!blocked.has(c.id));
+      if(input.allocations && !Array.isArray(input.allocations) && typeof input.allocations==='object')
+        input={...input,allocations:Object.fromEntries(Object.entries(input.allocations).filter(([id])=>!blocked.has(id)))};
+    }
+    for (const item of liabilities) {
       if (item.removed || item.archived) continue;
-      if (Number(item.monthlyCharge) > 0 || (input.includeLmcc && /\blmcc\b|lake mohawk.*dues/i.test(item.name) && !/\b2026\b|arrears|past due/i.test(item.name))) { omitted.push(item.name); continue; }
-      if (portfolio.some(card => card.id === item.originCardId || (item.linkedBillId && card.sourceBillId === item.linkedBillId))) continue;
+      if (bonusExcluded(item) || Number(item.monthlyCharge) > 0 || (input.includeLmcc && /\blmcc\b|lake mohawk.*dues/i.test(item.name) && !/\b2026\b|arrears|past due/i.test(item.name))) { omitted.push(item.name); continue; }
+      if (portfolio.some(card => sameDebt(card,item))) continue;
       portfolio.push({...item, id:'liability:' + item.id, liabilitySourceId:item.id, sourceBillId:item.linkedBillId || undefined, paymentPlan:false});
     }
     const protection=protectPockets(input,deps.readPlanning);
@@ -452,8 +470,22 @@ function comparePlan(data, input, deps) {
 function register(app, deps) {
   const { readStore, writeStore, readBills, writeBills, currentDate = today } = deps;
   const get = () => { const s = readStore(); return { ...s, revision: s.revision || 0, cards: discover(readBills(), s) }; };
-  const withEstimates = s => {const cards=s.cards.filter(c=>!c.removed&&!c.paymentPlan);return {revision:s.revision,bonusDraft:s.bonusDraft || null,cards,removed:s.cards.filter(c=>c.removed&&!c.paymentPlan).map(c=>({id:c.id,name:c.name})),estimates:estimateBalances(readBills(),cards,deps.readCompleted?deps.readCompleted():{})};};
+  const withEstimates = s => {const cards=s.cards.filter(c=>!c.removed&&!c.paymentPlan);const excluded=(deps.readLiabilities?.().items||[]).filter(i=>!i.removed&&!i.archived&&bonusExcluded(i));
+    const bonusCards=cards.filter(c=>!c.archived&&!excluded.some(i=>sameDebt(c,i)));
+    return {revision:s.revision,bonusCards:bonusCards.map(({id,name})=>({id,name})),bonusDraft:s.bonusDraft || null,cards,removed:s.cards.filter(c=>c.removed&&!c.paymentPlan).map(c=>({id:c.id,name:c.name})),estimates:estimateBalances(readBills(),cards,deps.readCompleted?deps.readCompleted():{})};};
   app.get('/api/credit-cards', (_req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json(withEstimates(get())); });
+  app.post('/api/credit-cards/move-plan',(req,res)=>{
+    if(req.billsosSession?.role!=='owner')return res.status(403).json({error:'Owner access required.'});
+    try{
+      const s=get(),body=req.body;
+      if(body.revision!==s.revision||body.liabilityRevision!==(deps.readLiabilities().revision||0))
+        return res.status(409).json({error:'Debt accounts changed. Refresh before moving this card.'});
+      if(typeof body.target!=='string'||!s.cards.some(c=>c.id===body.id&&!c.removed&&!c.archived&&!c.paymentPlan))
+        throw Error('Refresh and choose an active card and destination.');
+      deps.movePlan({id:body.id,target:body.target});
+      res.json(withEstimates(get()));
+    }catch(e){res.status(400).json({error:e.message});}
+  });
   app.post('/api/credit-cards', (req, res) => {
     try {
       const s = get();

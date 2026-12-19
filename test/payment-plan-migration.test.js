@@ -36,3 +36,52 @@ test('fixed plans disappear from Credit Cards; liabilities can be removed and re
  const h=harness(registerLiabilities,f.liabilities(),f.data),item=f.liabilities().items.find(i=>i.originCardId==='amex');let r=h.call('POST','/api/liabilities/remove',{id:item.id,revision:3});assert.equal(r.body.items.some(i=>i.id===item.id),false);assert.equal(r.body.removed[0].id,item.id);
  r=h.call('POST','/api/liabilities/restore',{id:item.id,revision:4});assert.equal(r.body.items.find(i=>i.id===item.id).balance,900);assert.equal(h.writes(),0);
 });
+
+test('Strata reuses the existing plan, preserving plan terms and both histories without new calendar rows',()=>{
+ const f=fixture();f.data.bills=[];
+ const card={id:'strata',sourceBillId:'strata-bill',name:'Citi Strata',balance:2000,apr:25,history:[{date:'2026-09-01',balance:2100}]};
+ const plan={id:'old-plan',name:'Strata',balance:1750,apr:2,payment:50,firstDate:'2026-12-20',history:[{date:'2026-11-01',balance:1750}]};
+ f.cards().cards=[card];f.liabilities().items=[plan];f.deps.convertStrata=true;
+ const before=structuredClone(f.data);
+ migratePaymentPlans(f.deps,'2026-11-05');
+ const [item]=f.liabilities().items;
+ assert.equal(f.liabilities().items.length,1);
+ assert.equal(item.id,plan.id);assert.equal(item.balance,1750);assert.equal(item.payment,50);
+ assert.equal(item.apr,2);assert.equal(item.history.length,2);assert.equal(item.includeInBonus,false);
+ assert.equal(item.linkedBillId,'strata-bill');assert.equal(f.cards().cards[0].movedToLiabilityId,plan.id);
+ item.includeInBonus=true;
+ migratePaymentPlans(f.deps,'2026-11-05');
+ assert.equal(f.liabilities().items[0].includeInBonus,true);
+ assert.deepEqual(f.data,before);
+});
+test('ambiguous Strata names never merge and explicit moves reject conflicting bill links',()=>{
+ const f=fixture();f.data.bills=[];f.deps.convertStrata=true;
+ f.cards().cards=[{id:'c',name:'Citi Strata',sourceBillId:'one'}];
+ f.liabilities().items=[{id:'a',name:'Strata',linkedBillId:'two'},{id:'b',name:'Strata'}];
+ migratePaymentPlans(f.deps,'2026-11-05');
+ assert.equal(f.cards().cards[0].paymentPlan,false);
+ assert.throws(()=>migratePaymentPlans(f.deps,'2026-11-05',{id:'c',target:'a'}),/conflicting/);
+ assert.equal(f.liabilities().items.length,2);
+});
+
+test('move route requires owner and both current revisions, then reuses the selected liability',()=>{
+ const f=fixture(),routes=new Map();
+ f.data.bills=[];f.cards().cards=[{id:'c',name:'Card',balance:100,apr:0}];
+ registerCards({get(){},post(p,fn){routes.set(p,fn);}},{
+  readStore:f.deps.readCards,readBills:f.deps.readBills,readLiabilities:f.deps.readLiabilities,
+  movePlan:move=>migratePaymentPlans(f.deps,'2026-11-05',move)
+ });
+ function post(role,liabilityRevision){
+  const res={code:200,status(n){this.code=n;return this;},json(v){this.value=v;}};
+  routes.get('/api/credit-cards/move-plan')({billsosSession:{role},body:{revision:3,liabilityRevision,id:'c',target:'hoa'}},res);
+  return res;
+ }
+ assert.equal(post('viewer',2).code,403);
+ assert.equal(post('owner',1).code,409);
+ const result=post('owner',2);
+ assert.equal(result.code,200);
+ assert.equal(result.value.cards.length,0);
+ assert.equal(f.liabilities().items.length,1);
+ assert.equal(f.liabilities().items[0].originCardId,'c');
+ assert.equal(post('owner',2).code,409);
+});

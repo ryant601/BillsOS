@@ -42,7 +42,7 @@ struct DebtAccountsContent: View {
                         ForEach(rows.indices,id:\.self) { i in
                             let item = rows[i]
                             if section == "cards" {
-                                NavigationLink { CardAccountView(id:item["id"].text,portfolio:$cards) } label: { CardAccountSummary(card:item,estimate:estimate(item["id"].text)) }.buttonStyle(.plain)
+                                NavigationLink { CardAccountView(id:item["id"].text,portfolio:$cards, moved: { section = "liabilities"; search = ""; Task { await load() } }) } label: { CardAccountSummary(card:item,estimate:estimate(item["id"].text)) }.buttonStyle(.plain)
                             } else {
                                 NavigationLink { LiabilityAccountView(id:item["id"].text,portfolio:$liabilities) } label: {
                                     Panel {
@@ -123,6 +123,9 @@ struct CardAccountView: View {
     @EnvironmentObject private var store: BillsStore
     let id: String
     @Binding var portfolio: JSONValue
+    var moved: (() -> Void)? = nil
+    @Environment(\.dismiss) private var dismiss
+    @State private var moving = false
     @State private var editing = false
     private var card: JSONValue { portfolio["cards"].list.first { $0["id"].text == id } ?? .null }
     private var estimate: JSONValue { portfolio["estimates"].list.first { $0["cardId"].text == id } ?? .null }
@@ -134,6 +137,10 @@ struct CardAccountView: View {
                 if card["payment"] != .null { MetricLine(label:"Monthly payment",value:card["payment"].number) }
                 if card["limit"] != .null { MetricLine(label:"Credit limit",value:card["limit"].number) }
                 Button("Update card details",systemImage:"square.and.pencil") { editing = true }.disabled(store.snapshot?.viewOnly != false)
+                if !card["archived"].flag {
+                    Button("Move to payment plan", systemImage:"arrow.right.circle") { moving = true }
+                        .disabled(store.snapshot?.viewOnly != false || store.demo)
+                }
                 NavigationLink { DebtPlannerView(bonus:false) } label: { Label("Compare payoff options",systemImage:"arrow.down.right.circle") }
             }
             Section("Month-by-month estimates") {
@@ -148,6 +155,14 @@ struct CardAccountView: View {
                 Text("Estimates use the recorded APR and scheduled payments, with no new purchases or fees assumed. Confirm issuer balances before paying.").font(.footnote).foregroundStyle(.secondary)
             }
         }.navigationTitle(card["name"].text).billsTitleStyle()
+        .sheet(isPresented:$moving) {
+            MoveCardToPlan(card:card, revision:portfolio["revision"].number) { updated in
+                moving = false
+                portfolio = updated
+                dismiss()
+                moved?()
+            }.billsSheetSize()
+        }
         .sheet(isPresented:$editing) { CardBalanceEditor(card:card,revision:Int(portfolio["revision"].number)) { portfolio = $0 }.billsSheetSize() }
         .refreshable { do { portfolio = try await store.json("api/credit-cards") } catch { store.error = RequestFeedback.refresh(error) } }
     }
@@ -170,6 +185,7 @@ struct LiabilityAccountView: View {
                 MetricLine(label:"New charges / month",value:item["monthlyCharge"].number)
                 if item["payment"].number > 0 { MetricLine(label:"Fixed payment",value:item["payment"].number) }
                 if item["archived"].flag { Text("Archived · excluded from active planning").font(.caption) }
+                if !bonusEnabled(item) { Label("Excluded from Bonus Sandbox", systemImage:"gift").font(.caption) }
                 Button("Edit liability",systemImage:"square.and.pencil") { editing = true }.disabled(store.snapshot?.viewOnly != false)
             }
             Section("Payments") {
@@ -230,6 +246,7 @@ struct LiabilityEditor: View {
     @State private var date: Date
     @State private var firstDate: Date
     @State private var linkedBill: String
+    @State private var includeInBonus: Bool
     @State private var archived: Bool
     init(item: JSONValue,portfolio: Binding<JSONValue>) {
         self.item = item; _portfolio = portfolio
@@ -237,6 +254,7 @@ struct LiabilityEditor: View {
         _balance = State(initialValue:item["balance"].text); _apr = State(initialValue:item["apr"].text); _payment = State(initialValue:item["payment"].text)
         _charges = State(initialValue:item["monthlyCharge"] == .null ? "0" : item["monthlyCharge"].text)
         _date = State(initialValue:Dates.date(item["balanceAsOf"].text)); _firstDate = State(initialValue:Dates.date(item["firstDate"].text))
+        _includeInBonus = State(initialValue: bonusEnabled(item))
         _linkedBill = State(initialValue:item["linkedBillId"].text); _archived = State(initialValue:item["archived"].flag)
     }
     var body: some View {
@@ -249,6 +267,8 @@ struct LiabilityEditor: View {
                     DatePicker("Balance as of",selection:$date,in:...Date(),displayedComponents:.date)
                     MoneyField(title:"APR (%) · enter 0 if interest-free",value:$apr)
                     MoneyField(title:"New charges each month ($)",value:$charges)
+                    Toggle("Include in Bonus Sandbox", isOn:$includeInBonus)
+                    Text("Turning this off keeps scheduled payments in cash flow and excludes this debt from bonus allocations.").font(.footnote).foregroundStyle(.secondary)
                     Toggle("Archived",isOn:$archived)
                 }
                 Section("Schedule") {
@@ -264,6 +284,7 @@ struct LiabilityEditor: View {
             .environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
             .saveCancelEditor(disabled:name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty) {
                 var value = item.any as? [String:Any] ?? [:]
+                value["includeInBonus"] = includeInBonus
                 value["name"] = name; value["category"] = category; value["balance"] = balance; value["apr"] = apr; value["payment"] = payment; value["monthlyCharge"] = charges
                 value["balanceAsOf"] = Dates.iso(date); value["firstDate"] = Dates.iso(firstDate); value["linkedBillId"] = linkedBill; value["archived"] = archived
                 portfolio = try await store.json("api/liabilities",body:["revision":portfolio["revision"].number,"item":value]); dismiss()
@@ -327,5 +348,80 @@ struct LiabilityPaymentView: View {
         }.navigationTitle("Plan liability payments").billsTitleStyle()
         .environment(\.timeZone,TimeZone(identifier:"America/New_York")!)
         .onChange(of:signature) { result = .null; message = nil }
+    }
+}
+
+private func bonusEnabled(_ item: JSONValue) -> Bool {
+    if item["includeInBonus"] != .null { return item["includeInBonus"].flag }
+    return !item["fixedPaymentPlan"].flag && item["category"].text.lowercased() != "fixed payment plan"
+}
+
+private struct MoveCardToPlan: View {
+    @EnvironmentObject private var store: BillsStore
+    @Environment(\.dismiss) private var dismiss
+    let card: JSONValue
+    let revision: Double
+    let saved: (JSONValue) -> Void
+    @State private var data: JSONValue = .null
+    @State private var target = "choose"
+    @State private var error: String?
+    @State private var confirm = false
+    @State private var saving = false
+    private var items: [JSONValue] {
+        data["items"].list.filter { !$0["archived"].flag && $0["originCardId"].text.isEmpty }
+    }
+    private var destination: String {
+        items.first { $0["id"].text == target }?["name"].text ?? "a new liability"
+    }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Credit card") { Text(card["name"].text).font(.headline) }
+                if data != .null {
+                    Section("Destination") {
+                        Picker("Liability", selection:$target) {
+                            Text("Choose a liability").tag("choose")
+                            ForEach(items.indices, id: \.self) { i in
+                                let item = items[i]
+                                Text(item["name"].text + " · " + item["balance"].number.dollars).tag(item["id"].text)
+                            }
+                            Text("Create new liability").tag("")
+                        }
+                        Text("Choose the plan you already entered to keep its terms and combine balance history. Calendar payments stay unchanged.").font(.footnote)
+                        Text("This plan will be excluded from Bonus Sandbox. You can change that in Edit liability.").font(.footnote)
+                    }
+                    Button("Move to payment plan") { confirm = true }.disabled(target == "choose")
+                } else if error == nil { ProgressView("Loading liabilities") }
+                if let error {
+                    Text(error).foregroundStyle(Theme.coral)
+                    Button("Reload liabilities") { Task { await load() } }
+                }
+            }.formStyle(.grouped).navigationTitle("Move to payment plan").billsTitleStyle()
+            .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } } }
+            .disabled(saving).interactiveDismissDisabled(saving)
+            .task { await load() }
+            .alert("Move \(card["name"].text) to \(destination)?", isPresented:$confirm) {
+                Button("Cancel",role:.cancel) {}
+                Button("Move") {
+                    saving = true
+                    Task {
+                        defer { saving = false }
+                        do {
+                            let updated = try await store.json("api/credit-cards/move-plan", body:[
+                                "revision":revision,"liabilityRevision":data["revision"].number,
+                                "id":card["id"].text,"target":target])
+                            saved(updated)
+                        } catch { self.error = RequestFeedback.message(error) }
+                    }
+                }
+            } message: { Text("The account will move out of Credit cards. This change cannot be undone in the app.") }
+        }
+    }
+    @MainActor private func load() async {
+        do {
+            data = try await store.json("api/liabilities")
+            target = "choose"
+            error = nil
+        } catch { self.error = RequestFeedback.refresh(error) }
     }
 }

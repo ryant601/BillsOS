@@ -165,6 +165,9 @@ struct DebtPlannerView: View {
         }
     }
 
+    private var bonusCards: [JSONValue] {
+        cards["bonusCards"] == .null ? cards["cards"].list : cards["bonusCards"].list
+    }
     private var planControls: some View {
         Panel {
             Text("Payoff options").font(.headline)
@@ -173,8 +176,8 @@ struct DebtPlannerView: View {
                 Toggle("Consider 2027 LMCC dues", isOn: $lmcc)
                 DisclosureGroup("Custom allocation") {
                     VStack(alignment: .leading, spacing: 10) {
-                        ForEach(cards["cards"].list.indices, id: \.self) { i in
-                            let card = cards["cards"].list[i], id = card["id"].text
+                        ForEach(bonusCards.indices, id: \.self) { i in
+                            let card = bonusCards[i], id = card["id"].text
                             amountField(card["name"].text+" ($)", Binding(get: { allocations[id] ?? "" },
                                                                          set: { allocations[id] = $0 }))
                         }

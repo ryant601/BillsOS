@@ -182,3 +182,21 @@ test('finite liability installments create relief only in their scheduled months
   data.oneTimeEvents.push({...result.bonusEvent});
   assert.throws(()=>debtScenarios(data,portfolio,{...input,start:'2026-11-30',sandbox:{net:200,netMode:'actual',reno:0,reserve:0,cushion:0}}, {},date),/already on this date/);
 });
+
+test('fixed plan opts out of bonus scenarios and stale allocations, can opt back in once',()=>{
+ const data=fixture(),portfolio=structuredClone(cards);
+ portfolio[0].paymentPlan=true;
+ const item={...cards[0],id:'existing',originCardId:'high',linkedBillId:'high-bill',fixedPaymentPlan:true};
+ const deps={currentDate:()=>date,readStore:()=>({cards:portfolio}),readLiabilities:()=>({items:[item]})};
+ const request={...input,sandbox:{net:3000,netMode:'actual',reno:0,reserve:0,cushion:0},allocations:{high:500,'liability:existing':500}};
+ const run=()=>require('../credit-card-manager').comparePlan(data,request,deps);
+ const result=run();
+ for(const s of result.scenarios){
+  assert.ok(!s.atDeployment.some(a=>a.name===item.name));
+  assert.ok(!s.payments.some(p=>p.cardId==='high'||p.liabilityId==='existing'));
+ }
+ item.includeInBonus=true;
+ assert.equal(run().scenarios[0].atDeployment.filter(a=>a.name===item.name).length,1);
+ item.includeInBonus=false;portfolio[0].paymentPlan=false;
+ assert.ok(!run().scenarios[0].atDeployment.some(a=>a.name===item.name));
+});

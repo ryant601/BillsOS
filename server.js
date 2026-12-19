@@ -375,14 +375,16 @@ function readTrackerStore(name,key) {
   if(!saved||!Array.isArray(saved[key]))throw new Error('Tracker data could not be read. No changes were saved.');
   return saved;
 }
-function syncFixedPaymentPlans() {
+function syncFixedPaymentPlans(move=null) {
   return require('./payment-plan-migration').migratePaymentPlans({
+    convertStrata:true,
+    onReview:status=>console.info("Fixed plan review: "+status),
     readCards:()=>readTrackerStore('credit-cards','cards'),
     readLiabilities:()=>readTrackerStore('liabilities','items'),
     readBills:readBillsData,
     writeCards:data=>writeJsonFile(path.join(DATA_DIR,'credit-cards.json'),data),
     writeLiabilities:data=>writeJsonFile(path.join(DATA_DIR,'liabilities.json'),data)
-  });
+  },undefined,move);
 }
 try { syncFixedPaymentPlans(); } catch (_err) { console.error('Payment plan migration could not complete; original tracker data is retained.'); }
 household.register(app,access);
@@ -416,6 +418,7 @@ require('./mobile-api').register(app, {
   writeBills:data=>{const saved=writeBillsData(data);writeReadonlySnapshot(saved);return saved;}
 });
 require('./credit-card-manager').register(app, {
+  movePlan:syncFixedPaymentPlans,
   readPlanning:()=>readTrackerStore('planning','pockets'),
   readLiabilities:()=>readTrackerStore('liabilities','items'),
   readStore:()=>{syncFixedPaymentPlans();return readTrackerStore('credit-cards','cards');},

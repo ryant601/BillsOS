@@ -11,6 +11,7 @@ function paymentDate(first, index) {
 }
 function validate(input, old, date = today()) {
   const out = {...old, name:String(input.name || '').trim(), category:String(input.category || 'Other liability').trim().slice(0,80), archived:!!input.archived, linkedBillId:String(input.linkedBillId || '')};
+  if(typeof input.includeInBonus==='boolean')out.includeInBonus=input.includeInBonus;
   if (!out.name || out.name.length>100) throw new Error('Enter a liability name (100 characters or fewer)');
   for (const key of ['balance','payment','monthlyCharge','apr']) {
     if (key==='payment' && (input[key]==null || input[key]==='' || Number(input[key])===0)) {out.payment=null;continue;}
