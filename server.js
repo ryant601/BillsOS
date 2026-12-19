@@ -389,7 +389,17 @@ household.register(app,access);
 pushAlerts.register(app);
 require('./mobile-widget').registerOwner(app,widgetDependencies);
 require('./bank-plaid').register(app,{directory:DATA_DIR});
-require('./retirement').register(app,{directory:path.join(DATA_DIR,'retirement')});
+const collectRetirement=require('./retirement').register(app,{directory:path.join(DATA_DIR,'retirement')});
+function updateRetirement(){
+  const hour=Number(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'2-digit',hourCycle:'h23'}).format(new Date()));
+  if(!access.ready||hour<8)return;
+  collectRetirement(()=>{
+    const member=household.currentMemberId();
+    return ['owner:'+access.owner.username,...(member?['member:'+member]:[])];
+  }).catch(()=>console.warn('Investment snapshot unavailable. Will retry next hour.'));
+}
+setInterval(updateRetirement,3600000).unref();
+setTimeout(updateRetirement,30000).unref();
 require('./planning-workspace').register(app, {
   readBills:readBillsData, readCompleted:()=>readCheckmarks().completed,
   readPlanning:()=>readTrackerStore('planning','pockets'),

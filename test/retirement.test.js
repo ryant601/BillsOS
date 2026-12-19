@@ -39,14 +39,14 @@ function setup(){
   if(path==='/item/remove')return {};
   throw Error('unexpected request');
  }
- register({get(){},post(_,fn){route=fn;}},{today:()=>today,env,call,store:{read:()=>structuredClone(data),write:d=>{data=structuredClone(d);}}});
+ const daily=register({get(){},post(_,fn){route=fn;}},{today:()=>today,env,call,store:{read:()=>structuredClone(data),write:d=>{data=structuredClone(d);}}});
  async function request(username,body,role='owner'){
   const res={code:200,setHeader(){},status(n){this.code=n;return this;},json(v){this.value=v;}};
   await route({method:body?'POST':'GET',billsosSession:{username,role},headers:{cookie:username},body:{revision:data.revision,...body}},res);
   assert.doesNotMatch(JSON.stringify(res.value),/hidden_/);
   return res;
  }
- return {request,calls,fail:()=>{failure=true;data.connections[0].attempt=0;}};
+ return {request,calls,daily,advance:()=>{data.connections[0].attempt=0;delete data.connections[0].daily;},fail:()=>{failure=true;data.connections[0].attempt=0;}};
 }
 test('both household members share balances, viewers and stale writes are blocked',async()=>{
  const {request}=setup();
@@ -90,4 +90,25 @@ test('recognized accounts keep their history after relinking and cannot count tw
  assert.equal(last.accounts.length,1);
  assert.equal(last.accounts[0].id,first.accounts[0].id);
  assert.equal(last.accounts[0].linked,true);
+});
+
+test('growth periods clamp month ends and use prior year close',()=>{
+ const {periods}=require('../retirement');
+ assert.deepEqual(periods('2026-12-18'),{'1M':'2026-11-18','6M':'2026-06-18',YTD:'2025-12-31'});
+ assert.equal(periods('2024-03-31')['1M'],'2024-02-29');
+ assert.equal(periods('2026-08-31')['6M'],'2026-02-28');
+ assert.equal(periods('2026-01-01')['1M'],'2025-12-01');
+});
+test('automatic collection skips inactive logins and only records once per day',async()=>{
+ const {request,calls,daily,advance}=setup();
+ await request('a',{action:'start',provider:'TIAA'});
+ await request('a',{action:'finish'});
+ advance();
+ const n=calls.length;
+ await daily(()=>['owner:b']);
+ assert.equal(calls.length,n);
+ await daily(()=>['owner:a']);
+ await daily(()=>['owner:a']);
+ assert.equal(calls.length,n+1);
+ assert.equal((await request('a')).value.combined.length,1);
 });

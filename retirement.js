@@ -36,6 +36,15 @@ function update(data, input, today) {
 }
 
 // Compare only snapshots covering every selected plan on the same day.
+function periods(today) {
+  const [year,month,day]=today.split('-').map(Number);
+  function prior(months) {
+    const last=new Date(Date.UTC(year,month-months,0));
+    last.setUTCDate(Math.min(day,last.getUTCDate()));
+    return last.toISOString().slice(0,10);
+  }
+  return {'1M':prior(1),'6M':prior(6),YTD:(year-1)+'-12-31'};
+}
 function report(data) {
   const totals = new Map();
   for (const account of data.accounts) for (const point of account.points) {
@@ -56,6 +65,20 @@ function register(app,{directory,env=process.env,call=plaid.client(env),
   today=()=>new Date().toLocaleDateString('en-CA',{timeZone:'America/New_York'})}) {
   const {configured,environment}=plaid.configuration(env);
   let busy=false;
+  // Collect a daily observation even if neither device opens the app.
+  async function collectDaily(activeOwners){
+    if(busy||!configured||environment!=='production')return;
+    busy=true;
+    try {
+      const data=store.read();
+      for(const c of data.connections){
+        if(c.environment!==environment||!activeOwners().map(hash).includes(c.owner))continue;
+        if(c.daily===today()||Date.now()-(c.attempt||0)<3600000)continue;
+        await sync(data,c);
+        save(data);
+      }
+    }finally{busy=false;}
+  }
   function save(data){ data.revision++; store.write(data); }
   async function sync(data,c){
     c.attempt=Date.now();
@@ -84,6 +107,7 @@ function register(app,{directory,env=process.env,call=plaid.client(env),
         plan.points=plan.points.filter(p=>p.date!==date).concat(point).sort((a,b)=>a.date.localeCompare(b.date));
         count++;
       }
+      if(count)c.daily=date;
       c.warning=duplicate?'An account already linked to your household was skipped.':!count?'No USD investment balances available yet. Retry or enter a balance manually after disconnecting.':
         count<data.accounts.filter(a=>a.connection===c.id).length?'Some balances were unavailable. Check their dates.':'';
     } catch(e) {
@@ -106,6 +130,7 @@ function register(app,{directory,env=process.env,call=plaid.client(env),
       const pending=()=>data.sessions.find(s=>own(s)&&s.binding===binding&&s.expires>Date.now());
       function present(d){
         const result=report(d);
+        result.periods=periods(today());
         result.accounts=d.accounts.map(({id,name,provider,points,connection})=>({id,name,provider,points,linked:!!connection}));
         result.connections=d.connections.map(c=>({id:c.id,provider:c.provider,mine:own(c),warning:c.warning||''}));
         result.pending=pending()?.provider||'';
@@ -159,6 +184,7 @@ function register(app,{directory,env=process.env,call=plaid.client(env),
         data.connections=data.connections.filter(x=>x!==c);
         for(const a of data.accounts)if(a.connection===c.id)delete a.connection;
       }else{
+
         if(data.accounts.some(a=>a.id===input.id&&a.connection))return fail('Linked balances are read only.');
         let next;
         try { next=update(data,input,today()); }
@@ -174,5 +200,6 @@ function register(app,{directory,env=process.env,call=plaid.client(env),
   }
   app.get('/api/retirement',handle);
   app.post('/api/retirement',handle);
+  return collectDaily;
 }
-module.exports={register,update,report};
+module.exports={register,update,report,periods};

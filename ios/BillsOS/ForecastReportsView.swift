@@ -750,7 +750,7 @@ private struct RetirementTrend: View {
                 }.chartYScale(domain: .automatic(includesZero: false)).frame(height: 156)
             }
         } else {
-            Text("Add a second dated balance to see the change.").font(.footnote).foregroundStyle(.secondary)
+            EmptyView()
         }
     }
 }
@@ -763,7 +763,12 @@ private struct RetirementReportCard: View {
     @State private var error: String?
     private var accounts: [JSONValue] { data["accounts"].list }
     private var selected: JSONValue? { accounts.first { $0["id"].text == selection } }
-    private var points: [JSONValue] { selected?["points"].list ?? data["combined"].list }
+    @State private var period = "YTD"
+    private var history: [JSONValue] { selected?["points"].list ?? data["combined"].list }
+    private var boundary: String { data["periods"][period].text }
+    private var points: [JSONValue] {
+        history.filter { $0["date"].text >= boundary }
+    }
     private var total: Double { accounts.reduce(0.0) { $0 + ($1["points"].list.last?["cents"].number ?? 0) } / 100 }
 
     var body: some View {
@@ -799,7 +804,21 @@ private struct RetirementReportCard: View {
                 if selected == nil && accounts.count > 1 {
                     Text("Combined change uses dates with a balance for every plan.").font(.footnote).foregroundStyle(.secondary)
                 }
-                RetirementTrend(points: points)
+                Picker("Growth period", selection: $period) {
+                    Text("1M").tag("1M").accessibilityLabel("One month")
+                    Text("6M").tag("6M").accessibilityLabel("Six months")
+                    Text("YTD").tag("YTD").accessibilityLabel("Year to date")
+                    Text("All").tag("All").accessibilityLabel("All history")
+                }.pickerStyle(.segmented)
+                if points.count < 2 {
+                    Text("Waiting for balance history").font(.headline)
+                    Text("Linked balances are recorded automatically. Change appears after two observations in this period.").font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    if let first = points.first, period != "All", first["date"].text > boundary {
+                        Text("Partial period · Change since first available balance").font(.caption.bold()).foregroundStyle(.secondary)
+                    }
+                    RetirementTrend(points: points)
+                }
                 Text("Balance change includes contributions, withdrawals and market movement. Linked dates show when balances were retrieved.").font(.footnote).foregroundStyle(.secondary)
                 if data["connections"].list.contains(where: { !$0["warning"].text.isEmpty }) {
                     Text("Some balances could not be refreshed. Review your connections.").foregroundStyle(Theme.coral)
@@ -896,7 +915,7 @@ struct RetirementView: View {
     private var linkPanel: some View {
         Panel {
             Text("Retirement plans").font(.headline)
-            Text("Shared with both household members. Your connections refresh on sign-in or when you open Investments or Reports, up to every six hours.").font(.footnote).foregroundStyle(.secondary)
+            Text("Shared with both household members. Linked balances update automatically each day and can refresh on sign-in or when you open Investments or Reports.").font(.footnote).foregroundStyle(.secondary)
             ForEach(connections.indices, id: \.self) { i in
                 let link = connections[i]
                 Label(link["provider"].text, systemImage:"link").font(.headline)

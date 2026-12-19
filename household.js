@@ -104,6 +104,6 @@ function create(directory, now = Date.now) {
       res.status(409).json({error:'Household changed. Reopen settings to refresh.'});
     }));
   }
-  return {active,authenticate,registerJoin,register};
+  return {active,authenticate,registerJoin,register,currentMemberId:()=>read().member?.id};
 }
 module.exports={create};
