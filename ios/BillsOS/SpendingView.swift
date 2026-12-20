@@ -2097,9 +2097,10 @@ private struct SpendingReview: View {
                 if row == .null {
                     Label("All caught up",systemImage:"checkmark.circle")
                 } else {
-                    Section("Posted · \(Int(data["requiredReviews"].number)) left") {
+                    Section("\(row["pending"].flag ? "Pending" : "Posted") · \(Int(data["requiredReviews"].number)) left") {
                         Text(row["merchant"].text).font(.headline)
-                        LabeledContent(row["date"].text, value:(abs(row["cents"].number)/100).dollars)
+                        LabeledContent(row["today"].flag ? "Today" : row["date"].text, value:(abs(row["cents"].number)/100).dollars)
+                        if row["hidden"].flag { Text("Hidden from category totals").foregroundStyle(.secondary) }
                         Text(row["cents"].number < 0 ? "Money in" : "Money out")
                         Text("Suggested · \(row["suggestion"].text)").foregroundStyle(.secondary)
                     }

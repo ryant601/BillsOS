@@ -515,6 +515,7 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
     delete t.beforeDelivery;
    }
    t.userCategory=category;
+   t.spendingReview={category,cents:t.amountCents,merchant:t.merchant};
    save(data);
    return present(data,{period:'cycle'});
   }
