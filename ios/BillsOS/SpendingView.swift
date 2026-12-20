@@ -127,6 +127,47 @@ private struct SpendingCategory: Identifiable {
     }
 }
 
+private struct SpendingGroup: Identifiable {
+    let id: String
+    let name: String
+    let label: String
+    var outflow = 0.0
+    var inflow = 0.0
+    var net: Double { outflow - inflow }
+    var children: [SpendingGroup] = []
+
+    static func parents(in data: JSONValue) -> [SpendingGroup] {
+        let tree = data["categoryTree"].list.map(SpendingCategory.init)
+        let catalog = Dictionary(tree.map { ($0.id.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
+        let branches = Set(tree.map { $0.parent.lowercased() }.filter { !$0.isEmpty })
+        var groups: [String: SpendingGroup] = [:]
+        // Roll up the full posted summaries, never the paginated activity list.
+        for row in data["netCategories"].list {
+            let key = row["categoryKey"].text.isEmpty ? row["name"].text : row["categoryKey"].text
+            let item = catalog[key.lowercased()]
+            let parent = catalog[item?.parent.lowercased() ?? ""]
+            let root = parent ?? item
+            let rootKey = root?.id ?? key
+            let index = rootKey.lowercased()
+            let name = root?.name ?? row["name"].text
+            var group = groups[index] ?? SpendingGroup(id:rootKey, name:name, label:name)
+            let outflow = row["outflowCents"].number
+            let inflow = row["inflowCents"].number
+            group.outflow += outflow
+            group.inflow += inflow
+            if branches.contains(index) {
+                let child = parent == nil ? "Directly in " + name : (item?.name ?? key)
+                group.children.append(SpendingGroup(id:key, name:child, label:categoryLabel(key,in:data),
+                                                    outflow:outflow, inflow:inflow))
+            }
+            groups[index] = group
+        }
+        return groups.values.sorted {
+            $0.net == $1.net ? $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending : $0.net > $1.net
+        }
+    }
+}
+
 private func categoryLabel(_ key: String, in data: JSONValue) -> String {
     data["categoryTree"].list.first {
         $0["key"].text.caseInsensitiveCompare(key) == .orderedSame
@@ -492,6 +533,8 @@ struct SpendingView: View {
     @State private var showGuide = false
     @State private var managingCategories = false
     @State private var showCategories = false
+    @State private var spendingParent: String?
+    @State private var spendingAngle: Double?
     @State private var selected: SourceSelection?
     @State private var disconnect: SourceSelection?
     #if os(macOS)
@@ -802,55 +845,100 @@ struct SpendingView: View {
             VStack(alignment:.leading,spacing:8) { Label(title,systemImage:icon).font(.caption).foregroundStyle(.secondary); Text(value.dollars).font(.headline).monospacedDigit() }.frame(maxWidth:.infinity,alignment:.leading).padding(12).background(theme.panel,in:RoundedRectangle(cornerRadius:14))
         }.buttonStyle(.plain)
     }
+    private func openGroup(_ group: SpendingGroup) {
+        if group.children.isEmpty {
+            showActivity(SpendingDrill(title:group.label,filter:"posted",category:group.id))
+        } else {
+            spendingParent = group.id
+        }
+    }
+
     private var categoriesCard: some View {
-        let groups = data["netCategories"].list
-        let positive = groups.filter { $0["amountCents"].number > 0 }
-        let total = positive.reduce(0.0) { $0 + $1["amountCents"].number }
+        let parents = SpendingGroup.parents(in:data)
+        let parent = parents.first { $0.id == spendingParent && !$0.children.isEmpty }
+        let groups = parent?.children ?? parents
+        let positive = groups.filter { $0.net > 0 }
+        let total = positive.reduce(0.0) { $0 + $1.net }
+        let limit = parent != nil || showCategories ? groups.count : 4
         return Panel {
             Text("Where it went").font(.sparedayHeading(.title3))
-            Text("Posted spending after credits and transfers in each category.")
-                .font(.caption).foregroundStyle(.secondary)
-            if total > 0 {
-                Chart(Array(positive.enumerated()),id:\.offset) { i,c in
-                    SectorMark(angle:.value("Net spending",dollars(c["amountCents"])),innerRadius:.ratio(0.68),angularInset:2)
-                        .cornerRadius(4).foregroundStyle(SpendingStyle.color(i))
-                }.frame(height:170).chartLegend(.hidden)
-                    .accessibilityLabel("Categories with net spending. Amounts listed below.")
+            if let parent {
+                Button { spendingParent = nil } label: {
+                    Label("All categories",systemImage:"chevron.left").frame(minHeight:44)
+                }.font(.subheadline)
+                SparedayValueRow {
+                    Text(parent.name).font(.headline)
+                } value: {
+                    Text((parent.net < 0 ? "+" : "") + (abs(parent.net)/100).dollars)
+                        .font(.headline).monospacedDigit()
+                }
+            } else {
+                Text("Posted spending after credits and transfers. Select a slice or category for details.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
-            ForEach(Array(groups.prefix(showCategories ? groups.count : 4).enumerated()),id:\.offset) { i,c in
+            if total > 0 {
+                spendingDonut(positive)
+            }
+            ForEach(Array(groups.prefix(limit).enumerated()),id:\.element.id) { i,c in
                 netCategoryRow(c,index:i,total:total)
             }
-            let hidden = Int(data["hiddenCategoryCount"].number)
-            if hidden > 0 {
-                Button {
-                    showActivity(SpendingDrill(title:"Hidden from Where it went",filter:"hidden"))
-                } label: {
-                    Label("View hidden transactions (\(hidden))",systemImage:"eye.slash")
-                }.font(.footnote)
+            if parent == nil {
+                if groups.count > 4 {
+                    Button(showCategories ? "Show fewer categories" : "See all categories") {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration:0.18)) { showCategories.toggle() }
+                    }.font(.footnote)
+                }
+                let hidden = Int(data["hiddenCategoryCount"].number)
+                if hidden > 0 {
+                    Button {
+                        showActivity(SpendingDrill(title:"Hidden from Where it went",filter:"hidden"))
+                    } label: {
+                        Label("View hidden transactions (\(hidden))",systemImage:"eye.slash")
+                    }.font(.footnote)
+                }
             }
-            if groups.count > 4 {
-                Button(showCategories ? "Show fewer categories" : "See all categories") {
-                    withAnimation(reduceMotion ? nil : .easeOut(duration:0.18)) { showCategories.toggle() }
-                }.font(.footnote)
+        }
+        .onChange(of:data["start"].text) { _,_ in spendingParent = nil }
+        .onChange(of:data["end"].text) { _,_ in spendingParent = nil }
+    }
+
+    private func spendingDonut(_ groups: [SpendingGroup]) -> some View {
+        Chart(Array(groups.enumerated()),id:\.element.id) { i,c in
+            SectorMark(angle:.value("Net spending",c.net/100),innerRadius:.ratio(0.68),angularInset:2)
+                .cornerRadius(4).foregroundStyle(SpendingStyle.color(i))
+                .accessibilityLabel(Text(c.name))
+                .accessibilityValue(Text((c.net/100).dollars))
+        }
+        .frame(height:170).chartLegend(.hidden)
+        .chartAngleSelection(value:$spendingAngle)
+        .onChange(of:spendingAngle) { _, angle in
+            guard let angle else { return }
+            spendingAngle = nil
+            var end = 0.0
+            for group in groups {
+                end += group.net/100
+                if angle < end {
+                    openGroup(group)
+                    return
+                }
             }
         }
     }
 
-    private func netCategoryRow(_ c:JSONValue,index:Int,total:Double) -> some View {
-        let name = c["name"].text
-        let net = c["amountCents"].number
+    private func netCategoryRow(_ c:SpendingGroup,index:Int,total:Double) -> some View {
+        let net = c.net
         let tint = net > 0 ? SpendingStyle.color(index) : Theme.positive
         let amount = (net < 0 ? "+" : "") + (abs(net)/100).dollars
         let share = net > 0 && total > 0 ? "\(Int((net/total*100).rounded()))% of net spending" : ""
-        return Button { showActivity(SpendingDrill(title:categoryLabel(name,in:data),filter:"posted",category:c["categoryKey"].text.isEmpty ? name : c["categoryKey"].text)) } label: {
+        return Button { openGroup(c) } label: {
             HStack(spacing:10) {
-                Image(systemName:SpendingStyle.icon(categoryLabel(name,in:data))).frame(width:30,height:30)
+                Image(systemName:SpendingStyle.icon(c.label)).frame(width:30,height:30)
                     .foregroundStyle(tint).background(tint.opacity(0.12),in:RoundedRectangle(cornerRadius:9))
                 SparedayValueRow {
                     VStack(alignment:.leading,spacing:3) {
-                        Text(categoryLabel(name,in:data)).font(.subheadline.weight(.medium))
-                        if c["inflowCents"].number > 0 {
-                            Text("\(dollars(c["outflowCents"]).dollars) out · \(dollars(c["inflowCents"]).dollars) in")
+                        Text(c.name).font(.subheadline.weight(.medium))
+                        if c.inflow > 0 {
+                            Text("\((c.outflow/100).dollars) out · \((c.inflow/100).dollars) in")
                                 .font(.caption2).foregroundStyle(.secondary)
                         } else {
                             Text(share).font(.caption2).foregroundStyle(.secondary)
@@ -863,8 +951,9 @@ struct SpendingView: View {
                     }.foregroundStyle(net <= 0 ? Theme.positive : Color.primary)
                 }
                 Image(systemName:"chevron.right").font(.caption2).foregroundStyle(.secondary)
-            }.multilineTextAlignment(.leading).contentShape(Rectangle())
+            }.frame(minHeight:44).multilineTextAlignment(.leading).contentShape(Rectangle())
         }.buttonStyle(.plain)
+        .accessibilityHint(c.children.isEmpty ? "View transactions" : "Show subcategories")
     }
     private var dailyCard: some View {
         Panel {
