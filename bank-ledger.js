@@ -414,9 +414,12 @@ function present(data,{environment,configured,missing=[]},query={},now=new Date(
   return t.needsReview;
  });
  const item=outstanding[0];
+ const suggestion=item&&(item.userCategory?item.category:item.suggestedCategory||item.category);
+ const suggestedChild=item&&categoryTree.find(i=>i.parent&&categoryKey(i.key)===categoryKey(suggestion)&&
+  (i.key!=='Delivery income'||item.amountCents<0));
  const reviewItem=item&&{id:item.id,date:item.date,merchant:item.merchant,kind:item.kind,cents:item.amountCents,
   pending:!!item.pending,hidden:!!item.hiddenFromCategories,today:item.date===today,
-  suggestion:display(item.userCategory?item.category:item.suggestedCategory||item.category)};
+  suggestion:display(suggestion),suggestionKey:suggestedChild?.key||''};
  const monthlyHistory=query.history==='monthly'?spendingHistory(all,categoryTree,today,match,connection?.updateStatus==='HISTORICAL_UPDATE_COMPLETE'):undefined;
  const readable=key=>generatedCategory(key)?display(key):key;
  const requested=categoryReference(categoryTree,query.category);

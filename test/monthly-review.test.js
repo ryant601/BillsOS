@@ -33,7 +33,7 @@ test('explicit review persists across cycles and rejects parent, stale and unaut
  const {data,add}=fixture();
  add('2026-12-19');
  add('2026-12-20',{ruleCategory:'Groceries',ruleSource:'learned'});
- add('2027-01-12',{pending:true});
+ add('2027-01-12',{pending:true,providerDetail:'GROCERIES'});
  add('2027-01-02',{userCategory:'Dining'});
  add('2027-01-03',{userCategory:'Fast Food'});
  add('2027-01-04',{amountCents:-200,userKind:'income',userCategory:'Delivery income',deliveryPlatform:'Spark'});
@@ -52,7 +52,8 @@ test('explicit review persists across cycles and rejects parent, stale and unaut
  assert.equal(first.reviewItem.today,true);
  const body={id:first.reviewItem.id,revision:0,review:true,category:'Shopping'};
  assert.equal(await request(body),400);
- body.category='Groceries';
+ assert.equal(first.reviewItem.suggestionKey,'Groceries');
+ body.category=first.reviewItem.suggestionKey;
  assert.equal(await request(body,'viewer'),403);
  assert.equal((await request(body)).requiredReviews,4);
  assert.equal(await request(body),409);
@@ -86,4 +87,17 @@ test('live cycle includes days before launch without pulling in the archive',()=
  const view=ledger.present(data,{environment:'sandbox'},{period:'cycle'},new Date('2026-12-20T18:00Z'));
  assert.equal(view.requiredReviews,1);
  assert.equal(view.reviewItem.date,'2026-12-19');
+});
+
+test('review offers only valid children and uses stable keys for renamed suggestions',()=>{
+ const {data,add}=fixture();
+ add('2027-01-12');
+ const review=()=>ledger.present(data,{environment:'sandbox'},{period:'cycle'},now()).reviewItem;
+ assert.equal(review().suggestionKey,'');
+ assert.equal(ledger.editCategory(data,'sandbox',{key:'Groceries',name:'Supermarket',parent:'Shopping'}),undefined);
+ Object.assign(data.transactions[0],{ruleCategory:'Groceries',ruleSource:'learned'});
+ assert.equal(review().suggestion,'Shopping › Supermarket');
+ assert.equal(review().suggestionKey,'Groceries');
+ data.transactions[0].userCategory='Fast Food';
+ assert.equal(review().suggestionKey,'Fast Food');
 });

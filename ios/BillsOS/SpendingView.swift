@@ -2085,6 +2085,13 @@ private struct SpendingReview: View {
         }
     }
 
+    private var suggestedKey: String {
+        let key = row["suggestionKey"].text
+        return children.contains { $0["key"].text == key } ? key : ""
+    }
+
+    private var chosenKey: String { selection.isEmpty ? suggestedKey : selection }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -2102,20 +2109,24 @@ private struct SpendingReview: View {
                         LabeledContent(row["today"].flag ? "Today" : row["date"].text, value:(abs(row["cents"].number)/100).dollars)
                         if row["hidden"].flag { Text("Hidden from category totals").foregroundStyle(.secondary) }
                         Text(row["cents"].number < 0 ? "Money in" : "Money out")
-                        Text("Suggested · \(row["suggestion"].text)").foregroundStyle(.secondary)
+                        if suggestedKey.isEmpty {
+                            Text("Suggested · \(row["suggestion"].text)").foregroundStyle(.secondary)
+                        }
                     }
-                    Section("Choose a subcategory") {
-                        Picker("Subcategory", selection:$selection) {
-                            Text("Choose…").tag("")
+                    Section(suggestedKey.isEmpty ? "Choose a subcategory" : "Review subcategory") {
+                        Picker("Subcategory", selection:Binding(get:{ chosenKey },set:{ selection = $0 })) {
+                            if suggestedKey.isEmpty { Text("Choose…").tag("") }
                             ForEach(children.indices, id:\.self) { index in
                                 let child = children[index]
                                 Text(child["label"].text).tag(child["key"].text)
                             }
                         }.pickerStyle(.menu)
+                        Button(!suggestedKey.isEmpty && chosenKey == suggestedKey ? "Confirm and continue" : "Save and continue") {
+                            Task { await refresh(save:true) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(chosenKey.isEmpty || failure != nil)
                         Button("Manage categories") { managing = true }
-                        Button("Save and continue") { Task { await refresh(save:true) } }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(selection.isEmpty || failure != nil)
                     }
                 }
                 if busy { ProgressView("Updating…") }
@@ -2142,7 +2153,7 @@ private struct SpendingReview: View {
         do {
             if save {
                 let body: [String:Any] = ["id":row["id"].text,"revision":data["revision"].number,
-                                          "category":selection,"review":true]
+                                          "category":chosenKey,"review":true]
                 data = try await store.json("api/bank/transaction",body:body)
             } else {
                 data = try await store.json("api/bank/overview?period=cycle")
