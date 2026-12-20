@@ -16,21 +16,73 @@ private func spendingQuery(period: String,start: String,end: String,filter: Stri
 private enum SpendingStyle {
     static let colors: [Color] = [Theme.positive,Theme.coral,.cyan,.purple,.yellow,.blue,.pink,.teal]
     static func color(_ index: Int) -> Color { colors[index % colors.count] }
-    static func icon(_ category: String) -> String {
-        let value = category.lowercased()
-        if value.contains("income") { return "banknote" }
-        if value.contains("grocer") { return "basket" }
-        if value.contains("dining") || value.contains("food") { return "fork.knife" }
-        if value.contains("coffee") { return "cup.and.saucer" }
-        if value.contains("fuel") || value.contains("transport") { return "car" }
-        if value.contains("entertainment") { return "film" }
-        if value.contains("repair") { return "wrench.and.screwdriver" }
-        if value.contains("subscription") { return "repeat" }
-        if value.contains("travel") { return "airplane" }
-        if value.contains("fees") { return "receipt" }
-        if value.contains("shop") { return "bag" }
-        if value.contains("home") { return "house" }
-        if value.contains("health") || value.contains("medical") { return "cross.case" }
+    private static let symbols: [String: String] = [
+        "fuel": "fuelpump",
+        "groceries": "basket",
+        "dining": "fork.knife",
+        "fast food": "takeoutbag.and.cup.and.straw",
+        "coffee": "cup.and.saucer",
+        "shopping": "bag",
+        "misc": "shippingbox",
+        "household": "sofa",
+        "home": "house",
+        "personal care": "comb",
+        "transportation": "car",
+        "entertainment": "film",
+        "travel": "airplane",
+        "health": "cross.case",
+        "gifts": "gift",
+        "kids & activities": "figure.run",
+        "bills & utilities": "bolt",
+        "uncategorized": "questionmark.circle",
+        "income": "banknote",
+        "delivery income": "truck.box",
+        "food & drink": "carrot",
+        "services": "briefcase",
+        "bank fees": "building.columns",
+        "loan payments": "creditcard",
+        "transfer in": "arrow.down.left",
+        "transfer out": "arrow.up.right",
+        "general merchandise": "cart",
+        "government and non profit": "building.2",
+        "subscriptions": "repeat",
+        "repairs": "wrench.and.screwdriver",
+        "fees": "receipt",
+        "gas": "fuelpump",
+        "medical": "cross.case",
+        "transfer": "arrow.left.arrow.right",
+        "subscription": "repeat",
+        "repair": "wrench.and.screwdriver",
+        "restaurants": "fork.knife",
+        "groceries & household": "basket",
+        "pharmacy": "pills",
+        "pets": "pawprint",
+        "clothing": "tshirt",
+        "parking": "parkingsign.circle",
+        "insurance": "shield",
+        "internet": "wifi",
+        "phone": "phone",
+        "streaming": "play.tv",
+        "school": "graduationcap",
+        "sports": "sportscourt",
+        "hockey": "sportscourt.fill",
+        "gas stations": "fuelpump",
+        "refunds": "arrow.uturn.backward",
+        "paycheck": "dollarsign.circle",
+        "credit card payments": "creditcard",
+        "mortgage": "house.fill",
+        "utilities": "bolt",
+        "auto repairs": "wrench.adjustable",
+        "home repairs": "hammer",
+        "car payments": "car.side",
+    ]
+
+    static func icon(_ label: String) -> String {
+        // Catalog labels are “Parent › Child”. Prefer the most specific match.
+        for part in label.components(separatedBy: "›").reversed() {
+            let name = part.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if let symbol = symbols[name] { return symbol }
+        }
         return "tag"
     }
 }
@@ -321,7 +373,7 @@ private struct SpendingCategoryManager: View {
     private func row(_ item: SpendingCategory) -> some View {
         Button { edit(item) } label: {
             HStack {
-                Label(item.name,systemImage:item.parent.isEmpty ? "folder" : "tag")
+                Label(item.name,systemImage:SpendingStyle.icon(categoryLabel(item.id,in:catalog)))
                     .font(item.parent.isEmpty ? .headline : .body)
                 Spacer()
                 Image(systemName:"pencil").foregroundStyle(.secondary)
@@ -792,7 +844,7 @@ struct SpendingView: View {
         let share = net > 0 && total > 0 ? "\(Int((net/total*100).rounded()))% of net spending" : ""
         return Button { showActivity(SpendingDrill(title:categoryLabel(name,in:data),filter:"posted",category:c["categoryKey"].text.isEmpty ? name : c["categoryKey"].text)) } label: {
             HStack(spacing:10) {
-                Image(systemName:SpendingStyle.icon(name)).frame(width:30,height:30)
+                Image(systemName:SpendingStyle.icon(categoryLabel(name,in:data))).frame(width:30,height:30)
                     .foregroundStyle(tint).background(tint.opacity(0.12),in:RoundedRectangle(cornerRadius:9))
                 SparedayValueRow {
                     VStack(alignment:.leading,spacing:3) {
@@ -1598,9 +1650,15 @@ struct SpendingTransactionEditor: View {
     }
 
     private func categoryOption(_ name: String, choice: CategoryChoice) -> some View {
-        Button { choose(choice) } label: {
+        let icon: String
+        if case .named(let key) = choice {
+            icon = SpendingStyle.icon(categoryLabel(key,in:data))
+        } else {
+            icon = "wand.and.stars"
+        }
+        return Button { choose(choice) } label: {
             HStack {
-                Image(systemName:choice == .automatic ? "wand.and.stars" : SpendingStyle.icon(name))
+                Image(systemName:icon)
                     .foregroundStyle(.tint).frame(width:24).accessibilityHidden(true)
                 Text(name).foregroundStyle(.primary).multilineTextAlignment(.leading)
                 Spacer(minLength: SparedayLayout.compact)
