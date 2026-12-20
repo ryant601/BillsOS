@@ -11,6 +11,15 @@ struct ForecastReportsView: View {
             ScrollView {
                 VStack(alignment:.leading,spacing:20) {
                     if store.signedIn && !store.demo && store.snapshot?.viewOnly == false {
+                        NavigationLink { MonthlySpendingHistory() } label: {
+                            Panel {
+                                HStack {
+                                    Label("Monthly spending trends",systemImage:"chart.xyaxis.line")
+                                    Spacer()
+                                    Image(systemName:"chevron.right").foregroundStyle(.secondary)
+                                }
+                            }
+                        }.buttonStyle(.plain)
                         NavigationLink { BiweeklySpendingReport() } label: {
                             Panel {
                                 HStack {
@@ -1047,5 +1056,129 @@ private struct StatementEditor: View {
         try await save(["id":item.plan["id"].text,"action":action,"provider":provider,"name":name,
                         "balance":amount.trimmingCharacters(in:.whitespacesAndNewlines),"date":date,"revision":item.revision])
         dismiss()
+    }
+}
+
+
+private struct MonthlySpendingHistory: View {
+    @EnvironmentObject private var store: BillsStore
+    @Environment(\.theme) private var theme
+    @State private var months: [JSONValue] = []
+    @State private var category = ""
+    @State private var loading = true
+    @State private var failure: String?
+
+    private var names: [String] {
+        let groups = months.flatMap { $0["categories"].list }
+        return Set(groups.map { $0["name"].text }).sorted()
+    }
+
+    private func groups(_ month: JSONValue) -> [JSONValue] {
+        month["categories"].list.filter { category.isEmpty || $0["name"].text == category }
+    }
+
+    private func total(_ month: JSONValue) -> Double {
+        groups(month).reduce(0.0) { $0 + $1["cents"].number } / 100
+    }
+
+    private func change(_ index: Int) -> String? {
+        guard index+1 < months.count else { return nil }
+        let month = months[index], prior = months[index+1]
+        guard !month["partial"].flag, !prior["partial"].flag else { return nil }
+        let a = Dates.date(month["month"].text+"-01")
+        let b = Dates.date(prior["month"].text+"-01")
+        guard Calendar.current.dateComponents([.month],from:b,to:a).month == 1 else { return nil }
+        let diff = total(month)-total(prior)
+        return (diff > 0 ? "+" : "") + diff.dollars + " vs prior month"
+    }
+
+    var body: some View {
+        ZStack {
+            AppBackground()
+            ScrollView {
+                LazyVStack(alignment:.leading,spacing:16) {
+                    if loading { ProgressView("Loading spending…") }
+                    else if let failure {
+                        Text(failure)
+                        Button("Retry") { Task { await load() } }
+                    } else if months.isEmpty {
+                        Text("No posted spending history available.")
+                    } else {
+                        overview
+                        ForEach(months.indices,id:\.self) { i in
+                            monthCard(i)
+                        }
+                    }
+                }.padding(20)
+            }.refreshable { await load() }
+        }
+        .navigationTitle("Monthly spending")
+        .task { await load() }
+    }
+
+    private var overview: some View {
+        Panel {
+            VStack(alignment:.leading,spacing:12) {
+                Picker("Category",selection:$category) {
+                    Text("All categories").tag("")
+                    ForEach(names,id:\.self) { name in Text(name).tag(name) }
+                }.pickerStyle(.menu)
+                Chart {
+                    ForEach(months.indices,id:\.self) { i in
+                        let month = months[i]
+                        BarMark(x:.value("Month",Dates.date(month["month"].text+"-01"),unit:.month),
+                                y:.value("Net spending",total(month)))
+                            .foregroundStyle(theme.accent.opacity(month["partial"].flag ? 0.5 : 1))
+                    }
+                }
+                .frame(height:180)
+                Text("Up to 12 months of posted activity. Credits offset outflows in the same category. Hidden items and deposit-only categories are excluded.")
+                Text("Lighter bars show partial or unverified months. Changes compare consecutive complete months.")
+            }.font(.subheadline)
+        }
+    }
+
+    private func monthCard(_ index: Int) -> some View {
+        let month = months[index]
+        let entries = groups(month)
+        return Panel {
+            VStack(alignment:.leading,spacing:12) {
+                LabeledContent(Dates.monthLabel(month["month"].text),value:total(month).dollars)
+                    .font(.headline)
+                if month["partial"].flag {
+                    Text("Partial or unverified month").font(.caption).foregroundStyle(.secondary)
+                } else if let delta = change(index) {
+                    Text(delta).font(.subheadline).foregroundStyle(.secondary)
+                }
+                ForEach(entries.indices,id:\.self) { i in
+                    let group = entries[i]
+                    let rows = group["rows"].list
+                    Divider()
+                    DisclosureGroup {
+                        ForEach(rows.indices,id:\.self) { j in
+                            let row = rows[j]
+                            VStack(alignment:.leading,spacing:4) {
+                                LabeledContent(row["merchant"].text,value:(row["cents"].number/100).dollars)
+                                Text(row["date"].text+" · "+row["label"].text)
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }.padding(.vertical,6)
+                        }
+                    } label: {
+                        LabeledContent(group["name"].text,value:(group["cents"].number/100).dollars)
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor private func load() async {
+        loading = true
+        defer { loading = false }
+        do {
+            let result = try await store.json("api/bank/overview?period=cycle&history=monthly")
+            months = result["monthlyHistory"].list
+            if !names.contains(category) { category = "" }
+            failure = nil
+        } catch { failure = RequestFeedback.message(error) }
     }
 }

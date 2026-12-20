@@ -531,6 +531,7 @@ struct SpendingView: View {
     @State private var message: String?
     @State private var bankSettings = false
     @State private var showGuide = false
+    @State private var reviewing = false
     @State private var managingCategories = false
     @State private var showCategories = false
     @State private var spendingParent: String?
@@ -580,6 +581,19 @@ struct SpendingView: View {
                         if loading || store.spendingSyncInProgress { ProgressView("Updating spending…").frame(maxWidth:.infinity) }
                         if owner && data != .null {
                             if account != .null {
+                                if !archived && data["requiredReviews"] != .null {
+                                    Button { reviewing = true } label: {
+                                        Panel {
+                                            HStack {
+                                                Label("Review transactions",systemImage:"checklist")
+                                                Spacer()
+                                                Text(data["requiredReviews"].number == 0 ? "All caught up" : "\(Int(data["requiredReviews"].number)) left")
+                                                    .foregroundStyle(theme.accent)
+                                                Image(systemName:"chevron.right").foregroundStyle(.secondary)
+                                            }
+                                        }
+                                    }.buttonStyle(.plain)
+                                }
                                 SpendingPeriodPicker(currentPeriod:currentPeriod,data:data) { period in
                                     Task { await reload(period:period) }
                                 }.disabled(loading || busy || store.spendingSyncInProgress)
@@ -617,6 +631,9 @@ struct SpendingView: View {
         .onChange(of:phase) { _, next in if next == .active { Task { await resumeConnection() } } }
         .onChange(of:store.spendingSyncInProgress) { _, syncing in
             if !syncing { Task { await resumeConnection() } }
+        }
+        .sheet(isPresented:$reviewing,onDismiss:{ Task { await reload() } }) {
+            SpendingReview(data:data).billsSheetSize()
         }
         .sheet(isPresented:$managingCategories,onDismiss:{ Task { await reload() } }) {
             SpendingCategoryManager(catalog:data).billsSheetSize()
@@ -839,7 +856,7 @@ struct SpendingView: View {
                     }.font(.subheadline)
                 }.buttonStyle(.plain)
             }
-            if data["insights"]["reviewCount"].number > 0 {
+            if data["requiredReviews"] == .null && data["insights"]["reviewCount"].number > 0 {
                 Button { showActivity(SpendingDrill(title:"Needs a category",filter:"review")) } label: { Label("\(Int(data["insights"]["reviewCount"].number)) items need a category",systemImage:"tag.circle").font(.footnote) }
             }
         }
@@ -2050,3 +2067,87 @@ struct BillsCalendarAccountCard: View {
     }
 }
 #endif
+
+
+private struct SpendingReview: View {
+    @EnvironmentObject private var store: BillsStore
+    @Environment(\.dismiss) private var dismiss
+    @State var data: JSONValue
+    @State private var selection = ""
+    @State private var busy = false
+    @State private var failure: String?
+    @State private var managing = false
+
+    private var row: JSONValue { data["reviewItem"] }
+    private var children: [JSONValue] {
+        data["categoryTree"].list.filter {
+            !$0["parent"].text.isEmpty && ($0["key"].text != "Delivery income" || row["cents"].number < 0)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let failure {
+                    Section {
+                        Text(failure)
+                        Button("Refresh") { Task { await refresh() } }
+                    }
+                }
+                if row == .null {
+                    Label("All caught up",systemImage:"checkmark.circle")
+                } else {
+                    Section("Posted · \(Int(data["requiredReviews"].number)) left") {
+                        Text(row["merchant"].text).font(.headline)
+                        LabeledContent(row["date"].text, value:(abs(row["cents"].number)/100).dollars)
+                        Text(row["cents"].number < 0 ? "Money in" : "Money out")
+                        Text("Suggested · \(row["suggestion"].text)").foregroundStyle(.secondary)
+                    }
+                    Section("Choose a subcategory") {
+                        Picker("Subcategory", selection:$selection) {
+                            Text("Choose…").tag("")
+                            ForEach(children.indices, id:\.self) { index in
+                                let child = children[index]
+                                Text(child["label"].text).tag(child["key"].text)
+                            }
+                        }.pickerStyle(.menu)
+                        Button("Manage categories") { managing = true }
+                        Button("Save and continue") { Task { await refresh(save:true) } }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(selection.isEmpty || failure != nil)
+                    }
+                }
+                if busy { ProgressView("Updating…") }
+            }
+            .formStyle(.grouped)
+            .disabled(busy)
+            .navigationTitle("Review transactions")
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) {
+                    Button("Close") { dismiss() }.disabled(busy)
+                }
+            }
+            .interactiveDismissDisabled(busy)
+            .sheet(isPresented:$managing,onDismiss:{ Task { await refresh() } }) {
+                SpendingCategoryManager(catalog:data).billsSheetSize()
+            }
+        }
+    }
+
+    @MainActor private func refresh(save: Bool = false) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            if save {
+                let body: [String:Any] = ["id":row["id"].text,"revision":data["revision"].number,
+                                          "category":selection,"review":true]
+                data = try await store.json("api/bank/transaction",body:body)
+            } else {
+                data = try await store.json("api/bank/overview?period=cycle")
+            }
+            selection = ""
+            failure = nil
+        } catch { failure = RequestFeedback.message(error) }
+    }
+}

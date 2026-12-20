@@ -118,7 +118,7 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
    s.connectionId===req.body.connectionId && s.owner===owner(req) && s.binding===binding(req)));
   const active=data.sessions.filter(s=>s.expiresAt>now().getTime()&&s.phase!=='done');if(active.length>=5)throw new BankError('LINK_LIMIT','Finish or cancel your existing connection first.');
   const id=crypto.randomUUID(),state=crypto.randomBytes(24).toString('hex'),connection=req.body.connectionId?ownedConnection(data,req.body.connectionId):null;
-  const input={client_name:'BillsOS',language:'en',country_codes:['US'],user:{client_user_id:'billsos-'+owner(req)},hosted_link:{is_mobile_app:false,url_lifetime_seconds:1800,completion_redirect_uri:'https://billsos-production.up.railway.app/bank-link/complete'+(req.body.returnPlatform==='mac'?'?platform=mac':'')},...(connection?{access_token:connection.accessToken,update:{account_selection_enabled:true},account_filters:{depository:{account_subtypes:['checking']}}}:{products:['transactions'],transactions:{days_requested:90},account_filters:{depository:{account_subtypes:['checking']}}})};
+  const input={client_name:'BillsOS',language:'en',country_codes:['US'],user:{client_user_id:'billsos-'+owner(req)},hosted_link:{is_mobile_app:false,url_lifetime_seconds:1800,completion_redirect_uri:'https://billsos-production.up.railway.app/bank-link/complete'+(req.body.returnPlatform==='mac'?'?platform=mac':'')},...(connection?{access_token:connection.accessToken,update:{account_selection_enabled:true},account_filters:{depository:{account_subtypes:['checking']}}}:{products:['transactions'],transactions:{days_requested:365},account_filters:{depository:{account_subtypes:['checking']}}})};
   // External browser flow: Plaid handles browser OAuth; no mobile Universal Link is requested.
   const result=await call('/link/token/create',input),url=new URL(result.hosted_link_url);
   if(typeof result.link_token!=='string'||!Number.isFinite(Date.parse(result.expiration)))throw new BankError('INVALID_RESPONSE','The bank link could not be verified.');
@@ -412,6 +412,7 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
    if(!t.deliveryPlatform && deposit.state!=='confirmed'){
     t.beforeDelivery={kind:t.userKind||null,category:t.userCategory||null};
    }
+   t.deliveryReviewed=false;
    t.deliveryPlatform=choice;
    t.userKind='income';
    t.userCategory='Delivery income';
@@ -499,6 +500,24 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
  });
  route('post','transaction',req=>{const data=current(req.body),t=data.transactions.find(t=>t.id===req.body.id);if(!t)throw new BankError('NOT_FOUND','Choose a spending transaction.');
   const category=ledger.categoryReference(ledger.categoryCatalog(data,config().environment),req.body.category);
+  if(req.body.review===true){
+   const view=present(data,{period:'cycle'});
+   if(!view.reviewItem||t.id!==view.reviewItem.id||t.accountId!==view.selectedAccountId||
+      !view.categoryTree.some(i=>i.key===category&&i.parent))
+    throw new BankError('INVALID_INPUT','Refresh and choose a current subcategory.');
+   // Preserve delivery metadata, bank kind and visibility.
+   if(category==='Delivery income'){
+    if(t.amountCents>=0)throw new BankError('INVALID_INPUT','Delivery income requires a deposit.');
+    t.userKind='income';
+    t.deliveryReviewed=true;
+   }else if(t.deliveryPlatform){
+    delete t.deliveryPlatform;
+    delete t.beforeDelivery;
+   }
+   t.userCategory=category;
+   save(data);
+   return present(data,{period:'cycle'});
+  }
   if(req.body.alwaysCategorize===true){
    const env=config().environment;
    if(!ledger.purchase(t)||req.body.kind!=='expense'||!data.connections.some(c=>c.id===t.connectionId&&c.environment===env&&!c.disconnected))throw new BankError('INVALID_INPUT','Choose an active purchase.');
