@@ -1089,7 +1089,7 @@ private struct MonthlySpendingHistory: View {
         let b = Dates.date(prior["month"].text+"-01")
         guard Calendar.current.dateComponents([.month],from:b,to:a).month == 1 else { return nil }
         let diff = total(month)-total(prior)
-        return (diff > 0 ? "+" : "") + diff.dollars + " vs prior month"
+        return (diff > 0 ? "+" : (diff < 0 ? "−" : "")) + abs(diff).dollars
     }
 
     var body: some View {
@@ -1123,19 +1123,55 @@ private struct MonthlySpendingHistory: View {
                     Text("All categories").tag("")
                     ForEach(names,id:\.self) { name in Text(name).tag(name) }
                 }.pickerStyle(.menu)
-                Chart {
-                    ForEach(months.indices,id:\.self) { i in
-                        let month = months[i]
-                        BarMark(x:.value("Month",Dates.date(month["month"].text+"-01"),unit:.month),
-                                y:.value("Net spending",total(month)))
-                            .foregroundStyle(theme.accent.opacity(month["partial"].flag ? 0.5 : 1))
-                    }
+                let amounts = months.map { total($0) }
+                let lower = min(0.0, amounts.min() ?? 0)
+                let upper = max(0.0, amounts.max() ?? 0)
+                ForEach(months.indices,id:\.self) { i in
+                    spendingBar(i, amount:amounts[i], domain:lower...(upper > lower ? upper : 1))
                 }
-                .frame(height:180)
                 Text("Up to 12 months of posted activity. Credits offset outflows in the same category. Hidden items and deposit-only categories are excluded.")
                 Text("Lighter bars show partial or unverified months. Changes compare consecutive complete months.")
             }.font(.subheadline)
         }
+    }
+
+    private func spendingBar(_ index: Int, amount: Double, domain: ClosedRange<Double>) -> some View {
+        let month = months[index]
+        let title = Dates.monthLabel(month["month"].text)
+        let partial = month["partial"].flag
+        let delta = change(index)
+        let comparison = delta.map { $0 + " MoM" } ?? (partial ? "Partial" : "MoM —")
+        let value = Text(amount.dollars).bold().monospacedDigit()
+        let detail = Text(comparison).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+        return VStack(alignment:.leading,spacing:4) {
+            ViewThatFits(in:.horizontal) {
+                HStack(spacing:8) {
+                    Text(title).fixedSize()
+                    Spacer(minLength:0)
+                    value.fixedSize()
+                    detail.fixedSize()
+                }
+                VStack(alignment:.leading,spacing:4) {
+                    Text(title)
+                    value
+                    detail
+                }
+            }
+            Chart {
+                BarMark(x:.value("Net spending",amount),y:.value("Month",title),height:.fixed(10))
+                    .foregroundStyle(theme.accent.opacity(partial ? 0.5 : 1))
+                    .cornerRadius(3)
+                RuleMark(x:.value("Zero",0.0)).foregroundStyle(.secondary)
+            }
+            .chartXScale(domain:domain)
+            .chartXAxis(.hidden)
+            .chartYAxis(.hidden)
+            .frame(height:14)
+            .accessibilityHidden(true)
+        }
+        .accessibilityElement(children:.ignore)
+        .accessibilityLabel(Text(title + ", " + amount.dollars))
+        .accessibilityValue(Text(delta.map { $0 + " versus prior month" } ?? (partial ? "Partial or unverified month" : "No comparable prior month")))
     }
 
     private func monthCard(_ index: Int) -> some View {
@@ -1148,7 +1184,7 @@ private struct MonthlySpendingHistory: View {
                 if month["partial"].flag {
                     Text("Partial or unverified month").font(.caption).foregroundStyle(.secondary)
                 } else if let delta = change(index) {
-                    Text(delta).font(.subheadline).foregroundStyle(.secondary)
+                    Text(delta + " vs prior month").font(.subheadline).foregroundStyle(.secondary)
                 }
                 ForEach(entries.indices,id:\.self) { i in
                     let group = entries[i]
