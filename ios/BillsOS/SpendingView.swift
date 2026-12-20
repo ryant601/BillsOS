@@ -534,7 +534,11 @@ struct SpendingView: View {
     @State private var managingCategories = false
     @State private var showCategories = false
     @State private var spendingParent: String?
+    #if os(macOS)
+    @State private var hoveredSlice: String?
+    #else
     @State private var spendingAngle: Double?
+    #endif
     @State private var selected: SourceSelection?
     @State private var disconnect: SourceSelection?
     #if os(macOS)
@@ -910,6 +914,44 @@ struct SpendingView: View {
                 .accessibilityValue(Text((c.net/100).dollars))
         }
         .frame(height:170).chartLegend(.hidden)
+        #if os(macOS)
+        // macOS chart selection changes on hover. Only a click may navigate.
+        .chartOverlay { proxy in
+            GeometryReader { geometry in
+                if let anchor = proxy.plotFrame {
+                    let plot = geometry[anchor]
+                    Color.clear.contentShape(Rectangle())
+                        .onContinuousHover { phase in
+                            switch phase {
+                            case .active(let point):
+                                hoveredSlice = slice(at:point, in:plot, groups:groups)?.id
+                            case .ended:
+                                hoveredSlice = nil
+                            }
+                        }
+                        .onTapGesture { point in
+                            hoveredSlice = nil
+                            if let group = slice(at:point, in:plot, groups:groups) {
+                                openGroup(group)
+                            }
+                        }
+                }
+            }
+        }
+        .overlay {
+            if let group = groups.first(where: { $0.id == hoveredSlice }) {
+                VStack(spacing:2) {
+                    Text(group.name).font(.caption).lineLimit(2)
+                    Text((group.net/100).dollars).font(.callout.bold()).monospacedDigit()
+                }
+                .multilineTextAlignment(.center)
+                .padding(8).frame(maxWidth:132)
+                .background(.regularMaterial,in:RoundedRectangle(cornerRadius:10))
+                .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+        .onDisappear { hoveredSlice = nil }
+        #else
         .chartAngleSelection(value:$spendingAngle)
         .onChange(of:spendingAngle) { _, angle in
             guard let angle else { return }
@@ -923,7 +965,28 @@ struct SpendingView: View {
                 }
             }
         }
+        #endif
     }
+
+    #if os(macOS)
+    private func slice(at point: CGPoint, in plot: CGRect, groups: [SpendingGroup]) -> SpendingGroup? {
+        let x = point.x - plot.midX
+        let y = point.y - plot.midY
+        let radius = min(plot.width, plot.height) / 2
+        let distance = hypot(x,y)
+        guard radius > 0, distance >= radius * 0.68, distance <= radius else { return nil }
+        // SectorMark starts at twelve o'clock and advances clockwise.
+        let turn = Double(atan2(x,-y)) / (2 * Double.pi)
+        let fraction = turn < 0 ? turn + 1 : turn
+        let target = fraction * groups.reduce(0.0) { $0 + $1.net }
+        var end = 0.0
+        for group in groups {
+            end += group.net
+            if target < end { return group }
+        }
+        return nil
+    }
+    #endif
 
     private func netCategoryRow(_ c:SpendingGroup,index:Int,total:Double) -> some View {
         let net = c.net
