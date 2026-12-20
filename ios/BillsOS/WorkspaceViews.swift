@@ -94,9 +94,15 @@ private struct SaveCancelEditor: ViewModifier {
                 catch { self.error = RequestFeedback.message(error) }
             }
         } label: {
-            if saving { ProgressView().controlSize(.small).accessibilityLabel("Saving") }
-            else { Text("Save") }
+            Text("Save")
+                .opacity(saving ? 0 : 1)
+                .overlay {
+                    if saving {
+                        ProgressView().controlSize(.small).accessibilityHidden(true)
+                    }
+                }
         }
+        .accessibilityLabel(saving ? Text("Saving") : Text("Save"))
         .disabled(disabled || saving)
         .keyboardShortcut(.defaultAction)
     }
