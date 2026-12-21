@@ -108,13 +108,8 @@ struct MacCalendarView: View {
                     accountSummary.padding(10).background(theme.cover, in: RoundedRectangle(cornerRadius: 15))
                 }
                 HStack(spacing:12) {
-                    monthButton(offset:-1, label:"Previous month", icon:"chevron.left")
-                    if months.contains(month) {
-                        Picker("Month", selection: $month) {
-                            ForEach(months, id: \.self) { Text(Dates.monthLabel($0)).tag($0) }
-                        }.labelsHidden().font(.spareday(18)).fixedSize()
-                    }
-                    monthButton(offset:1, label:"Next month", icon:"chevron.right")
+                    CalendarMonthSelector(months: months, month: $month)
+                        .frame(maxWidth: 320)
                     if gridMode && search.isEmpty {
                         Text("Projected endings").font(.caption).foregroundStyle(.secondary)
                     }
@@ -406,15 +401,6 @@ struct MacCalendarView: View {
                 }
             }.padding(22).frame(maxWidth:.infinity,alignment:.leading)
         }
-    }
-    private func monthButton(offset: Int, label: String, icon: String) -> some View {
-        let index = months.firstIndex(of:month).map { $0 + offset }
-        let destination = index.flatMap { months.indices.contains($0) ? months[$0] : nil }
-        return Button {
-            if let destination { month = destination }
-        } label: {
-            Label(label,systemImage:icon).labelStyle(.iconOnly)
-        }.disabled(destination == nil)
     }
 
     private var accountSummary: some View {
