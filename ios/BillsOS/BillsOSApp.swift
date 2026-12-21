@@ -591,6 +591,7 @@ struct PaymentCalendarView: View {
                 ScrollView {
                     LazyVStack(alignment:.leading,spacing:14, pinnedViews: [.sectionHeaders]) {
                         StatusBanner()
+                        CalendarMonthSelector(months: months, month: $month)
                         if search.isEmpty, let end = monthDays.last,
                            let low = monthDays.min(by: { $0.ending < $1.ending }) {
                             SparedayBalance(amount: end.ending, date: end.date, low: low,
@@ -607,11 +608,7 @@ struct PaymentCalendarView: View {
                             }
                         }
                         Toggle("Unpaid only",isOn:$unpaidOnly)
-                        if months.contains(month) {
-                            Picker("Month", selection: $month) {
-                                ForEach(months, id: \.self) { Text(Dates.monthLabel($0)).tag($0) }
-                            }.pickerStyle(.menu).font(.sparedayHeading(.title3))
-                        }
+
                         if search.isEmpty {
                             #if os(iOS)
                             if store.signedIn && !store.demo && store.snapshot?.viewOnly == false {
@@ -1014,5 +1011,56 @@ struct HouseholdSettingsView: View {
             info = next
             error = nil
         } catch { self.error = RequestFeedback.message(error) }
+    }
+}
+
+struct CalendarMonthSelector: View {
+    let months: [String]
+    @Binding var month: String
+
+    var body: some View {
+        if let index = months.firstIndex(of: month) {
+            HStack(spacing: 8) {
+                step(index - 1, "Previous month", "chevron.left")
+                Menu {
+                    Picker("Month", selection: $month) {
+                        ForEach(months, id: \.self) { Text(Dates.monthLabel($0)).tag($0) }
+                    }.pickerStyle(.inline)
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(Dates.monthLabel(month))
+                            .font(.sparedayHeading(.title2))
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Image(systemName: "chevron.down").font(.caption.bold())
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .foregroundStyle(Color.accentColor)
+                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                    .contentShape(Rectangle())
+                }
+                #if os(macOS)
+                .menuStyle(.borderlessButton)
+                #endif
+                .menuIndicator(.hidden)
+                .accessibilityLabel("Choose month")
+                .accessibilityValue(Dates.monthLabel(month))
+                step(index + 1, "Next month", "chevron.right")
+            }
+        }
+    }
+
+    private func step(_ index: Int, _ title: String, _ icon: String) -> some View {
+        Button {
+            if months.indices.contains(index) { month = months[index] }
+        } label: {
+            Image(systemName: icon).font(.headline)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(Text(title))
+        .disabled(!months.indices.contains(index))
     }
 }
