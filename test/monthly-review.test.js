@@ -63,7 +63,7 @@ test('explicit review persists across cycles and rejects parent, stale and unaut
  assert.equal(state.transactions[5].deliveryPlatform,'Spark');
 });
 
-test('pending review follows the posted ID and a changed amount reopens review',()=>{
+test('pending review follows the posted ID even when the amount changes',()=>{
  const data=ledger.empty(),connection={id:'c',environment:'sandbox'};
  data.connections.push(connection);
  const account={account_id:'a',type:'depository',subtype:'checking',balances:{iso_currency_code:'USD'}};
@@ -78,7 +78,13 @@ test('pending review follows the posted ID and a changed amount reopens review',
  item.spendingReview={category:item.userCategory,cents:1000,merchant:'Cafe'};
  const posted={...row,pending:false,transaction_id:'final',pending_transaction_id:'pending'};
  assert.equal(count(sync(pending,posted)),0);
- assert.equal(count(sync(pending,{...posted,amount:12})),1);
+ const tipped=sync(pending,{...posted,amount:12});
+ assert.equal(count(tipped),0);
+ const final=tipped.transactions.find(t=>t.providerId===posted.transaction_id);
+ assert.equal(final.amountCents,1200);
+ assert.equal(final.userCategory,'Fast Food');
+ assert.equal(count(sync(pending,{...posted,name:'Other merchant'})),1);
+ assert.equal(count(sync(pending,{...posted,pending_transaction_id:null})),1);
 });
 test('live cycle includes days before launch without pulling in the archive',()=>{
  const {data,add}=fixture();

@@ -408,7 +408,7 @@ function present(data,{environment,configured,missing=[]},query={},now=new Date(
  const outstanding=all.filter(t=>{
   const stamp=t.spendingReview;
   const inScope=t.date<=today&&(t.date>=liveStart||t.date>=reviewStart||!!stamp);
-  const confirmed=stamp&&stamp.cents===t.amountCents&&stamp.category===t.userCategory&&
+  const confirmed=stamp&&stamp.category===t.userCategory&&
    stamp.merchant===t.merchant&&children.has(categoryKey(t.userCategory));
   t.needsReview=inScope&&!confirmed;
   return t.needsReview;
