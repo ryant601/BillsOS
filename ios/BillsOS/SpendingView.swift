@@ -1035,14 +1035,49 @@ struct SpendingView: View {
         }.buttonStyle(.plain)
         .accessibilityHint(c.children.isEmpty ? "View transactions" : "Show subcategories")
     }
+    @State private var rhythmDay: RhythmDay?
+
     private var dailyCard: some View {
         Panel {
             HStack { Text("The rhythm of your spending").font(dailyChartTitleFont); Spacer(); Image(systemName:"chart.bar.xaxis").foregroundStyle(theme.accent) }
-            Text("Posted purchases by day").font(.caption).foregroundStyle(.secondary)
+            Button {
+                if let last = data["insights"]["daily"].list.last {
+                    rhythmDay = RhythmDay(id:last["date"].text)
+                }
+            } label: {
+                HStack {
+                    Text("Posted purchases by day")
+                    Spacer()
+                    Text("View report")
+                    Image(systemName:"chevron.right")
+                }.font(.subheadline).frame(minHeight:44).contentShape(Rectangle())
+            }.buttonStyle(.plain).foregroundStyle(theme.accent)
+            .accessibilityLabel("View daily spending report")
             Chart(data["insights"]["daily"].list.indices,id:\.self) { i in
                 let point = data["insights"]["daily"].list[i]
                 BarMark(x:.value("Day",Dates.date(point["date"].text),unit:.day),y:.value("Purchases",dollars(point["amountCents"]))).foregroundStyle(theme.accent.gradient).cornerRadius(3)
             }.frame(height:140).chartYAxis { AxisMarks(position:.leading) }.chartXAxis { AxisMarks(values:.automatic(desiredCount:4)) { _ in AxisValueLabel(format:.dateTime.month(.abbreviated).day()) } }
+            .chartOverlay { proxy in
+                GeometryReader { geometry in
+                    if let anchor = proxy.plotFrame {
+                        let plot = geometry[anchor]
+                        Color.clear.contentShape(Rectangle())
+                            .onTapGesture { point in
+                                guard plot.contains(point),
+                                      let date: Date = proxy.value(atX:point.x - plot.minX) else { return }
+                                let days = data["insights"]["daily"].list
+                                if let match = days.first(where: {
+                                    Calendar.current.isDate(Dates.date($0["date"].text), inSameDayAs:date)
+                                }) {
+                                    rhythmDay = RhythmDay(id:match["date"].text)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+        .sheet(item:$rhythmDay) { selection in
+            DailyPurchaseReport(data:data, accountID:account["id"].text, day:selection.id).billsSheetSize()
         }
     }
     private var merchantsCard: some View {
@@ -1255,6 +1290,121 @@ struct SpendingView: View {
         }
     }
 }
+private struct RhythmDay: Identifiable {
+    let id: String
+}
+
+private struct DailyPurchaseReport: View {
+    let data: JSONValue
+    let accountID: String
+    @State var day: String
+    @EnvironmentObject private var store: BillsStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var detail: JSONValue = .null
+    @State private var failure: String?
+
+    private struct Group: Identifiable {
+        let id: String
+        let name: String
+        let rows: [JSONValue]
+        var cents: Double { rows.reduce(0) { $0 + $1["amountCents"].number } }
+    }
+
+    private var days: [JSONValue] { data["insights"]["daily"].list }
+    private var groups: [Group] {
+        let source = detail == .null ? data : detail
+        let tree = source["categoryTree"].list.map(SpendingCategory.init)
+        let catalog = Dictionary(tree.map { ($0.id.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
+        let purchases = source["transactions"].list.filter {
+            $0["date"].text == day && !$0["pending"].flag &&
+            $0["kind"].text == "expense" && $0["amountCents"].number > 0
+        }
+        let grouped = Dictionary(grouping: purchases) { row -> String? in
+            if row["hiddenFromCategories"].flag { return nil }
+            let key = row["categoryKey"].text.lowercased()
+            let parent = catalog[key]?.parent.lowercased() ?? ""
+            return parent.isEmpty ? key : parent
+        }
+        return grouped.map { key, rows in
+            guard let key else { return Group(id:"hidden", name:"Hidden purchases", rows:rows) }
+            let fallback = rows.first?["category"].text ?? ""
+            let name = catalog[key]?.name ?? (fallback.isEmpty ? "Uncategorized" : fallback)
+            return Group(id:"category:" + key, name:name, rows:rows)
+        }.sorted { $0.cents == $1.cents ? $0.name < $1.name : $0.cents > $1.cents }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Picker("Day", selection:$day) {
+                    ForEach(days.indices, id:\.self) { i in
+                        let date = days[i]["date"].text
+                        Text(Dates.label(date)).tag(date)
+                    }
+                }.pickerStyle(.menu)
+                let items = groups
+                let total = days.first { $0["date"].text == day }?["amountCents"].number ?? 0
+                LabeledContent("Posted purchases", value:(total / 100).dollars).font(.headline)
+                if items.reduce(0, { $0 + $1.cents }) == total {
+                    Section("Categories") {
+                        ForEach(items) { group in
+                            NavigationLink {
+                                List {
+                                    LabeledContent(Dates.label(day), value:(group.cents / 100).dollars).font(.headline)
+                                    Section("Posted purchases") {
+                                        ForEach(group.rows.indices, id:\.self) { i in
+                                            SpendingTransactionRow(value:group.rows[i])
+                                        }
+                                    }
+                                }.navigationTitle(group.name)
+                            } label: {
+                                HStack {
+                                    Image(systemName:group.id == "hidden" ? "eye.slash" : SpendingStyle.icon(group.name))
+                                        .foregroundStyle(Theme.positive).frame(width:28)
+                                    VStack(alignment:.leading) {
+                                        Text(group.name)
+                                        Text(group.rows.count == 1 ? "1 purchase" : "\(group.rows.count) purchases")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Text((group.cents / 100).dollars).monospacedDigit()
+                                }
+                            }
+                        }
+                    }
+                } else if let failure {
+                    Text(failure)
+                } else if detail["start"].text == day {
+                    Text("The full breakdown isn’t available. Refresh Spending and try again.")
+                } else {
+                    ProgressView("Loading purchases…")
+                }
+            }
+            .navigationTitle("Daily spending")
+            .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { dismiss() } } }
+            .task(id:day) { await loadMissingPurchases() }
+        }
+    }
+
+    // The overview caps activity at 500 rows, but totals cover the full period.
+    @MainActor private func loadMissingPurchases() async {
+        detail = .null
+        failure = nil
+        let selected = day
+        let expected = days.first { $0["date"].text == selected }?["amountCents"].number ?? 0
+        guard groups.reduce(0, { $0 + $1.cents }) != expected else { return }
+        do {
+            let query = spendingQuery(period:"custom", start:selected, end:selected, filter:"purchases", account:accountID)
+            let result = try await store.json("api/bank/overview" + query)
+            guard !Task.isCancelled, day == selected else { return }
+            detail = result
+        } catch {
+            guard !Task.isCancelled, day == selected else { return }
+            failure = "Couldn’t load all purchases. Reopen the report to try again."
+        }
+    }
+}
+
 private struct SpendingTransactionRow: View {
     let value: JSONValue
     var showsActivityStatus = false
