@@ -19,6 +19,7 @@ struct MacCalendarView: View {
     @State private var openedDay: CashDay?
     @State private var dayEditor: Payment?
     @State private var bankData: JSONValue = .null
+    @State private var reloadAfterBalance = false
     @State private var bankError: String?
     @State private var loadingBank = false
     @ObservedObject private var route = NotificationRoute.shared
@@ -84,6 +85,12 @@ struct MacCalendarView: View {
                 if canViewBank { await loadBank() }
                 else { bankData = .null; bankError = nil }
             }
+            .onChange(of:store.spendingSyncInProgress) { _, syncing in
+                if !syncing && canViewBank {
+                    if loadingBank { reloadAfterBalance = true }
+                    else { Task { await loadBank() } }
+                }
+            }
             .onAppear { selectMonth(); openRoute() }
             .onChange(of:months) { selectMonth(); openRoute() }
             .sheet(item:$route.review) { AlertReviewSheet(alert:$0) }
@@ -106,6 +113,10 @@ struct MacCalendarView: View {
                     .padding(.horizontal, 14).padding(.top, 6)
                 } else if canViewBank {
                     accountSummary.padding(10).background(theme.cover, in: RoundedRectangle(cornerRadius: 15))
+                }
+                if canViewBank {
+                    MorningBalanceFlag(data:bankData, busy:loadingBank || bankError != nil)
+                        .padding(.horizontal,14)
                 }
                 HStack(spacing:12) {
                     CalendarMonthSelector(months: months, month: $month)
@@ -567,7 +578,13 @@ struct MacCalendarView: View {
         guard canViewBank, !loadingBank else { return }
         loadingBank = true
         bankError = nil
-        defer { loadingBank = false }
+        defer {
+            loadingBank = false
+            if reloadAfterBalance {
+                reloadAfterBalance = false
+                Task { await loadBank() }
+            }
+        }
         do {
             if sync {
                 _ = try await store.json("api/bank/sync",body:["connectionId":bankConnection["id"].text])

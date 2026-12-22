@@ -2019,6 +2019,122 @@ struct SpendingTransactionEditor: View {
     }
 }
 
+struct MorningBalanceFlag: View {
+    @EnvironmentObject private var store: BillsStore
+    let data: JSONValue
+    let busy: Bool
+    @State private var dismissed = ""
+    @State private var processing = false
+    @State private var failure: String?
+
+    private struct Proposal: Equatable {
+        let accountID: String
+        let checked: String
+        let date: String
+        let expected: Int
+        let target: Int
+        let ending: Double
+        var delta: Double { Double(target - expected) / 100 }
+        var time: String {
+            guard let stamp = Dates.timestamp(checked) else { return "" }
+            let formatter = DateFormatter()
+            formatter.timeZone = Dates.timeZone
+            formatter.dateFormat = "h:mm a"
+            return formatter.string(from:stamp) + " ET"
+        }
+    }
+
+    private func proposal(_ source: JSONValue) -> Proposal? {
+        let accounts = source["accounts"].list.filter { $0["authorized"].flag && $0["mask"].text == "6189" }
+        guard store.signedIn, !store.demo, store.snapshot?.viewOnly == false,
+              accounts.count == 1, let account = accounts.first,
+              account["manualCents"] == .null, account["balanceError"].text.isEmpty,
+              let connection = source["connections"].list.first(where: { $0["id"] == account["connectionId"] }),
+              ["connected","awaiting_sync"].contains(connection["status"].text) else { return nil }
+        let check = account["openingCheck"]
+        let date = Dates.today
+        guard check["day"].text == date, check["connectionId"] == account["connectionId"],
+              !check["rejected"].flag, check["checked"].text != dismissed,
+              let stamp = Dates.timestamp(check["checked"].text), Dates.iso(stamp) == date,
+              check["cents"] != .null, abs(check["cents"].number) <= 100_000_000,
+              let day = store.snapshot?.days.first(where: { $0.date == date }) else { return nil }
+        let expected = Int((day.beginning * 100).rounded())
+        let target = Int(check["cents"].number)
+        guard target != expected else { return nil }
+        return Proposal(accountID:account["id"].text, checked:check["checked"].text,
+                        date:date, expected:expected, target:target, ending:day.ending)
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from:.now, by:60)) { _ in
+            if let p = proposal(data) {
+                Button {
+                    reviewing = p
+                } label: {
+                    HStack {
+                        Image(systemName:"flag.fill").foregroundStyle(Theme.coral)
+                        VStack(alignment:.leading, spacing:4) {
+                            Text("Today’s opening balance").font(.subheadline.bold())
+                            Text("Available at \(p.time) was \(abs(p.delta).dollars) \(p.delta < 0 ? "lower" : "higher") than expected.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text("Review").font(.subheadline.bold()).foregroundStyle(.tint)
+                    }.padding(12).background(Theme.coral.opacity(0.09), in:RoundedRectangle(cornerRadius:16))
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain).disabled(unavailable)
+            }
+        }
+        .alert("Change today’s opening balance?", isPresented:Binding(get:{ reviewing != nil }, set:{ if !$0 { reviewing = nil } }), presenting:reviewing) { p in
+            Button("Accept adjustment") { Task { await decide(p, accept:true) } }
+            Button("Keep opening today") { Task { await decide(p, accept:false) } }
+            Button("Cancel",role:.cancel) {}
+        } message: { p in
+            Text("""
+            \(Dates.label(p.date)) · Bills ••••6189
+            Expected opening  \((Double(p.expected) / 100).dollars)
+            Available at \(p.time)  \((Double(p.target) / 100).dollars)
+            Adjustment  \(p.delta > 0 ? "+" : "")\(p.delta.dollars)
+            New projected ending  \((p.ending + p.delta).dollars)
+
+            The bank may already include today’s payments or holds. Accept only if the difference belongs in the opening balance. Later projections update until the next fixed opening. No money moves.
+            """)
+        }
+        .alert("Balance review", isPresented:Binding(get:{ failure != nil }, set:{ if !$0 { failure = nil } })) {
+            Button("OK") { failure = nil }
+        } message: { Text(failure ?? "") }
+    }
+
+    @State private var reviewing: Proposal?
+    private var unavailable: Bool { busy || processing || store.saving != nil || store.spendingSyncInProgress }
+
+    @MainActor private func decide(_ p: Proposal, accept: Bool) async {
+        guard !unavailable, proposal(data) == p else {
+            failure = "The calendar or bank is updating. Review the latest amounts before choosing."
+            return
+        }
+        processing = true
+        defer { processing = false }
+        do {
+            if accept {
+                let latest = try await store.json("api/bank/overview")
+                guard proposal(latest) == p, !store.spendingSyncInProgress else {
+                    failure = "The balance check changed. Refresh the calendar before reviewing it again."
+                    return
+                }
+                try await store.mutate("balance", values:["date":p.date, "kind":"beginning",
+                                                         "expectedCents":p.expected, "targetCents":p.target])
+            } else {
+                _ = try await store.json("api/bank/keep-opening", body:["accountId":p.accountID, "checked":p.checked])
+            }
+            dismissed = p.checked
+        } catch {
+            await store.refresh()
+            failure = "Couldn’t confirm your choice. Refresh the calendar and check today’s opening balance."
+        }
+    }
+}
+
 #if os(iOS)
 struct BillsCalendarAccountCard: View {
     @EnvironmentObject private var store: BillsStore
@@ -2082,6 +2198,7 @@ struct BillsCalendarAccountCard: View {
                     Text("Balance unavailable").font(.caption).foregroundStyle(.secondary)
                 }
                 BalanceStatus(account:billsAccount,connection:bankConnection)
+                MorningBalanceFlag(data:bankData, busy:loadingBank || bankError != nil)
                 if bankConnection["status"].text == "reconnect_required" {
                     if store.sharedMember {
                         Text("Your partner manages this bank connection.").font(.footnote).foregroundStyle(.secondary)

@@ -262,6 +262,16 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
    rows.forEach((row,i)=>{
     if(!changes[i]){row.balanceError='Live balance unavailable. Showing saved data.';return;}
     Object.assign(row,changes[i],{balanceError:null,manualCents:null,manualAt:null});
+    // Keep only the first verified morning observation. A later live balance
+    // can already include today's bills and must not move the opening target.
+    if(row.mask==='6189' && row.availableCents!=null){
+     const at=new Date(checked), timeZone='America/New_York';
+     const day=at.toLocaleDateString('en-CA',{timeZone});
+     const hour=Number(at.toLocaleTimeString('en-US',{timeZone,hour:'2-digit',hourCycle:'h23'}));
+     if(hour<12 && (row.openingCheck?.day!==day || row.openingCheck.connectionId!==c.id)){
+      row.openingCheck={day,checked,connectionId:c.id,cents:row.availableCents};
+     }
+    }
    });
   }catch(error){
    // A live-only challenge can occur even when the underlying Item is healthy.
@@ -277,6 +287,17 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
    throw new BankError(liveOnly?'LIVE_UNAVAILABLE':error instanceof BankError?error.code:'BALANCE_FAILED',message);
   }
   save(data);
+  return {changed:true};
+ });
+ route('post','keep-opening',req=>{
+  const data=read();
+  const row=data.accounts.find(a=>a.id===req.body.accountId && a.authorized && a.mask==='6189');
+  const check=row?.openingCheck;
+  if(!check || check.connectionId!==row.connectionId || check.checked!==req.body.checked ||
+     check.day!==now().toLocaleDateString('en-CA',{timeZone:'America/New_York'}))
+   throw new BankError('STALE','Refresh the calendar to check today’s balance.');
+  ownedConnection(data,row.connectionId);
+  if(!check.rejected){check.rejected=true;save(data);}
   return {changed:true};
  });
  route('post','manual-balance',req=>{
