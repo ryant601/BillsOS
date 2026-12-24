@@ -29,7 +29,7 @@ async function collectSync(call,connection){
 const digest=v=>crypto.createHash('sha256').update(v).digest('hex');
 // A payment instruction and a bank debit are separate events. Never change
 // completion flags or post corrections while comparing the two.
-function comparePaidBills(calendar,transactions,account,today){
+function comparePaidBills(calendar,transactions,account,today,spending){
  const day=86400000,stamp=Date.parse(today);
  const bills=calendar.days.flatMap(d=>Math.abs(stamp-Date.parse(d.date))<=21*day?
   d.items.filter(i=>i.amount<0 && i.canComplete && !String(i.sourceId).startsWith('balance-'))
@@ -38,8 +38,28 @@ function comparePaidBills(calendar,transactions,account,today){
   t.active!==false && t.amountCents>0 && t.date<=today && stamp-Date.parse(t.date)<=21*day);
  const fits=(b,t)=>b.cents===t.amountCents && Math.abs(Date.parse(b.date)-Date.parse(t.date))<=7*day;
  const words=s=>String(s).toLowerCase().match(/[a-z0-9]{3,}/g)||[];
- const generic=new Set(['bill','payment','installment','monthly','online','auto','pay','the','bank','ach']);
- const named=(b,t)=>words(b.name).some(w=>!generic.has(w)&&words(t.merchant+' '+t.description).includes(w));
+ const generic=new Set(['transfer','xfer','funding','account','bill','payment','installment','monthly','online','auto','pay','the','bank','ach']);
+ const isFunding=b=>/\b(?:spending|3829)\b/i.test(b.name+' '+String(b.sourceId||'').replace(/[-_]/g,' '));
+ const memo=t=>[t.merchant,t.description].join(' ');
+ const transfer=t=>ledger.transactionKind(t)==='transfer'||/\b(?:transfer|xfer|tfr|trf|xfr)\b/i.test(memo(t));
+ const receipts=spending?transactions.filter(t=>t.active!==false && t.accountId===spending.id &&
+  t.connectionId===spending.connectionId && t.amountCents<0 && t.date<=today && transfer(t)):[];
+ const mirrors=(out,incoming)=>out.amountCents===-incoming.amountCents &&
+  Math.abs(Date.parse(out.date)-Date.parse(incoming.date))<=3*day;
+ function fundingEvidence(t){
+  if(!transfer(t))return '';
+  const destination=memo(t).match(/\bto\s+(?:(?:td|checking|chk|acct|account|ck|ending|in)\s+)*[x*•#\s-]*\d*(\d{4})\b/i);
+  if(destination)return destination[1]==='3829'?'To ••••3829':'';
+  if(/\b(?:checking|chk|acct|account|ck)\s+[x*•#\s-]*3829\b/i.test(memo(t))&&!/\bfrom\b/i.test(memo(t)))return 'To ••••3829';
+  const credits=receipts.filter(r=>mirrors(t,r));
+  if(credits.length!==1)return '';
+  const credit=credits[0];
+  const origin=memo(credit).match(/\bfrom\s+(?:(?:td|checking|chk|acct|account|ck)\s+)*[x*•#\s-]*\d*(\d{4})\b/i);
+  if(origin&&origin[1]!=='6189')return '';
+  if(debits.filter(d=>transfer(d)&&mirrors(d,credit)).length!==1)return '';
+  return '••••3829 '+(credit.pending?'pending':'received')+' '+credit.date;
+ }
+ const named=(b,t)=>isFunding(b)?!!fundingEvidence(t):words(b.name).some(w=>!generic.has(w)&&words(t.merchant+' '+t.description).includes(w));
  const rows=bills.filter(b=>b.completed && b.date<=today && stamp-Date.parse(b.date)<14*day).map(b=>{
   const hits=debits.filter(t=>fits(b,t));
   const strong=hits.filter(t=>named(b,t));
@@ -48,7 +68,7 @@ function comparePaidBills(calendar,transactions,account,today){
   const unique=t && bills.filter(x=>fits(x,t)&&(!strong.length||named(x,t))).length===1;
   const status=!hits.length?'missing':!unique?'ambiguous':!strong.length?'possible':t.pending?'pending':'posted';
   return {id:b.id,name:b.name,date:b.date,cents:b.cents,status,
-   ...(unique?{merchant:t.merchant,bankDate:t.date,pending:t.pending,transactionID:t.id}:{})};
+   ...(unique?{merchant:status!=='possible'&&isFunding(b)?t.merchant+' · '+fundingEvidence(t):t.merchant,bankDate:t.date,pending:t.pending,transactionID:t.id}:{})};
  }).sort((a,b)=>b.date.localeCompare(a.date));
  return {rows,revision:calendar.revision,unseenToday:rows.filter(r=>r.date===today&&r.status==='missing').reduce((n,r)=>n+r.cents,0)};
 }
@@ -140,7 +160,8 @@ function register(app,{directory,calendarSnapshot,env=process.env,store=ledger.s
   if(calendarSnapshot && req.query?.checkPaid==='1'){
    const matches=view.accounts.filter(a=>a.authorized&&a.mask==='6189');
    if(matches.length===1 && matches[0].id===view.selectedAccountId){
-    view.paidCheck=comparePaidBills(calendarSnapshot(),data.transactions,matches[0],view.today);
+    const spending=view.accounts.filter(a=>a.authorized&&a.mask==='3829');
+    view.paidCheck=comparePaidBills(calendarSnapshot(),data.transactions,matches[0],view.today,spending.length===1?spending[0]:null);
    }
   }
   return view;

@@ -23,3 +23,20 @@ test('equal amounts alone cannot verify a bill or reuse a debit',()=>{
  assert.deepEqual(run(items,tx).rows.map(x=>x.status),['ambiguous','ambiguous']);
  assert.equal(run(items,[debit('Water',8000)]).rows[0].status,'ambiguous');
 });
+
+test('spending transfer uses TD destination or unique mirrored deposit',()=>{
+ const spending={id:'everyday',connectionId:'td'};
+ const out=debit('Online transfer',200000);
+ const credit={...debit('Transfer from CHK 6189',-200000),accountId:spending.id,date:'2026-12-23'};
+ const check=(...tx)=>comparePaidBills({days:[{date,items:[bill('Fund spending account',-2000)]}]},tx,account,date,spending).rows[0];
+ assert.equal(check(out).status,'possible');
+ assert.equal(check({...out,description:'XFER TO CHK XXXX3829'}).status,'posted');
+ assert.equal(check({...out,pending:true},credit).status,'pending');
+ assert.match(check(out,credit).merchant,/3829 received/);
+ assert.equal(check(out,{...credit,accountId:'other'}).status,'possible');
+ assert.equal(check(out,{...credit,amountCents:-199999}).status,'possible');
+ assert.equal(check(out,credit,{...credit,id:'second'}).status,'possible');
+ assert.equal(check({...out,description:'Transfer to 1111'},credit).status,'possible');
+ assert.equal(check(out,{...credit,merchant:'Transfer from 1234'}).status,'possible');
+ assert.equal(check(out,{...credit,date:'2026-12-18'}).status,'possible');
+});
