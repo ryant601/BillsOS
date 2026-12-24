@@ -18,6 +18,7 @@ struct Payment: Codable, Identifiable {
 struct CashDay: Codable, Identifiable {
     var id: String { date }
     let date: String
+    var openingReviewed: Bool? = nil
     let beginning: Double
     let ending: Double
     let items: [Payment]

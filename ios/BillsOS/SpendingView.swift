@@ -2027,7 +2027,8 @@ struct MorningBalanceFlag: View {
     @State private var processing = false
     @State private var failure: String?
 
-    private struct Proposal: Equatable {
+    private struct Proposal: Equatable, Identifiable {
+        var id: String { checked }
         let accountID: String
         let checked: String
         let date: String
@@ -2060,7 +2061,7 @@ struct MorningBalanceFlag: View {
               let day = store.snapshot?.days.first(where: { $0.date == date }) else { return nil }
         let expected = Int((day.beginning * 100).rounded())
         let target = Int(check["cents"].number)
-        guard target != expected else { return nil }
+        guard day.openingReviewed != true, target != expected else { return nil }
         return Proposal(accountID:account["id"].text, checked:check["checked"].text,
                         date:date, expected:expected, target:target, ending:day.ending)
     }
@@ -2069,7 +2070,7 @@ struct MorningBalanceFlag: View {
         TimelineView(.periodic(from:.now, by:60)) { _ in
             if let p = proposal(data) {
                 Button {
-                    reviewing = p
+                    start(p)
                 } label: {
                     HStack {
                         Image(systemName:"flag.fill").foregroundStyle(Theme.coral)
@@ -2085,30 +2086,135 @@ struct MorningBalanceFlag: View {
                 }.buttonStyle(.plain).disabled(unavailable)
             }
         }
-        .alert("Change today’s opening balance?", isPresented:Binding(get:{ reviewing != nil }, set:{ if !$0 { reviewing = nil } }), presenting:reviewing) { p in
-            Button("Accept adjustment") { Task { await decide(p, accept:true) } }
-            Button("Keep opening today") { Task { await decide(p, accept:false) } }
-            Button("Cancel",role:.cancel) {}
-        } message: { p in
-            Text("""
-            \(Dates.label(p.date)) · Bills ••••6189
-            Expected opening  \((Double(p.expected) / 100).dollars)
-            Available at \(p.time)  \((Double(p.target) / 100).dollars)
-            Adjustment  \(p.delta > 0 ? "+" : "")\(p.delta.dollars)
-            New projected ending  \((p.ending + p.delta).dollars)
-
-            The bank may already include today’s payments or holds. Accept only if the difference belongs in the opening balance. Later projections update until the next fixed opening. No money moves.
-            """)
+        .sheet(item:$reviewing) { p in
+            review(p).billsSheetSize()
         }
         .alert("Balance review", isPresented:Binding(get:{ failure != nil }, set:{ if !$0 { failure = nil } })) {
             Button("OK") { failure = nil }
         } message: { Text(failure ?? "") }
     }
 
+    private struct Entry: Identifiable {
+        let id: String
+        let name: String
+        let cents: Int
+        let pending: Bool
+        let delivery: Bool
+        let matches: [Payment]
+    }
+    @State private var entries: [Entry] = []
+    @State private var selected = Set<String>()
+    @State private var moves = [String:String]()
+    @State private var other = ""
+    @State private var full = false
+    @State private var revision = -1
+
+    private func candidates(_ source: JSONValue, _ p: Proposal) -> [Entry] {
+        guard source["selectedAccountId"].text == p.accountID else { return [] }
+        let days = (store.snapshot?.days ?? []).filter {
+            abs(Dates.date($0.date).timeIntervalSince(Dates.date(p.date))) < 7.5 * 86400
+        }
+        let items = days.flatMap(\.items).filter { !$0.isReconciliation }
+        return source["transactions"].list.compactMap { t in
+            guard t["date"].text == p.date else { return nil }
+            let cents = -Int(t["amountCents"].number)
+            let name = t["merchant"].text
+            let delivery = t["categoryKey"].text.lowercased() == "delivery income" ||
+                name.range(of:#"(?i)\b(spark driver|walmart spark|roadie|shipt|instacart|uber eats|doordash)\b"#,options:.regularExpression) != nil
+            return Entry(id:t["id"].text,name:name,cents:cents,pending:t["pending"].flag,delivery:delivery,
+                         matches:items.filter { Int(($0.amount * 100).rounded()) == cents })
+        }
+    }
+
+    private func start(_ p: Proposal) {
+        entries = candidates(data,p)
+        selected = Set(entries.filter { $0.delivery && !$0.pending && $0.cents > 0 && $0.matches.isEmpty && p.target > p.expected }.map(\.id))
+        if included.reduce(0,{ $0 + $1.cents }) > p.target - p.expected { selected.removeAll() }
+        moves = [:]
+        other = ""
+        full = false
+        revision = store.snapshot?.revision ?? -1
+        reviewing = p
+    }
+
+    private var included: [Entry] { entries.filter { selected.contains($0.id) } }
+    private var manual: Int? {
+        if other.isEmpty { return 0 }
+        guard other.range(of:#"^[+-]?[0-9]{1,7}(\.[0-9]{1,2})?$"#,options:.regularExpression) != nil,
+              let amount = Double(other) else { return nil }
+        return Int((amount * 100).rounded())
+    }
+    private func money(_ cents: Int) -> String { (Double(cents)/100).dollars }
+
+    private func choice(_ row: Entry, _ p: Proposal) -> some View {
+        VStack(alignment:.leading,spacing:6) {
+            Toggle(isOn:Binding(get:{ selected.contains(row.id) },set:{ on in
+                moves[row.id] = nil
+                if on { selected.insert(row.id) } else { selected.remove(row.id) }
+            })) {
+                Text(row.name)
+                Text(money(row.cents) + (row.pending ? " · Pending" : " · Posted")).font(.subheadline)
+            }
+            ForEach(row.matches) { item in
+                let date = item.date ?? ""
+                Text("Possible match · \(item.name) · \(Dates.label(date))").font(.caption)
+                if item.incomeSource == true && date > p.date && !item.completed {
+                    Button(moves[row.id] == item.id ? "Undo move to today" : "Move this paycheck to today") {
+                        selected.remove(row.id)
+                        moves[row.id] = moves[row.id] == item.id ? nil : item.id
+                    }.buttonStyle(.bordered)
+                    .disabled(moves.values.contains(item.id) && moves[row.id] != item.id)
+                }
+            }
+        }
+    }
+
+    private func review(_ p: Proposal) -> some View {
+        let target = full ? p.target : p.expected + included.reduce(0,{ $0 + $1.cents }) + (manual ?? 0)
+        let moved = full ? 0 : entries.filter { moves[$0.id] != nil }.reduce(0,{ $0 + $1.cents })
+        return NavigationStack {
+            Form {
+                Section("Bills ••••6189 · " + Dates.label(p.date)) {
+                    LabeledContent("Expected opening",value:money(p.expected))
+                    LabeledContent("Available at " + p.time,value:money(p.target))
+                    LabeledContent("Difference",value:money(p.target-p.expected))
+                    Toggle("Use full difference",isOn:$full)
+                }
+                if !full {
+                    Section("Today’s bank activity") {
+                        Text("Include only amounts missing from the opening. Leave scheduled items off. Moving a paycheck changes its date only. Activity may include later payments or pending holds.").font(.footnote).foregroundStyle(.secondary)
+                        if entries.isEmpty { Text("No activity loaded for today.") }
+                        ForEach(entries) { row in choice(row,p) }
+                        TextField("Other adjustment, e.g. -27.00",text:$other)
+                        if manual == nil { Text("Enter a signed amount with up to two decimals.").foregroundStyle(Theme.coral) }
+                    }
+                } else {
+                    Text("Uses the entire morning balance. Selections and moves are ignored. Scheduled items may be counted twice.")
+                }
+                Section("Preview") {
+                    LabeledContent("Opening adjustment",value:money(target-p.expected))
+                    LabeledContent("New opening",value:money(target)).bold()
+                    if moved != 0 { LabeledContent("Paychecks moved in",value:money(moved)) }
+                    LabeledContent("Projected ending",value:(p.ending + Double(target-p.expected+moved)/100).dollars)
+                    LabeledContent("Bank less new opening",value:money(p.target-target))
+                    Text("This closes today’s review. Later projections change until the next fixed opening. No money moves.").font(.footnote)
+                    Button(full ? "Apply full difference" : "Apply selected changes") {
+                        Task { await decide(p,accept:true,target:target) }
+                    }.buttonStyle(.borderedProminent)
+                    .disabled((!full && manual == nil) || (target == p.expected && moved == 0) || abs(target)>100_000_000)
+                    Button("Keep opening and dismiss today") { Task { await decide(p,accept:false,target:p.expected) } }
+                }
+            }.formStyle(.grouped).navigationTitle("Review balance")
+            .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { reviewing = nil } } }
+            .disabled(unavailable)
+        }.interactiveDismissDisabled(processing)
+    }
+
     @State private var reviewing: Proposal?
     private var unavailable: Bool { busy || processing || store.saving != nil || store.spendingSyncInProgress }
 
-    @MainActor private func decide(_ p: Proposal, accept: Bool) async {
+    @MainActor private func decide(_ p: Proposal, accept: Bool, target: Int) async {
+        defer { reviewing = nil }
         guard !unavailable, proposal(data) == p else {
             failure = "The calendar or bank is updating. Review the latest amounts before choosing."
             return
@@ -2117,13 +2223,24 @@ struct MorningBalanceFlag: View {
         defer { processing = false }
         do {
             if accept {
-                let latest = try await store.json("api/bank/overview")
-                guard proposal(latest) == p, !store.spendingSyncInProgress else {
+                let query = spendingQuery(period:"custom",start:p.date,end:p.date,account:p.accountID)
+                let latest = try await store.json("api/bank/overview"+query)
+                let current = candidates(latest,p)
+                guard proposal(latest) == p, store.snapshot?.revision == revision, !store.spendingSyncInProgress,
+                      full || entries.allSatisfy({ row in
+                          current.contains { $0.id == row.id && $0.cents == row.cents && $0.pending == row.pending }
+                      }) else {
                     failure = "The balance check changed. Refresh the calendar before reviewing it again."
                     return
                 }
-                try await store.mutate("balance", values:["date":p.date, "kind":"beginning",
-                                                         "expectedCents":p.expected, "targetCents":p.target])
+                let rows: [[String:Any]] = full ? [] : included.map { ["id":$0.id,"name":$0.name,"cents":$0.cents] }
+                let moving: [String] = full ? [] : Array(moves.values)
+                let extra = full ? p.target-p.expected : (manual ?? 0)
+                try await store.mutate("reconcile", values:["date":p.date,"revision":revision,
+                    "expectedCents":p.expected,"targetCents":target,"entries":rows,"manual":extra,"moves":moving])
+                if target == p.expected {
+                    _ = try await store.json("api/bank/keep-opening", body:["accountId":p.accountID, "checked":p.checked])
+                }
             } else {
                 _ = try await store.json("api/bank/keep-opening", body:["accountId":p.accountID, "checked":p.checked])
             }

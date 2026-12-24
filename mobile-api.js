@@ -41,7 +41,7 @@ function removableSources(data) {
 function snapshot(data,legacy={}) {
  const removable=removableSources(data);
  const state=calendarState(data,legacy);
- const days=projection(data).map(day=>({date:day.date,beginning:day.beginning,ending:day.ending,
+ const days=projection(data).map(day=>({date:day.date,openingReviewed:(data.oneTimeEvents||[]).some(e=>e.id==='balance-beginning-'+day.date && e.openingReviewed===true),beginning:day.beginning,ending:day.ending,
   items:day.items.filter(row=>row.type!=='balance-opening-adjustment').map(row=>({id:row.originalKey,canDeleteOccurrence:removable.has(row.sourceId),name:row.name,amount:row.amount,completed:!!state.completed[row.originalKey],canComplete:row.sourceId!=='balance-ending-'+day.date,notes:state.notesAdjustments[row.originalKey]?.notes??row.notes??'',date:day.date,sourceId:row.sourceId||null,incomeSource:(data.income||[]).some(i=>i.id===row.sourceId)}))}));
  return {sourceVersion:data.updatedAt||null,revision:state.revision,generatedAt:new Date().toISOString(),through:days.at(-1)?.date,days};
 }

@@ -266,3 +266,24 @@ test('Pay in 4 signed installments expose Delete and preserve the other installm
   assert.deepEqual(snapshot(history.undo(data,history.entries(data).at(-1).id)).days,before.days);
  }
 });
+
+for(const alreadyMoved of [false,true])test('review delivery with early salary, already moved='+alreadyMoved,()=>{
+ const date='2026-12-03',routes=new Map();
+ let data=fixture();
+ const pay=snapshot(data).days.find(d=>d.date==='2026-12-04').items[0];
+ if(alreadyMoved)data=api.editOccurrence(data,{id:pay.id,amount:2000,date,moveFrom:'2026-12-04'});
+ api.register({get(){},post(p,f){routes.set(p,f);}},{readBills:()=>structuredClone(data),readCompleted:()=>({}),writeBills:s=>(data=s),currentDate:()=>date});
+ const before=snapshot(data),start=before.days.find(d=>d.date===date),expectedCents=Math.round(start.beginning*100);
+ const body={revision:before.revision,sourceVersion:before.sourceVersion,date,expectedCents,targetCents:expectedCents+13250,manual:0,
+ entries:[{id:'a',name:'Spark',cents:8250},{id:'b',name:'Roadie',cents:5000}],moves:alreadyMoved?[]:[pay.id]};
+ const res={code:200,setHeader(){},status(n){this.code=n;return this;},json(v){this.value=v;}};
+ const post=()=>routes.get('/api/mobile/reconcile')({body,billsosSession:{role:'owner'}},res);
+ post();
+ assert.equal(res.code,200,res.value.error);
+ const day=res.value.days.find(d=>d.date===date);
+ assert.equal(day.beginning,start.beginning+132.5);
+ assert.equal(day.ending,start.ending+132.5+(alreadyMoved?0:2000));
+ assert.equal(day.openingReviewed,true);
+ assert.equal(res.value.days.flatMap(d=>d.items).filter(i=>i.id===pay.id).length,1);
+ post();assert.equal(res.code,409);
+});

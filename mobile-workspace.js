@@ -214,6 +214,39 @@ function register(app,{readBills,readCompleted,writeBills,currentDate=today}){
   return save(data,next,label,legacy);});
  route('source',(data,legacy,input)=>save(data,editSource(data,input,legacy),'Updated '+((data[input.collection]||[]).find(r=>r.id===input.id)?.name||'schedule'),legacy));
  route('income',(data,legacy,input)=>{const name=String(input.name||'').trim(),requestId=String(input.requestId||'');if(!name||name.length>100||!/^[a-f0-9-]{36}$/i.test(requestId))throw Error('Enter an income name.');const date=validDate(input.date),amount=money(input.amount),id='mobile-income-'+requestId;const old=(data.oneTimeEvents||[]).find(r=>r.id===id);if(old){if(old.name!==name||old.date!==date||old.amount!==amount)throw Error('This submission already has different saved details.');return {...snapshot(data,legacy),viewOnly:false};}return save(data,{...data,oneTimeEvents:[...(data.oneTimeEvents||[]),{id,name,date,amount,type:'income',category:'Income',notes:String(input.notes||'').slice(0,1000)}]},'Added '+name,legacy);});
+ route('reconcile',(data,legacy,input)=>{
+  const date=validDate(input.date),day=snapshot(data,legacy).days.find(d=>d.date===date);
+  if(date!==currentDate()||!day||day.openingReviewed||cents(day.beginning)!==input.expectedCents)
+   throw Error('Refresh today’s opening balance.');
+  const {entries,manual,moves}=input;
+  if(!Array.isArray(entries)||!Array.isArray(moves)||!Number.isSafeInteger(manual)||
+     new Set(entries.map(e=>e.id)).size!==entries.length||new Set(moves).size!==moves.length)
+   throw Error('Review your selections.');
+  let next=data;
+  const details=[];
+  for(const id of moves){
+   const row=rowFor(next,id);
+   if(row.iso<=date||row.amount<=0||!data.income.some(i=>i.id===row.sourceId))throw Error('Review the scheduled income.');
+   const original=snapshot(next,legacy).days.find(d=>d.date===row.iso).items.find(i=>i.id===id);
+   next=editOccurrence(next,{id,date,amount:row.amount,moveFrom:row.iso,notes:original.notes},legacy);
+   details.push('Moved '+row.name+' from '+row.iso);
+  }
+  let target=input.expectedCents+manual;
+  for(const e of entries){
+   if(!Number.isSafeInteger(e.cents)||typeof e.name!=='string'||!e.id)throw Error('Invalid selection.');
+   target+=e.cents;
+   details.push(e.name.slice(0,60)+' '+(e.cents/100).toFixed(2));
+  }
+  if(manual)details.push('Other '+(manual/100).toFixed(2));
+  if(target!==input.targetCents||!Number.isSafeInteger(target))throw Error('Review the proposed total.');
+  if(target!==input.expectedCents){
+   next=editBalance(next,{...input,kind:'beginning'});
+   const adjustment=next.oneTimeEvents.find(e=>e.id==='balance-beginning-'+date);
+   adjustment.openingReviewed=true;
+   adjustment.notes+=' '+details.join(' · ');
+  }else if(!moves.length)throw Error('Choose an adjustment.');
+  return save(data,next,'Opening review · '+date+' · '+details.join(' · '),legacy);
+ });
  route('balance',(data,legacy,input)=>{
   const next=editBalance(data,input);
   const label=(input.kind==='beginning'?'Starting':'Ending')+' balance · '+input.date+' · '+[input.expectedCents,input.targetCents].map(n=>(n/100).toLocaleString('en-US',{style:'currency',currency:'USD'})).join(' → ');
