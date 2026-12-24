@@ -2029,6 +2029,7 @@ struct MorningBalanceFlag: View {
 
     private struct Proposal: Equatable, Identifiable {
         var id: String { checked }
+        var live = false
         let accountID: String
         let checked: String
         let date: String
@@ -2045,7 +2046,7 @@ struct MorningBalanceFlag: View {
         }
     }
 
-    private func proposal(_ source: JSONValue) -> Proposal? {
+    private func proposal(_ source: JSONValue, live: Bool = false) -> Proposal? {
         let accounts = source["accounts"].list.filter { $0["authorized"].flag && $0["mask"].text == "6189" }
         guard store.signedIn, !store.demo, store.snapshot?.viewOnly == false,
               accounts.count == 1, let account = accounts.first,
@@ -2054,6 +2055,15 @@ struct MorningBalanceFlag: View {
               ["connected","awaiting_sync"].contains(connection["status"].text) else { return nil }
         let check = account["openingCheck"]
         let date = Dates.today
+        if live {
+            guard let day = store.snapshot?.days.first(where:{ $0.date == date }),
+                  let at = Dates.timestamp(account["verifiedAt"].text), Dates.iso(at) == date,
+                  abs(at.timeIntervalSinceNow) < 300, account["availableCents"] != .null else { return nil }
+            let cleared = day.items.filter { $0.completed || $0.isReconciliation }
+            let expected = cleared.reduce(Int((day.beginning * 100).rounded())) { $0 + Int(($1.amount * 100).rounded()) }
+            return Proposal(live:true,accountID:account["id"].text,checked:account["verifiedAt"].text,
+                            date:date,expected:expected,target:Int(account["availableCents"].number),ending:day.ending)
+        }
         guard check["day"].text == date, check["connectionId"] == account["connectionId"],
               !check["rejected"].flag, check["checked"].text != dismissed,
               let stamp = Dates.timestamp(check["checked"].text), Dates.iso(stamp) == date,
@@ -2066,7 +2076,42 @@ struct MorningBalanceFlag: View {
                         date:date, expected:expected, target:target, ending:day.ending)
     }
 
+    @MainActor private func refreshNow() async {
+        guard !unavailable else { return }
+        processing = true
+        defer { processing = false }
+        do {
+            let matches = data["accounts"].list.filter { $0["authorized"].flag && $0["mask"].text == "6189" }
+            guard matches.count == 1, let account = matches.first, account["manualCents"] == .null else {
+                failure = "Connect a single bills account and remove temporary balances first."
+                return
+            }
+            let id = account["id"].text
+            let date = Dates.today
+            await store.refresh()
+            _ = try await store.json("api/bank/sync-on-login",body:["role":"bills","manual":true])
+            if let stamp = Dates.timestamp(account["verifiedAt"].text), Dates.iso(stamp) == date, abs(stamp.timeIntervalSinceNow) < 60 {
+                // Reuse the verified reading during the bank's one-minute cooldown.
+            } else {
+                _ = try await store.json("api/bank/balance",body:["connectionId":account["connectionId"].text])
+            }
+            let query = spendingQuery(period:"custom",start:date,end:date,account:id)
+            let fresh = try await store.json("api/bank/overview"+query)
+            guard let p = proposal(fresh,live:true), p.accountID == id, fresh["selectedAccountId"].text == id else {
+                failure = "No recent verified available balance. Refresh the bills account and try again."
+                return
+            }
+            start(p,source:fresh)
+        } catch { failure = RequestFeedback.message(error) }
+    }
+
     var body: some View {
+        VStack(alignment:.leading,spacing:8) {
+        if data["accounts"].list.contains(where:{ $0["authorized"].flag && $0["mask"].text == "6189" }) {
+            Button { Task { await refreshNow() } } label: {
+                Label(processing ? "Updating…" : "Reconcile now",systemImage:"arrow.triangle.2.circlepath")
+            }.buttonStyle(.bordered).disabled(unavailable)
+        }
         TimelineView(.periodic(from:.now, by:60)) { _ in
             if let p = proposal(data) {
                 Button {
@@ -2085,6 +2130,7 @@ struct MorningBalanceFlag: View {
                     .contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(unavailable)
             }
+        }
         }
         .sheet(item:$reviewing) { p in
             review(p).billsSheetSize()
@@ -2116,7 +2162,7 @@ struct MorningBalanceFlag: View {
         }
         let items = days.flatMap(\.items).filter { !$0.isReconciliation }
         return source["transactions"].list.compactMap { t in
-            guard t["date"].text == p.date else { return nil }
+            guard t["date"].text == p.date, !(store.snapshot?.days.first(where:{ $0.date == p.date })?.reconciledIDs ?? []).contains(t["id"].text) else { return nil }
             let cents = -Int(t["amountCents"].number)
             let name = t["merchant"].text
             let delivery = t["categoryKey"].text.lowercased() == "delivery income" ||
@@ -2126,10 +2172,11 @@ struct MorningBalanceFlag: View {
         }
     }
 
-    private func start(_ p: Proposal) {
-        entries = candidates(data,p)
+    private func start(_ p: Proposal, source: JSONValue? = nil) {
+        entries = candidates(source ?? data,p)
         selected = Set(entries.filter { $0.delivery && !$0.pending && $0.cents > 0 && $0.matches.isEmpty && p.target > p.expected }.map(\.id))
         if included.reduce(0,{ $0 + $1.cents }) > p.target - p.expected { selected.removeAll() }
+        if p.live { selected.removeAll() }
         moves = [:]
         other = ""
         full = false
@@ -2155,6 +2202,7 @@ struct MorningBalanceFlag: View {
                 Text(row.name)
                 Text(money(row.cents) + (row.pending ? " · Pending" : " · Posted")).font(.subheadline)
             }
+            .disabled(p.live && row.pending)
             ForEach(row.matches) { item in
                 let date = item.date ?? ""
                 Text("Possible match · \(item.name) · \(Dates.label(date))").font(.caption)
@@ -2175,14 +2223,16 @@ struct MorningBalanceFlag: View {
         return NavigationStack {
             Form {
                 Section("Bills ••••6189 · " + Dates.label(p.date)) {
-                    LabeledContent("Expected opening",value:money(p.expected))
+                    LabeledContent(p.live ? "Expected now" : "Expected opening",value:money(p.expected))
                     LabeledContent("Available at " + p.time,value:money(p.target))
                     LabeledContent("Difference",value:money(p.target-p.expected))
-                    Toggle("Use full difference",isOn:$full)
+                    if p.live {
+                        Text("Expected now includes completed calendar items and prior adjustments. Mark cleared bills and income complete on the calendar. Pending holds can affect available cash.").font(.footnote)
+                    } else { Toggle("Use full difference",isOn:$full) }
                 }
                 if !full {
                     Section("Today’s bank activity") {
-                        Text("Include only amounts missing from the opening. Leave scheduled items off. Moving a paycheck changes its date only. Activity may include later payments or pending holds.").font(.footnote).foregroundStyle(.secondary)
+                        Text(p.live ? "Select only missing posted activity. Leave scheduled or previously counted amounts unchecked." : "Include only amounts missing from the opening. Leave scheduled items off. Moving a paycheck changes its date only. Activity may include later payments or pending holds.").font(.footnote).foregroundStyle(.secondary)
                         if entries.isEmpty { Text("No activity loaded for today.") }
                         ForEach(entries) { row in choice(row,p) }
                         TextField("Other adjustment, e.g. -27.00",text:$other)
@@ -2192,17 +2242,17 @@ struct MorningBalanceFlag: View {
                     Text("Uses the entire morning balance. Selections and moves are ignored. Scheduled items may be counted twice.")
                 }
                 Section("Preview") {
-                    LabeledContent("Opening adjustment",value:money(target-p.expected))
-                    LabeledContent("New opening",value:money(target)).bold()
+                    LabeledContent(p.live ? "Daytime adjustment" : "Opening adjustment",value:money(target-p.expected))
+                    LabeledContent(p.live ? "Updated expected balance" : "New opening",value:money(target)).bold()
                     if moved != 0 { LabeledContent("Paychecks moved in",value:money(moved)) }
                     LabeledContent("Projected ending",value:(p.ending + Double(target-p.expected+moved)/100).dollars)
-                    LabeledContent("Bank less new opening",value:money(p.target-target))
-                    Text("This closes today’s review. Later projections change until the next fixed opening. No money moves.").font(.footnote)
+                    LabeledContent(p.live ? "Remaining difference" : "Bank less new opening",value:money(p.target-target))
+                    Text(p.live ? "The opening stays unchanged. You can reconcile again today. No money moves." : "This closes today’s review. Later projections change until the next fixed opening. No money moves.").font(.footnote)
                     Button(full ? "Apply full difference" : "Apply selected changes") {
                         Task { await decide(p,accept:true,target:target) }
                     }.buttonStyle(.borderedProminent)
                     .disabled((!full && manual == nil) || (target == p.expected && moved == 0) || abs(target)>100_000_000)
-                    Button("Keep opening and dismiss today") { Task { await decide(p,accept:false,target:p.expected) } }
+                    if !p.live { Button("Keep opening and dismiss today") { Task { await decide(p,accept:false,target:p.expected) } } }
                 }
             }.formStyle(.grouped).navigationTitle("Review balance")
             .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { reviewing = nil } } }
@@ -2215,7 +2265,7 @@ struct MorningBalanceFlag: View {
 
     @MainActor private func decide(_ p: Proposal, accept: Bool, target: Int) async {
         defer { reviewing = nil }
-        guard !unavailable, proposal(data) == p else {
+        guard !unavailable, p.live || proposal(data) == p else {
             failure = "The calendar or bank is updating. Review the latest amounts before choosing."
             return
         }
@@ -2226,7 +2276,7 @@ struct MorningBalanceFlag: View {
                 let query = spendingQuery(period:"custom",start:p.date,end:p.date,account:p.accountID)
                 let latest = try await store.json("api/bank/overview"+query)
                 let current = candidates(latest,p)
-                guard proposal(latest) == p, store.snapshot?.revision == revision, !store.spendingSyncInProgress,
+                guard proposal(latest,live:p.live) == p, store.snapshot?.revision == revision, !store.spendingSyncInProgress,
                       full || entries.allSatisfy({ row in
                           current.contains { $0.id == row.id && $0.cents == row.cents && $0.pending == row.pending }
                       }) else {
@@ -2236,18 +2286,18 @@ struct MorningBalanceFlag: View {
                 let rows: [[String:Any]] = full ? [] : included.map { ["id":$0.id,"name":$0.name,"cents":$0.cents] }
                 let moving: [String] = full ? [] : Array(moves.values)
                 let extra = full ? p.target-p.expected : (manual ?? 0)
-                try await store.mutate("reconcile", values:["date":p.date,"revision":revision,
+                try await store.mutate(p.live ? "reconcile-now" : "reconcile", values:["date":p.date,"revision":revision,
                     "expectedCents":p.expected,"targetCents":target,"entries":rows,"manual":extra,"moves":moving])
-                if target == p.expected {
+                if !p.live && target == p.expected {
                     _ = try await store.json("api/bank/keep-opening", body:["accountId":p.accountID, "checked":p.checked])
                 }
             } else {
                 _ = try await store.json("api/bank/keep-opening", body:["accountId":p.accountID, "checked":p.checked])
             }
-            dismissed = p.checked
+            dismissed = p.live ? data["accounts"].list.first(where:{ $0["id"].text == p.accountID })?["openingCheck"]["checked"].text ?? "" : p.checked
         } catch {
             await store.refresh()
-            failure = "Couldn’t confirm your choice. Refresh the calendar and check today’s opening balance."
+            failure = "Couldn’t confirm your choice. Refresh the calendar and review today’s balances."
         }
     }
 }

@@ -13,11 +13,12 @@ struct Payment: Codable, Identifiable {
     var sourceId: String? = nil
     var incomeSource: Bool? = nil
     var canDeleteOccurrence: Bool? = nil
-    var isReconciliation: Bool { sourceId == "balance-ending-" + (date ?? String(id.prefix(10))) }
+    var isReconciliation: Bool { sourceId?.hasPrefix("balance-intraday-") == true || sourceId == "balance-ending-" + (date ?? String(id.prefix(10))) }
 }
 struct CashDay: Codable, Identifiable {
     var id: String { date }
     let date: String
+    var reconciledIDs: [String]? = nil
     var openingReviewed: Bool? = nil
     let beginning: Double
     let ending: Double

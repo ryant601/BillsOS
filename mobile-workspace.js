@@ -56,7 +56,7 @@ function editOccurrence(data,input,legacy={}){
  }
  return next;
 }
-function sources(data){return ['bills','income','oneTimeEvents'].flatMap(collection=>(data[collection]||[]).filter(r=>!String(r.id).startsWith('__billsos_')&&r.type!=='balance-opening-adjustment'&&r.id!=='balance-ending-'+r.date).map(r=>({...r,collection,amount:Number(r.amount??r.value??0),...(collection==='income'?{startDate:r.startDate||r.start||r.anchorDate||''}:{}),...(collection==='oneTimeEvents'?{date:r.date||r.iso||r.startDate||r.effectiveDate||''}:{})})));}
+function sources(data){return ['bills','income','oneTimeEvents'].flatMap(collection=>(data[collection]||[]).filter(r=>!String(r.id).startsWith('__billsos_')&&!String(r.id).startsWith('balance-intraday-')&&r.type!=='balance-opening-adjustment'&&r.id!=='balance-ending-'+r.date).map(r=>({...r,collection,amount:Number(r.amount??r.value??0),...(collection==='income'?{startDate:r.startDate||r.start||r.anchorDate||''}:{}),...(collection==='oneTimeEvents'?{date:r.date||r.iso||r.startDate||r.effectiveDate||''}:{})})));}
 function editSource(data,input,legacy={}){
  const {collection,id}=input;if(!['bills','income','oneTimeEvents'].includes(collection)||String(id).startsWith('__billsos_'))throw Error('Choose an editable item.');
  const old=(data[collection]||[]).find(r=>r.id===id);if(!old)throw Error('Item no longer exists.');
@@ -214,9 +214,10 @@ function register(app,{readBills,readCompleted,writeBills,currentDate=today}){
   return save(data,next,label,legacy);});
  route('source',(data,legacy,input)=>save(data,editSource(data,input,legacy),'Updated '+((data[input.collection]||[]).find(r=>r.id===input.id)?.name||'schedule'),legacy));
  route('income',(data,legacy,input)=>{const name=String(input.name||'').trim(),requestId=String(input.requestId||'');if(!name||name.length>100||!/^[a-f0-9-]{36}$/i.test(requestId))throw Error('Enter an income name.');const date=validDate(input.date),amount=money(input.amount),id='mobile-income-'+requestId;const old=(data.oneTimeEvents||[]).find(r=>r.id===id);if(old){if(old.name!==name||old.date!==date||old.amount!==amount)throw Error('This submission already has different saved details.');return {...snapshot(data,legacy),viewOnly:false};}return save(data,{...data,oneTimeEvents:[...(data.oneTimeEvents||[]),{id,name,date,amount,type:'income',category:'Income',notes:String(input.notes||'').slice(0,1000)}]},'Added '+name,legacy);});
- route('reconcile',(data,legacy,input)=>{
+ function reconcile(data,legacy,input,live){
   const date=validDate(input.date),day=snapshot(data,legacy).days.find(d=>d.date===date);
-  if(date!==currentDate()||!day||day.openingReviewed||cents(day.beginning)!==input.expectedCents)
+  const expected=day && cents(day.beginning)+(live?day.items.filter(i=>i.completed||!i.canComplete).reduce((n,i)=>n+cents(i.amount),0):0);
+  if(date!==currentDate()||!day||(!live&&day.openingReviewed)||expected!==input.expectedCents)
    throw Error('Refresh today’s opening balance.');
   const {entries,manual,moves}=input;
   if(!Array.isArray(entries)||!Array.isArray(moves)||!Number.isSafeInteger(manual)||
@@ -233,20 +234,35 @@ function register(app,{readBills,readCompleted,writeBills,currentDate=today}){
   }
   let target=input.expectedCents+manual;
   for(const e of entries){
+   if(day.reconciledIDs.includes(e.id))throw Error('Already reconciled. Refresh the calendar.');
    if(!Number.isSafeInteger(e.cents)||typeof e.name!=='string'||!e.id)throw Error('Invalid selection.');
    target+=e.cents;
    details.push(e.name.slice(0,60)+' '+(e.cents/100).toFixed(2));
   }
   if(manual)details.push('Other '+(manual/100).toFixed(2));
   if(target!==input.targetCents||!Number.isSafeInteger(target))throw Error('Review the proposed total.');
-  if(target!==input.expectedCents){
+  if(live && target!==expected){
+   const delta=target-expected;
+   if(Math.abs(delta)>100000000)throw Error('Review the adjustment amount.');
+   const row={id:'balance-intraday-'+crypto.randomUUID(),date,type:'adjustment',name:'Daytime reconciliation',
+    amount:delta/100,correctionDirection:delta<0?'subtract':'add',notes:details.join(' · '),
+    reconciledIDs:entries.map(e=>e.id),updatedAt:new Date().toISOString()};
+   const before=projection(next).find(d=>d.date===date);
+   next={...next,oneTimeEvents:[...(next.oneTimeEvents||[]),row]};
+   const after=projection(next).find(d=>d.date===date);
+   if(cents(after.ending)-cents(before.ending)!==delta||after.beginning!==before.beginning)
+    throw Error('Check the projected adjustment.');
+  }else if(target!==input.expectedCents){
    next=editBalance(next,{...input,kind:'beginning'});
    const adjustment=next.oneTimeEvents.find(e=>e.id==='balance-beginning-'+date);
    adjustment.openingReviewed=true;
+   adjustment.reconciledIDs=entries.map(e=>e.id);
    adjustment.notes+=' '+details.join(' · ');
   }else if(!moves.length)throw Error('Choose an adjustment.');
-  return save(data,next,'Opening review · '+date+' · '+details.join(' · '),legacy);
- });
+  return save(data,next,(live?'Daytime review · ':'Opening review · ')+date+' · '+details.join(' · '),legacy);
+ }
+ route('reconcile',(data,legacy,input)=>reconcile(data,legacy,input,false));
+ route('reconcile-now',(data,legacy,input)=>reconcile(data,legacy,input,true));
  route('balance',(data,legacy,input)=>{
   const next=editBalance(data,input);
   const label=(input.kind==='beginning'?'Starting':'Ending')+' balance · '+input.date+' · '+[input.expectedCents,input.targetCents].map(n=>(n/100).toLocaleString('en-US',{style:'currency',currency:'USD'})).join(' → ');

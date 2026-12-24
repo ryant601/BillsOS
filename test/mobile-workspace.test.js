@@ -287,3 +287,27 @@ for(const alreadyMoved of [false,true])test('review delivery with early salary, 
  assert.equal(res.value.days.flatMap(d=>d.items).filter(i=>i.id===pay.id).length,1);
  post();assert.equal(res.code,409);
 });
+
+test('repeat daytime reviews preserve opening and scheduled bills, count completed items and prevent duplicates',()=>{
+ const date='2026-12-10',routes=new Map();
+ let data=fixture();
+ data=applyCalendarStatePatch(data,{baseRevision:calendarState(data).revision,calendarState:{...calendarState(data),completed:{[id]:true}}});
+ api.register({get(){},post(p,f){routes.set(p,f);}},{readBills:()=>structuredClone(data),readCompleted:()=>({}),writeBills:s=>(data=s),currentDate:()=>date});
+ const day=()=>snapshot(data).days.find(d=>d.date===date),before=day();
+ assert.ok(before.items.some(i=>i.completed));
+ function apply(key,expectedCents,cents){
+  const snap=snapshot(data),body={date,expectedCents,targetCents:expectedCents+cents,manual:0,moves:[],entries:[{id:key,name:'Activity',cents}],revision:snap.revision,sourceVersion:snap.sourceVersion};
+  const res={code:200,setHeader(){},status(n){this.code=n;return this;},json(v){this.value=v;}};
+  routes.get('/api/mobile/reconcile-now')({body,billsosSession:{role:'owner'}},res);
+  return res;
+ }
+ const expected=Math.round(before.ending*100);
+ const first=apply('deposit',expected,2700);
+ assert.equal(first.code,200,first.value.error);
+ assert.equal(day().beginning,before.beginning);
+ assert.equal(day().ending,before.ending+27);
+ assert.equal(apply('deposit',expected+2700,2700).code,400);
+ assert.equal(apply('fee',expected+2700,-500).code,200);
+ assert.equal(day().ending,before.ending+22);
+ assert.equal(day().openingReviewed,true);
+});
