@@ -390,7 +390,9 @@ try { syncFixedPaymentPlans(); } catch (_err) { console.error('Payment plan migr
 household.register(app,access);
 pushAlerts.register(app);
 require('./mobile-widget').registerOwner(app,widgetDependencies);
-require('./bank-plaid').register(app,{directory:DATA_DIR});
+require('./bank-plaid').register(app,{directory:DATA_DIR,
+  calendarSnapshot:()=>require('./mobile-api').snapshot(readBillsData(),readCheckmarks().completed)
+});
 const collectRetirement=require('./retirement').register(app,{directory:path.join(DATA_DIR,'retirement')});
 function updateRetirement(){
   const hour=Number(new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'2-digit',hourCycle:'h23'}).format(new Date()));

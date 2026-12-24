@@ -27,7 +27,32 @@ async function collectSync(call,connection){
  }
 }
 const digest=v=>crypto.createHash('sha256').update(v).digest('hex');
-function register(app,{directory,env=process.env,store=ledger.storage(directory,()=>env.BANK_DATA_ENCRYPTION_KEY),call=client(env),now=()=>new Date()}){
+// A payment instruction and a bank debit are separate events. Never change
+// completion flags or post corrections while comparing the two.
+function comparePaidBills(calendar,transactions,account,today){
+ const day=86400000,stamp=Date.parse(today);
+ const bills=calendar.days.flatMap(d=>Math.abs(stamp-Date.parse(d.date))<=21*day?
+  d.items.filter(i=>i.amount<0 && i.canComplete && !String(i.sourceId).startsWith('balance-'))
+   .map(i=>({...i,date:d.date,cents:Math.round(-100*i.amount)})):[]);
+ const debits=transactions.filter(t=>t.accountId===account.id && t.connectionId===account.connectionId &&
+  t.active!==false && t.amountCents>0 && t.date<=today && stamp-Date.parse(t.date)<=21*day);
+ const fits=(b,t)=>b.cents===t.amountCents && Math.abs(Date.parse(b.date)-Date.parse(t.date))<=7*day;
+ const words=s=>String(s).toLowerCase().match(/[a-z0-9]{3,}/g)||[];
+ const generic=new Set(['bill','payment','installment','monthly','online','auto','pay','the','bank','ach']);
+ const named=(b,t)=>words(b.name).some(w=>!generic.has(w)&&words(t.merchant+' '+t.description).includes(w));
+ const rows=bills.filter(b=>b.completed && b.date<=today && stamp-Date.parse(b.date)<14*day).map(b=>{
+  const hits=debits.filter(t=>fits(b,t));
+  const strong=hits.filter(t=>named(b,t));
+  const pool=strong.length?strong:hits;
+  const t=pool.length===1?pool[0]:null;
+  const unique=t && bills.filter(x=>fits(x,t)&&(!strong.length||named(x,t))).length===1;
+  const status=!hits.length?'missing':!unique?'ambiguous':!strong.length?'possible':t.pending?'pending':'posted';
+  return {id:b.id,name:b.name,date:b.date,cents:b.cents,status,
+   ...(unique?{merchant:t.merchant,bankDate:t.date,pending:t.pending,transactionID:t.id}:{})};
+ }).sort((a,b)=>b.date.localeCompare(a.date));
+ return {rows,revision:calendar.revision,unseenToday:rows.filter(r=>r.date===today&&r.status==='missing').reduce((n,r)=>n+r.cents,0)};
+}
+function register(app,{directory,calendarSnapshot,env=process.env,store=ledger.storage(directory,()=>env.BANK_DATA_ENCRYPTION_KEY),call=client(env),now=()=>new Date()}){
  let busy=false;
  const owner=req=>digest(String(req.billsosSession.username)),binding=req=>digest(String(req.headers?.cookie||''));
  const config=()=>configuration(env),read=()=>store.read();
@@ -110,7 +135,16 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
  function ownedConnection(data,id){const c=data.connections.find(c=>c.id===id&&c.environment===config().environment&&!c.disconnected);if(!c)throw new BankError('NOT_FOUND','Choose an active bank connection.');return c;}
  async function accountsFor(connection){const a=await call('/accounts/get',{access_token:connection.accessToken});if(!Array.isArray(a.accounts)||a.item?.item_id!==connection.itemId)throw new BankError('INVALID_RESPONSE','Bank account details could not be verified.');return a;}
  function sessionFor(data,req){const s=data.sessions.find(s=>s.id===req.body.sessionId&&s.owner===owner(req)&&s.binding===binding(req)&&s.environment===config().environment);if(!s||s.expiresAt<now().getTime())throw new BankError('LINK_EXPIRED','This connection session expired. Add the account again.');return s;}
- route('get','overview',req=>{const data=read();return present(data,req.query);});
+ route('get','overview',req=>{
+  const data=read(),view=present(data,req.query);
+  if(calendarSnapshot && req.query?.checkPaid==='1'){
+   const matches=view.accounts.filter(a=>a.authorized&&a.mask==='6189');
+   if(matches.length===1 && matches[0].id===view.selectedAccountId){
+    view.paidCheck=comparePaidBills(calendarSnapshot(),data.transactions,matches[0],view.today);
+   }
+  }
+  return view;
+ });
  route('post','link/start',async req=>{
   requireConfig();if(req.body.launchMode!=='external_browser')throw new BankError('APP_UPDATE_REQUIRED','Update BillsOS from Xcode to connect your bank in the browser, then return to Everyday spending.');const data=read();
   // A retry on this device supersedes its unfinished update for the same Item.
@@ -563,4 +597,4 @@ function register(app,{directory,env=process.env,store=ledger.storage(directory,
   t.userCategory=category||null;t.userKind=kind;save(data);return present(data,req.body);});
  route('post','disconnect',async req=>{requireConfig();const data=current(req.body),c=ownedConnection(data,req.body.connectionId);await call('/item/remove',{access_token:c.accessToken});delete c.accessToken;c.disconnected=true;c.status='disconnected';data.accounts=data.accounts.map(a=>a.connectionId===c.id?{...a,authorized:false}:a);data.sessions=data.sessions.filter(s=>s.connectionId!==c.id);save(data);return present(data);});
 }
-module.exports={register,configuration,client,collectSync,BankError};
+module.exports={comparePaidBills,register,configuration,client,collectSync,BankError};

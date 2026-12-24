@@ -2030,6 +2030,8 @@ struct MorningBalanceFlag: View {
     private struct Proposal: Equatable, Identifiable {
         var id: String { checked }
         var live = false
+        var paid: JSONValue = .null
+        var unseen: Int { Int(paid["unseenToday"].number) }
         let accountID: String
         let checked: String
         let date: String
@@ -2061,7 +2063,9 @@ struct MorningBalanceFlag: View {
                   abs(at.timeIntervalSinceNow) < 300, account["availableCents"] != .null else { return nil }
             let cleared = day.items.filter { $0.completed || $0.isReconciliation }
             let expected = cleared.reduce(Int((day.beginning * 100).rounded())) { $0 + Int(($1.amount * 100).rounded()) }
-            return Proposal(live:true,accountID:account["id"].text,checked:account["verifiedAt"].text,
+            let check = source["paidCheck"]
+            guard check != .null, Int(check["revision"].number) == store.snapshot?.revision else { return nil }
+            return Proposal(live:true,paid:check,accountID:account["id"].text,checked:account["verifiedAt"].text,
                             date:date,expected:expected,target:Int(account["availableCents"].number),ending:day.ending)
         }
         guard check["day"].text == date, check["connectionId"] == account["connectionId"],
@@ -2095,7 +2099,7 @@ struct MorningBalanceFlag: View {
             } else {
                 _ = try await store.json("api/bank/balance",body:["connectionId":account["connectionId"].text])
             }
-            let query = spendingQuery(period:"custom",start:date,end:date,account:id)
+            let query = spendingQuery(period:"custom",start:date,end:date,account:id) + "&checkPaid=1"
             let fresh = try await store.json("api/bank/overview"+query)
             guard let p = proposal(fresh,live:true), p.accountID == id, fresh["selectedAccountId"].text == id else {
                 failure = "No recent verified available balance. Refresh the bills account and try again."
@@ -2202,7 +2206,9 @@ struct MorningBalanceFlag: View {
                 Text(row.name)
                 Text(money(row.cents) + (row.pending ? " · Pending" : " · Posted")).font(.subheadline)
             }
-            .disabled(p.live && row.pending)
+            .disabled(p.live && (row.pending || p.paid["rows"].list.contains {
+                $0["transactionID"].text == row.id && $0["status"].text == "posted"
+            }))
             ForEach(row.matches) { item in
                 let date = item.date ?? ""
                 Text("Possible match · \(item.name) · \(Dates.label(date))").font(.caption)
@@ -2217,6 +2223,37 @@ struct MorningBalanceFlag: View {
         }
     }
 
+    private func bankStatus(_ row: JSONValue) -> String {
+        switch row["status"].text {
+        case "posted": return "Likely match · Posted"
+        case "pending": return "Likely match · Pending"
+        case "possible": return row["pending"].flag ? "Amount only · Pending" : "Amount only · Posted"
+        case "ambiguous": return "Multiple possible matches"
+        default: return "No withdrawal found"
+        }
+    }
+
+    private func paidSection(_ p: Proposal) -> some View {
+        let rows = p.paid["rows"].list
+        return Section("Marked paid · Last 14 days") {
+            if rows.isEmpty { Text("No completed bills in this period.") }
+            ForEach(rows.indices,id:\.self) { index in
+                let row = rows[index]
+                VStack(alignment:.leading,spacing:4) {
+                    LabeledContent(row["name"].text,value:money(Int(row["cents"].number)))
+                    Text(Dates.label(row["date"].text) + " · " + bankStatus(row))
+                        .font(.subheadline).foregroundStyle(row["status"].text == "posted" ? Theme.positive : Theme.coral)
+                    if !row["bankDate"].text.isEmpty {
+                        Text(row["merchant"].text + " · " + Dates.label(row["bankDate"].text))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Text("Matches use equal amounts within seven days of the calendar date. Check the merchant before relying on a match. TD activity can arrive late. Paid status stays unchanged.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
     private func review(_ p: Proposal) -> some View {
         let target = full ? p.target : p.expected + included.reduce(0,{ $0 + $1.cents }) + (manual ?? 0)
         let moved = full ? 0 : entries.filter { moves[$0.id] != nil }.reduce(0,{ $0 + $1.cents })
@@ -2226,10 +2263,16 @@ struct MorningBalanceFlag: View {
                     LabeledContent(p.live ? "Expected now" : "Expected opening",value:money(p.expected))
                     LabeledContent("Available at " + p.time,value:money(p.target))
                     LabeledContent("Difference",value:money(p.target-p.expected))
+                    if p.live && p.unseen > 0 {
+                        LabeledContent("Today’s paid bills without a debit",value:money(p.unseen))
+                        LabeledContent("Difference if still outstanding",value:money(p.target-p.expected-p.unseen))
+                        Text("Keep this money reserved. A delayed withdrawal needs no calendar adjustment.").font(.footnote)
+                    }
                     if p.live {
                         Text("Expected now includes completed calendar items and prior adjustments. Mark cleared bills and income complete on the calendar. Pending holds can affect available cash.").font(.footnote)
                     } else { Toggle("Use full difference",isOn:$full) }
                 }
+                if p.live { paidSection(p) }
                 if !full {
                     Section("Today’s bank activity") {
                         Text(p.live ? "Select only missing posted activity. Leave scheduled or previously counted amounts unchecked." : "Include only amounts missing from the opening. Leave scheduled items off. Moving a paycheck changes its date only. Activity may include later payments or pending holds.").font(.footnote).foregroundStyle(.secondary)
@@ -2246,7 +2289,7 @@ struct MorningBalanceFlag: View {
                     LabeledContent(p.live ? "Updated expected balance" : "New opening",value:money(target)).bold()
                     if moved != 0 { LabeledContent("Paychecks moved in",value:money(moved)) }
                     LabeledContent("Projected ending",value:(p.ending + Double(target-p.expected+moved)/100).dollars)
-                    LabeledContent(p.live ? "Remaining difference" : "Bank less new opening",value:money(p.target-target))
+                    LabeledContent(p.live ? "Bank less updated balance" : "Bank less new opening",value:money(p.target-target))
                     Text(p.live ? "The opening stays unchanged. You can reconcile again today. No money moves." : "This closes today’s review. Later projections change until the next fixed opening. No money moves.").font(.footnote)
                     Button(full ? "Apply full difference" : "Apply selected changes") {
                         Task { await decide(p,accept:true,target:target) }
@@ -2273,7 +2316,7 @@ struct MorningBalanceFlag: View {
         defer { processing = false }
         do {
             if accept {
-                let query = spendingQuery(period:"custom",start:p.date,end:p.date,account:p.accountID)
+                let query = spendingQuery(period:"custom",start:p.date,end:p.date,account:p.accountID) + (p.live ? "&checkPaid=1" : "")
                 let latest = try await store.json("api/bank/overview"+query)
                 let current = candidates(latest,p)
                 guard proposal(latest,live:p.live) == p, store.snapshot?.revision == revision, !store.spendingSyncInProgress,
