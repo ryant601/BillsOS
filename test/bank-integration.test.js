@@ -1077,3 +1077,44 @@ test('shared older phones see readable custom categories and preserve their keys
  assert.equal(renamed.code,200);
  assert.equal((await h.request('overview',null,member)).value.transactions[0].category,'Dining › Snacks');
 });
+
+test('bill matching reserves occurrences, keeps ambiguous entries open and leaves projections alone',async()=>{
+ const data=ledger.applySync(fixture(),connection,update([tx('auto'),tx('one',12),tx('two',12),tx('hold',8,{pending:true}),tx('credit',-10)]),[{...account,mask:'6189'}],'2026-12-04T15:00:00Z');
+ data.accounts[0].authorized=true;
+ const calendar={revision:5,days:[{date:'2026-12-04',items:[-10,-12,10].map((amount,n)=>({id:'bill'+n,name:'Sample merchant',amount,canComplete:true,completed:false}))}]};
+ const before=structuredClone(calendar),h=harness(link,data,{calendarSnapshot:()=>calendar});
+ const body={accountId:data.accounts[0].id};
+ const run=async extra=>h.request('bill-matches',{...body,...extra});
+ const first=await run();
+ assert.equal(first.code,200,JSON.stringify(first.value));
+ const {rows,revision}=first.value;
+ assert.equal(rows.length,4);
+ assert.equal(rows.filter(r=>r.match).length,2);
+ const open=rows.filter(r=>!r.match);
+ const choice={revision,calendarRevision:5,transactionID:open[0].id,itemID:'bill1'};
+ assert.equal((await run({...choice,calendarRevision:4})).code,409);
+ const saved=await run(choice);
+ assert.equal(saved.value.rows.find(r=>r.id===open[1].id).choices.length,0);
+ assert.equal((await run(choice)).code,409);
+ assert.equal((await run({...choice,revision:saved.value.revision,transactionID:open[1].id})).code,409);
+ assert.equal((await run()).value.rows.filter(r=>r.match).length,3);
+ assert.deepEqual(calendar,before);
+});
+
+test('skip, restore and unmatch persist across bank sync without silently relinking',async()=>{
+ const data=ledger.applySync(fixture(),connection,update([tx('auto')]),[{...account,mask:'6189'}],'2026-12-04T15:00:00Z');
+ data.accounts[0].authorized=true;
+ const calendar={revision:3,days:[{date:'2026-12-04',items:[{id:'scheduled',name:'Sample merchant',amount:-10,canComplete:true}]}]};
+ const body={accountId:data.accounts[0].id};
+ const h=harness(link,data,{calendarSnapshot:()=>calendar});
+ assert.equal((await h.request('bill-matches',body,{role:'viewer'})).code,403);
+ const run=itemID=>h.request('bill-matches',{...body,transactionID:data.transactions[0].id,revision:h.read().revision,calendarRevision:3,itemID});
+ assert.equal((await h.request('bill-matches',body)).value.rows[0].match.id,'scheduled');
+ assert.equal((await run('')).value.rows[0].choices.length,1);
+ assert.equal((await run(null)).value.rows[0].skipped,true);
+ const synced=ledger.applySync(h.read(),connection,update([], [tx('auto')]),[{...account,mask:'6189'}],'2026-12-04T16:00:00Z');
+ const next=harness(link,synced,{calendarSnapshot:()=>calendar});
+ assert.equal((await next.request('bill-matches',body)).value.rows[0].skipped,true);
+ assert.equal((await run('')).value.rows[0].skipped,false);
+ assert.equal((await h.request('bill-matches',body)).value.rows[0].match,undefined);
+});

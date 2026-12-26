@@ -2139,7 +2139,94 @@ struct MorningBalanceFlag: View {
                         date:date, expected:expected, target:target, ending:day.ending)
     }
 
-    @MainActor private func refreshNow() async {
+    @State private var matching = false
+    @State private var queue: JSONValue = .null
+    @State private var matchError: String?
+
+    @MainActor private func loadMatches(_ account: String, row: JSONValue? = nil, item: Any = NSNull()) async throws {
+        var body: [String:Any] = ["accountId":account]
+        if let row {
+            body["transactionID"] = row["id"].text
+            body["itemID"] = item
+            body["revision"] = Int(queue["revision"].number)
+            body["calendarRevision"] = Int(queue["calendarRevision"].number)
+        }
+        queue = try await store.json("api/bank/bill-matches",body:body)
+        matchError = nil
+    }
+
+    private func choose(_ row: JSONValue, item: Any = NSNull()) {
+        guard !processing else { return }
+        processing = true
+        Task { @MainActor in
+            defer { processing = false }
+            do { try await loadMatches(matchAccount,row:row,item:item) }
+            catch { matchError = RequestFeedback.message(error) }
+        }
+    }
+
+    @State private var matchAccount = ""
+
+    private func transactionRow(_ row: JSONValue) -> some View {
+        let match = row["match"]
+        let choices = row["choices"].list
+        return VStack(alignment:.leading,spacing:6) {
+            Text(row["name"].text).font(.headline)
+            Text(Dates.label(row["date"].text) + " · " + money(Int(row["cents"].number))).monospacedDigit()
+            if match != .null || row["skipped"].flag {
+                if match != .null {
+                    Text(match["name"].text + " · " + Dates.label(match["date"].text)).foregroundStyle(.secondary)
+                }
+                Button(match == .null ? "Restore" : "Unmatch") { choose(row,item:"") }
+            } else {
+                if choices.isEmpty {
+                    Text("No calendar item for this amount within 7 days.").font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    ForEach(choices.indices,id:\.self) { index in
+                        let option = choices[index]
+                        Button("Match " + option["name"].text + " · " + Dates.label(option["date"].text)) {
+                            choose(row,item:option["id"].text)
+                        }.frame(minHeight:44)
+                    }
+                }
+                Button("Skip") { choose(row) }.frame(minHeight:44)
+            }
+        }.buttonStyle(.borderless)
+    }
+
+    private var matchSheet: some View {
+        let rows = queue["rows"].list
+        let open = rows.filter { $0["match"] == .null && !$0["skipped"].flag }
+        let done = rows.filter { $0["match"] != .null || $0["skipped"].flag }
+        return NavigationStack {
+            List {
+                Section("Bills ••••6189 · Posted in the last 7 days") {
+                    if open.isEmpty {
+                        Label(rows.isEmpty ? "No new transactions" : "All caught up",systemImage:"checkmark.circle")
+                    }
+                    ForEach(open.indices,id:\.self) { index in transactionRow(open[index]) }
+                }
+                if !done.isEmpty {
+                    DisclosureGroup("Matched and skipped (\(done.count))") {
+                        ForEach(done.indices,id:\.self) { index in transactionRow(done[index]) }
+                    }
+                }
+            }
+            .disabled(processing)
+            .navigationTitle("Match transactions")
+            .toolbar {
+                ToolbarItem(placement:.confirmationAction) {
+                    Button("Done") { matching = false }.disabled(processing)
+                }
+            }
+            .interactiveDismissDisabled(processing)
+            .alert("Couldn’t save match",isPresented:Binding(get:{ matchError != nil },set:{ if !$0 { matchError = nil } })) {
+                Button("Close and refresh") { matching = false }
+            } message: { Text(matchError ?? "") }
+        }
+    }
+
+    @MainActor private func reviewBalance() async {
         guard !unavailable else { return }
         processing = true
         defer { processing = false }
@@ -2168,20 +2255,40 @@ struct MorningBalanceFlag: View {
         } catch { failure = RequestFeedback.message(error) }
     }
 
+    @MainActor private func refreshNow() async {
+        guard !unavailable else { return }
+        processing = true
+        defer { processing = false }
+        do {
+            let matches = data["accounts"].list.filter { $0["authorized"].flag && $0["mask"].text == "6189" }
+            guard matches.count == 1, let account = matches.first else {
+                failure = "Connect a single bills account first."
+                return
+            }
+            let id = account["id"].text
+            _ = try await store.json("api/bank/sync-on-login",body:["role":"bills","manual":true])
+            try await loadMatches(id)
+            matchAccount = id
+            matching = true
+        } catch { failure = RequestFeedback.message(error) }
+    }
+
     var body: some View {
         VStack(alignment:.leading,spacing:8) {
         if onToday {
             let linked = data["accounts"].list.filter { $0["authorized"].flag && $0["mask"].text == "6189" }.count == 1
             Button { Task { await refreshNow() } } label: {
-                TodayReviewLabel(icon:"arrow.triangle.2.circlepath",title:"Reconcile bills",
-                    detail:linked ? (processing ? "Checking TD…" : "Compare paid bills with TD ••••6189") : "Check your bills account in Spending",
+                TodayReviewLabel(icon:"arrow.triangle.2.circlepath",title:"Match transactions",
+                    detail:linked ? (processing ? "Checking TD…" : "New activity in Bills ••••6189") : "Check your bills account in Spending",
                     actionable:linked)
             }.buttonStyle(.plain).disabled(!linked || unavailable)
         } else {
         if data["accounts"].list.contains(where:{ $0["authorized"].flag && $0["mask"].text == "6189" }) {
             Button { Task { await refreshNow() } } label: {
-                Label(processing ? "Updating…" : "Reconcile now",systemImage:"arrow.triangle.2.circlepath")
+                Label(processing ? "Updating…" : "Match transactions",systemImage:"arrow.triangle.2.circlepath")
             }.buttonStyle(.bordered).disabled(unavailable)
+            Button("Adjust balance") { Task { await reviewBalance() } }
+                .font(.footnote).disabled(unavailable)
         }
         TimelineView(.periodic(from:.now, by:60)) { _ in
             if let p = proposal(data) {
@@ -2204,10 +2311,11 @@ struct MorningBalanceFlag: View {
         }
         }
         }
+        .sheet(isPresented:$matching,onDismiss:onClose) { matchSheet.billsSheetSize() }
         .sheet(item:$reviewing,onDismiss:onClose) { p in
             review(p).billsSheetSize()
         }
-        .alert("Balance review", isPresented:Binding(get:{ failure != nil }, set:{ if !$0 { failure = nil } })) {
+        .alert("Bills account", isPresented:Binding(get:{ failure != nil }, set:{ if !$0 { failure = nil } })) {
             Button("OK") { failure = nil }
         } message: { Text(failure ?? "") }
     }

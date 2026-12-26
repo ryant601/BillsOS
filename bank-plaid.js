@@ -155,6 +155,66 @@ function register(app,{directory,calendarSnapshot,env=process.env,store=ledger.s
  function ownedConnection(data,id){const c=data.connections.find(c=>c.id===id&&c.environment===config().environment&&!c.disconnected);if(!c)throw new BankError('NOT_FOUND','Choose an active bank connection.');return c;}
  async function accountsFor(connection){const a=await call('/accounts/get',{access_token:connection.accessToken});if(!Array.isArray(a.accounts)||a.item?.item_id!==connection.itemId)throw new BankError('INVALID_RESPONSE','Bank account details could not be verified.');return a;}
  function sessionFor(data,req){const s=data.sessions.find(s=>s.id===req.body.sessionId&&s.owner===owner(req)&&s.binding===binding(req)&&s.environment===config().environment);if(!s||s.expiresAt<now().getTime())throw new BankError('LINK_EXPIRED','This connection session expired. Add the account again.');return s;}
+ // Keep links in the encrypted bank ledger. A link never edits a scheduled payment.
+ route('post','bill-matches',req=>{
+  const input=req.body,data=input.transactionID?current(input):read();
+  const view=present(data,{}),calendar=calendarSnapshot();
+  const accounts=view.accounts.filter(a=>a.authorized&&a.mask==='6189');
+  if(accounts.length!==1||accounts[0].id!==input.accountId)throw new BankError('STALE','Refresh your bills account.');
+  const account=accounts[0],day=86400000,age=date=>(Date.parse(view.today)-Date.parse(date))/day;
+  const connection=ownedConnection(data,account.connectionId);
+  if(!["connected","awaiting_sync"].includes(connection.status))throw new BankError("STALE","Refresh the bills account in Spending before matching.");
+  const handled=new Set(calendar.days.flatMap(d=>d.reconciledIDs||[]));
+  const items=calendar.days.filter(d=>Math.abs(age(d.date))<=21).flatMap(d=>d.items
+   .filter(i=>i.canComplete&&!String(i.sourceId).startsWith('balance-'))
+   .map(i=>({id:i.id,name:i.name,date:d.date,cents:Math.round(i.amount*100)})));
+  const tx=data.transactions.filter(t=>t.accountId===account.id&&t.connectionId===account.connectionId&&
+   t.active!==false&&!t.pending&&age(t.date)>=0&&age(t.date)<=28&&!handled.has(t.id));
+  const links=data.billLinks??=[];
+  const link=t=>links.find(l=>l.transactionID===t.id&&l.cents===-t.amountCents);
+  const used=new Set(tx.map(t=>link(t)?.itemID).filter(Boolean));
+  const fits=(t,i)=>Math.abs(age(i.date)-age(t.date))<=7&&i.cents===-t.amountCents;
+  const spending=view.accounts.filter(a=>a.authorized&&a.mask==='3829');
+  const paid=comparePaidBills(calendar,data.transactions,account,view.today,spending.length===1?spending[0]:null);
+  const strong=paid.rows.filter(r=>r.status==='posted');
+  const recent=tx.filter(t=>age(t.date)<7).sort((a,b)=>b.date.localeCompare(a.date));
+  let changed=false;
+  function record(t,itemID){
+   const old=link(t);
+   if(old)used.delete(old.itemID);
+   if(itemID)used.add(itemID);
+   const value={transactionID:t.id,cents:-t.amountCents,itemID};
+   if(old)Object.assign(old,value);else links.push(value);
+   changed=true;
+  }
+  if(input.transactionID){
+   const t=recent.find(t=>t.id===input.transactionID);
+   if(!t||calendar.revision!==input.calendarRevision||
+     (input.itemID!==null&&input.itemID!==''&&!items.some(i=>i.id===input.itemID&&fits(t,i)&&!used.has(i.id))))
+    throw new BankError('STALE','Refresh and choose a match again.');
+   record(t,input.itemID); // null skips, empty string reopens for manual selection
+  }
+  for(const t of recent){
+   if(link(t))continue;
+   const options=items.filter(i=>fits(t,i));
+   if(options.length!==1)continue;
+   const i=options[0];
+   if(used.has(i.id)||tx.filter(x=>fits(x,i)).length!==1)continue;
+   const normalize=s=>String(s).toLowerCase().replace(/[^a-z0-9]/g,'');
+   const name=normalize(i.name);
+   if(strong.some(r=>r.id===i.id&&r.transactionID===t.id)||
+      (name.length>=4&&name===normalize(t.merchant)&&!['payment','transfer','deposit','withdrawal','payroll'].includes(name)))
+    record(t,i.id);
+  }
+  if(changed)save(data);
+  const rows=recent.map(t=>{
+   const id=link(t)?.itemID,match=items.find(i=>i.id===id&&fits(t,i));
+   const choices=items.filter(i=>fits(t,i)&&!used.has(i.id)).sort((a,b)=>
+    Math.abs(age(a.date)-age(t.date))-Math.abs(age(b.date)-age(t.date)));
+   return {id:t.id,name:t.merchant,date:t.date,cents:-t.amountCents,match,skipped:id===null,choices};
+  });
+  return {rows,revision:data.revision,calendarRevision:calendar.revision};
+ });
  route('get','overview',req=>{
   const data=read(),view=present(data,req.query);
   if(calendarSnapshot && req.query?.checkPaid==='1'){
