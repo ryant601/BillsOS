@@ -203,6 +203,7 @@ struct TodayHome: View {
     @AppStorage("spending-cushion") private var cushion = 0.0
     @AppStorage("today-large-transaction") private var threshold = 50
     @State private var report: JSONValue = .null
+    @State private var reviews: JSONValue?
     @State private var failed = false
     @State private var request = 0
     @State private var expanded = false
@@ -218,6 +219,13 @@ struct TodayHome: View {
                     ScrollView {
                         VStack(alignment:.leading,spacing:16) {
                             StatusBanner()
+                            if owner {
+                                if let reviews {
+                                    TodayReviews(data:reviews) { Task { await load() } }
+                                } else {
+                                    ProgressView("Loading reviews…")
+                                }
+                            }
                             if bounds.size.width >= 800 && owner {
                                 HStack(alignment:.top,spacing:20) {
                                     calendar(date).frame(maxWidth:.infinity)
@@ -419,7 +427,7 @@ struct TodayHome: View {
     @MainActor private func load() async {
         request += 1
         let version = request
-        guard owner else { report = .null; return }
+        guard owner else { report = .null; reviews = nil; return }
         do {
             let result = try await store.json("api/bank/today")
             guard version == request, owner else { return }
@@ -428,6 +436,10 @@ struct TodayHome: View {
         } catch {
             if version == request, RequestFeedback.refresh(error) != nil { report = .null; failed = true }
         }
+        guard version == request, owner, !Task.isCancelled else { return }
+        let overview = try? await store.json("api/bank/overview?period=cycle")
+        guard version == request, owner, !Task.isCancelled else { return }
+        reviews = overview ?? JSONValue.null
     }
     @MainActor private func refresh() async {
         guard !refreshing else { return }

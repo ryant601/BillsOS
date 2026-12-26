@@ -2019,10 +2019,69 @@ struct SpendingTransactionEditor: View {
     }
 }
 
+private struct TodayReviewLabel: View {
+    let icon: String
+    let title: String
+    let detail: String
+    var actionable = true
+
+    var body: some View {
+        HStack(spacing:12) {
+            Image(systemName:icon).foregroundStyle(.tint).frame(width:24)
+            VStack(alignment:.leading,spacing:3) {
+                Text(title).font(.subheadline.bold())
+                Text(detail).font(.footnote).foregroundStyle(.secondary)
+            }
+            Spacer(minLength:4)
+            if actionable { Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary) }
+        }.frame(minHeight:44).contentShape(Rectangle())
+        .accessibilityElement(children:.combine)
+    }
+}
+
+struct TodayReviews: View {
+    @EnvironmentObject private var store: BillsStore
+    let data: JSONValue
+    let retry: () -> Void
+    @State private var labeling = false
+
+    private var linked: Bool {
+        data["accounts"].list.contains { $0["authorized"].flag && $0["id"] == data["selectedAccountId"] && $0["mask"].text != "6189" }
+    }
+    private var count: Int { Int(data["requiredReviews"].number) }
+
+    var body: some View {
+        Panel {
+            Text("To review").font(.headline)
+            if data == .null {
+                Button("Retry loading reviews",action:retry)
+            } else {
+                if linked && data["requiredReviews"] != .null && count > 0 {
+                    Button { labeling = true } label: {
+                        TodayReviewLabel(icon:"tag",title:"Review spending labels",
+                                         detail:count == 1 ? "1 transaction left" : "\(count) transactions left")
+                    }.buttonStyle(.plain)
+                } else {
+                    let ready = linked && data["requiredReviews"] != .null
+                    TodayReviewLabel(icon:ready ? "checkmark.circle.fill" : "tag",title:"Spending labels",
+                                     detail:ready ? "All caught up" : "Check your account in Spending",actionable:false)
+                }
+                Divider()
+                MorningBalanceFlag(data:data,busy:false,onToday:true,onClose:retry)
+            }
+        }
+        .sheet(isPresented:$labeling,onDismiss:retry) {
+            SpendingReview(data:data).billsSheetSize()
+        }
+    }
+}
+
 struct MorningBalanceFlag: View {
     @EnvironmentObject private var store: BillsStore
     let data: JSONValue
     let busy: Bool
+    var onToday = false
+    var onClose: (() -> Void)? = nil
     @State private var dismissed = ""
     @State private var processing = false
     @State private var failure: String?
@@ -2111,6 +2170,14 @@ struct MorningBalanceFlag: View {
 
     var body: some View {
         VStack(alignment:.leading,spacing:8) {
+        if onToday {
+            let linked = data["accounts"].list.filter { $0["authorized"].flag && $0["mask"].text == "6189" }.count == 1
+            Button { Task { await refreshNow() } } label: {
+                TodayReviewLabel(icon:"arrow.triangle.2.circlepath",title:"Reconcile bills",
+                    detail:linked ? (processing ? "Checking TD…" : "Compare paid bills with TD ••••6189") : "Check your bills account in Spending",
+                    actionable:linked)
+            }.buttonStyle(.plain).disabled(!linked || unavailable)
+        } else {
         if data["accounts"].list.contains(where:{ $0["authorized"].flag && $0["mask"].text == "6189" }) {
             Button { Task { await refreshNow() } } label: {
                 Label(processing ? "Updating…" : "Reconcile now",systemImage:"arrow.triangle.2.circlepath")
@@ -2136,7 +2203,8 @@ struct MorningBalanceFlag: View {
             }
         }
         }
-        .sheet(item:$reviewing) { p in
+        }
+        .sheet(item:$reviewing,onDismiss:onClose) { p in
             review(p).billsSheetSize()
         }
         .alert("Balance review", isPresented:Binding(get:{ failure != nil }, set:{ if !$0 { failure = nil } })) {
@@ -2235,7 +2303,12 @@ struct MorningBalanceFlag: View {
 
     private func paidSection(_ p: Proposal) -> some View {
         let rows = p.paid["rows"].list
-        return Section("Marked paid · Last 14 days") {
+        let missing = rows.filter { $0["status"].text == "missing" }.count
+        let pending = rows.filter { $0["status"].text == "pending" }.count
+        let uncertain = rows.filter { ["possible","ambiguous"].contains($0["status"].text) }.count
+        return Section("Paid bills · Last 14 days") {
+            DisclosureGroup {
+
             if rows.isEmpty { Text("No completed bills in this period.") }
             ForEach(rows.indices,id:\.self) { index in
                 let row = rows[index]
@@ -2251,6 +2324,13 @@ struct MorningBalanceFlag: View {
             }
             Text("Matches use equal amounts within seven days of the calendar date. Check the merchant before relying on a match. TD activity can arrive late. Paid status stays unchanged.")
                 .font(.footnote).foregroundStyle(.secondary)
+            } label: {
+                VStack(alignment:.leading,spacing:4) {
+                    Text("Compare withdrawals").font(.subheadline.bold())
+                    Text("\(missing) missing · \(pending) pending · \(uncertain) uncertain")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
         }
     }
 
@@ -2269,12 +2349,12 @@ struct MorningBalanceFlag: View {
                         Text("Keep this money reserved. A delayed withdrawal needs no calendar adjustment.").font(.footnote)
                     }
                     if p.live {
-                        Text("Expected now includes completed calendar items and prior adjustments. Mark cleared bills and income complete on the calendar. Pending holds can affect available cash.").font(.footnote)
+                        Text("Expected includes completed items and adjustments. Pending holds can affect TD’s balance.").font(.footnote)
                     } else { Toggle("Use full difference",isOn:$full) }
                 }
                 if p.live { paidSection(p) }
                 if !full {
-                    Section("Today’s bank activity") {
+                    Section(p.live ? "Anything missing from the calendar?" : "Today’s bank activity") {
                         Text(p.live ? "Select only missing posted activity. Leave scheduled or previously counted amounts unchecked." : "Include only amounts missing from the opening. Leave scheduled items off. Moving a paycheck changes its date only. Activity may include later payments or pending holds.").font(.footnote).foregroundStyle(.secondary)
                         if entries.isEmpty { Text("No activity loaded for today.") }
                         ForEach(entries) { row in choice(row,p) }
@@ -2284,6 +2364,9 @@ struct MorningBalanceFlag: View {
                 } else {
                     Text("Uses the entire morning balance. Selections and moves are ignored. Scheduled items may be counted twice.")
                 }
+                if p.live && selected.isEmpty && moves.isEmpty && other.isEmpty {
+                    Button("Done without changes") { reviewing = nil }
+                } else {
                 Section("Preview") {
                     LabeledContent(p.live ? "Daytime adjustment" : "Opening adjustment",value:money(target-p.expected))
                     LabeledContent(p.live ? "Updated expected balance" : "New opening",value:money(target)).bold()
@@ -2297,8 +2380,9 @@ struct MorningBalanceFlag: View {
                     .disabled((!full && manual == nil) || (target == p.expected && moved == 0) || abs(target)>100_000_000)
                     if !p.live { Button("Keep opening and dismiss today") { Task { await decide(p,accept:false,target:p.expected) } } }
                 }
-            }.formStyle(.grouped).navigationTitle("Review balance")
-            .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { reviewing = nil } } }
+                }
+            }.formStyle(.grouped).navigationTitle(p.live ? "Reconcile bills" : "Review opening")
+            .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Close") { reviewing = nil } } }
             .disabled(unavailable)
         }.interactiveDismissDisabled(processing)
     }
