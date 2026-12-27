@@ -2,6 +2,16 @@ import Foundation
 
 @main struct CashDetailTests {
     static func main() {
+        let grouped = CashDay(date:"2026-12-26",beginning:100,ending:110,items:[
+            Payment(id:"a",name:"Bank activity · Fuel",amount:-4.25,completed:false,canComplete:false,sourceId:"balance-intraday-bank-a"),
+            Payment(id:"b",name:"Bank activity · Store",amount:-5.75,completed:false,canComplete:false,sourceId:"balance-intraday-bank-b"),
+            Payment(id:"c",name:"Bank activity · Refund",amount:5,completed:false,canComplete:false,sourceId:"balance-intraday-bank-c"),
+            Payment(id:"d",name:"Delivery income · Shipt",amount:15,completed:false,canComplete:false,sourceId:"balance-intraday-bank-d")
+        ])
+        precondition(grouped.calendarItems.map(\.name) == ["Delivery income (1)", "Other income (1)", "Other charges (2)"])
+        precondition(grouped.calendarItems.map(\.amount) == [15,5,-10])
+        precondition(grouped.calendarItems.last?.matchesCalendarSearch("fuel") == true)
+        precondition(grouped.items.count == 4)
         let first = CashDay(date:"2026-12-03",beginning:2000,ending:3899.99,items:[
             Payment(id:"paid",name:"Paid bill",amount:-500.01,completed:true,canComplete:true),
             Payment(id:"pay",name:"Salary",amount:2400,completed:false,canComplete:true)

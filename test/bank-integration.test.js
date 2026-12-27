@@ -1155,3 +1155,27 @@ test('bills sync adds only new posted delivery, supports undo and manual expense
  assert.equal(q.added[0].cents,-1200);
  assert.equal((await review()).added.length,1);
 });
+
+test('older daily charges can be rematched or removed individually without changing siblings',async()=>{
+ const {snapshot}=require('../mobile-api'),{adjustCalendar}=require('../bank-plaid');
+ const date='2026-11-21';
+ const data=ledger.applySync(fixture(),connection,update([tx('first',10,{date}),tx('second',15,{date})]),[{...account,mask:'6189'}],'2026-12-04T10:00:00Z');
+ let cal={bills:[],income:[],oneTimeEvents:[{id:'scheduled',type:'expense',name:'Internet',date,amount:10}]};
+ const writeAdjustment=(...args)=>{cal=adjustCalendar(cal,{},...args);};
+ const day=()=>snapshot(cal).days.find(d=>d.date===date);
+ const original=day().ending;
+ for(const t of data.transactions)writeAdjustment(t,'Bank activity · '+t.providerId);
+ const h=harness(link,data,{calendarSnapshot:()=>snapshot(cal),writeAdjustment});
+ const request=(name,extra={})=>h.request('adjustment-detail',{date,calendarRevision:snapshot(cal).revision,
+   sourceId:day().items.find(i=>i.name.endsWith(name)).sourceId,revision:h.read().revision,...extra});
+ const first=await request('first');
+ assert.equal(first.value.choices.length,1);
+ assert.equal((await request('first',{decision:'match',itemID:'fake'})).code,409);
+ assert.equal(day().ending,original-25);
+ assert.equal((await request('first',{decision:'match',itemID:first.value.choices[0].id})).code,200);
+ assert.equal(day().ending,original-15);
+ assert.equal(h.read().billLinks[0].itemID,first.value.choices[0].id);
+ assert.equal((await request('second',{decision:'remove',calendarRevision:-1})).code,409);
+ assert.equal((await request('second',{decision:'remove'})).code,200);
+ assert.equal(day().ending,original);
+});

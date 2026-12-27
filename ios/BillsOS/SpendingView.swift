@@ -2191,8 +2191,8 @@ struct MorningBalanceFlag: View {
                         }.frame(minHeight:44)
                     }
                 }
-                Button(row["cents"].number < 0 ? "Add expense" : "Add income") { proposed = row }.frame(minHeight:44)
-                Button("Skip") { choose(row) }.frame(minHeight:44)
+                Button(row["cents"].number < 0 ? "Include in Other charges" : row["platform"].text.isEmpty ? "Include in Other income" : "Include in Delivery income") { proposed = row }.frame(minHeight:44)
+                Button("Ignore") { choose(row) }.frame(minHeight:44)
             }
         }.buttonStyle(.borderless)
     }
@@ -2273,7 +2273,7 @@ struct MorningBalanceFlag: View {
                 }
                 adjustmentSections
                 if !impact && !done.isEmpty {
-                    DisclosureGroup("Matched and skipped (\(done.count))") {
+                    DisclosureGroup("Matched and ignored (\(done.count))") {
                         ForEach(done.indices,id:\.self) { index in transactionRow(done[index]) }
                     }
                 }

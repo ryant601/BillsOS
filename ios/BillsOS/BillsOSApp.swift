@@ -511,7 +511,7 @@ struct DashboardView: View {
                             ForEach(weekItems) { day in
                                 Panel {
                                     Text(Dates.label(day.date)).font(.headline)
-                                    ForEach(day.items) { payment in PaymentRow(payment:payment) }
+                                    ForEach(day.calendarItems) { payment in PaymentRow(payment:payment) }
                                 }
                             }
                         } else if store.snapshot != nil {
@@ -560,7 +560,11 @@ struct PaymentRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityHint("Opens this calendar item for editing")
-        }.sheet(isPresented:$editing) { OccurrenceEditor(payment:payment).billsSheetSize() }
+        }.sheet(isPresented:$editing) {
+            if payment.isDailyGroup {
+                DailyAdjustmentDetail(group:payment) { editing = false }.billsSheetSize()
+            } else { OccurrenceEditor(payment:payment).billsSheetSize() }
+        }
     }
 }
 struct PaymentCalendarView: View {
@@ -591,8 +595,8 @@ struct PaymentCalendarView: View {
         let months = Set(calendarDays.map { String($0.date.prefix(7)) }).sorted()
         let monthDays = month.isEmpty ? [] : calendarDays.filter { $0.date.hasPrefix(month) }
         let visibleDays = (search.isEmpty ? monthDays : calendarDays).compactMap { day -> VisibleDay? in
-            let payments = day.items.filter {
-                (!unpaidOnly || (!$0.completed && !$0.isReconciliation)) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
+            let payments = day.calendarItems.filter {
+                (!unpaidOnly || (!$0.completed && !$0.isReconciliation)) &&  $0.matchesCalendarSearch(search)
             }
             guard !payments.isEmpty || (search.isEmpty && day.ending < 0) else { return nil }
             return VisibleDay(day:day,payments:payments)
@@ -1074,5 +1078,95 @@ struct CalendarMonthSelector: View {
         .buttonStyle(.borderless)
         .accessibilityLabel(Text(title))
         .disabled(!months.indices.contains(index))
+    }
+}
+
+struct DailyAdjustmentDetail: View {
+    @EnvironmentObject private var store: BillsStore
+    let group: Payment
+    let close: () -> Void
+    @State private var selected: Payment?
+    @State private var details: JSONValue = .null
+    @State private var revision = -1
+    @State private var busy = false
+    @State private var failure: String?
+    @State private var confirmRemoval = false
+
+    private func review(_ item: Payment, decision: String? = nil, target: String? = nil) {
+        guard !busy else { return }
+        busy = true
+        if decision == nil {
+            revision = store.snapshot?.revision ?? -1
+            selected = nil
+        }
+        var body: [String:Any] = ["date":group.date ?? "", "sourceId":item.sourceId ?? "", "calendarRevision":revision]
+        if let decision {
+            body["decision"] = decision
+            body["revision"] = Int(details["revision"].number)
+            if let target { body["itemID"] = target }
+        }
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                let result = try await store.json("api/bank/adjustment-detail",body:body)
+                if decision != nil {
+                    await store.refresh()
+                    close()
+                } else {
+                    details = result
+                    selected = item
+                }
+            } catch { failure = RequestFeedback.message(error) }
+        }
+    }
+
+    var body: some View {
+        let category = String(group.id.split(separator:"|").last ?? "")
+        let day = store.snapshot?.days.first { $0.date == group.date }
+        let members = day?.items.filter { $0.adjustmentCategory == category } ?? []
+        VStack(alignment:.leading) {
+            HStack {
+                Text(category).font(.title2.bold())
+                Spacer()
+                Button("Done",action:close)
+            }.padding()
+            List {
+                Section {
+                    ForEach(members) { item in
+                        VStack(alignment:.leading,spacing:8) {
+                            LabeledContent(item.name.components(separatedBy:" · ").dropFirst().joined(separator:" · "),value:item.amount.dollars)
+                            if store.snapshot?.viewOnly == false && !store.demo {
+                                if selected?.sourceId == item.sourceId {
+                                    let choices = details["choices"].list
+                                    if choices.isEmpty {
+                                        Text("No matching amount within 7 days.").font(.footnote).foregroundStyle(.secondary)
+                                    }
+                                    ForEach(choices.indices,id:\.self) { index in
+                                        let choice = choices[index]
+                                        Button("Match " + choice["name"].text + " · " + Dates.label(choice["date"].text)) {
+                                            review(item,decision:"match",target:choice["id"].text)
+                                        }.frame(minHeight:44)
+                                    }
+                                    Button("Remove from forecast",role:.destructive) { confirmRemoval = true }.frame(minHeight:44)
+                                } else {
+                                    Button("Rematch or remove") { review(item) }.frame(minHeight:44)
+                                }
+                            }
+                        }.buttonStyle(.borderless)
+                    }
+                    LabeledContent("Total",value:members.reduce(0.0) { $0 + $1.amount }.dollars).font(.headline)
+                } header: { Text(Dates.label(group.date ?? "")) } footer: {
+                    Text("Matching removes the extra adjustment and keeps the scheduled item.")
+                }
+            }
+            if busy { ProgressView().padding() }
+        }
+        .disabled(busy).interactiveDismissDisabled(busy)
+        .confirmationDialog("Remove this adjustment from the forecast?",isPresented:$confirmRemoval,titleVisibility:.visible) {
+            Button("Remove adjustment",role:.destructive) { if let selected { review(selected,decision:"remove") } }
+        }
+        .alert("Couldn’t update transaction",isPresented:Binding(get:{ failure != nil },set:{ if !$0 { failure = nil } })) {
+            Button("Refresh") { Task { await store.refresh(); close() } }
+        } message: { Text(failure ?? "") }
     }
 }

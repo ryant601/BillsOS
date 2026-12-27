@@ -36,7 +36,7 @@ struct MacCalendarView: View {
         let scope = search.isEmpty ? days : store.snapshot?.days ?? []
         return scope.flatMap { day -> [MacCalendarRow] in
             if day.items.isEmpty { return search.isEmpty ? [MacCalendarRow(date:day.date,payment:nil,ending:day.ending)] : [] }
-            return day.items.filter { (!unpaidOnly || (!$0.completed && !$0.isReconciliation)) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)) }.map { MacCalendarRow(date:day.date,payment:$0,ending:day.ending) }
+            return day.calendarItems.filter { (!unpaidOnly || (!$0.completed && !$0.isReconciliation)) && $0.matchesCalendarSearch(search) }.map { MacCalendarRow(date:day.date,payment:$0,ending:day.ending) }
         }
     }
     private var selection: MacCalendarRow? { rows.first { $0.id == selected } }
@@ -63,8 +63,10 @@ struct MacCalendarView: View {
                             if let day = balanceDay {
                                 CalendarBalanceEditor(day: day) { balanceDay = nil }.id(day.date)
                             } else if let payment = dayEditor {
-                                OccurrenceEditor(payment: payment) { dayEditor = nil }
-                                    .id(payment.id)
+                                if payment.isDailyGroup {
+                                    DailyAdjustmentDetail(group:payment) { dayEditor = nil; openedDay = nil }
+                                } else { OccurrenceEditor(payment: payment) { dayEditor = nil }
+                                    .id(payment.id) }
                             } else if let day = openedDay {
                                 dayDetails(day)
                             }
@@ -209,7 +211,7 @@ struct MacCalendarView: View {
     }
 
     private func visiblePayments(_ day: CashDay) -> [Payment] {
-        day.items.filter { !unpaidOnly || (!$0.completed && !$0.isReconciliation) }
+        day.calendarItems.filter { !unpaidOnly || (!$0.completed && !$0.isReconciliation) }
     }
 
     private func compactAmount(_ value: Double) -> String {
@@ -281,7 +283,7 @@ struct MacCalendarView: View {
 
     private func dayDetails(_ original: CashDay) -> some View {
         let day = days.first { $0.date == original.date } ?? original
-        let items = day.items.filter { !unpaidOnly || (!$0.completed && !$0.isReconciliation) }
+        let items = day.calendarItems.filter { !unpaidOnly || (!$0.completed && !$0.isReconciliation) }
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text(SpendingFunding.postedDate(day.date)).font(.sparedayHeading(.title2))
@@ -366,7 +368,7 @@ struct MacCalendarView: View {
                 completionButton(item, size: 28)
             }
             Button {
-                if openedDay != nil {
+                if openedDay != nil || row.payment?.isDailyGroup == true {
                     dayEditor = row.payment
                 } else {
                     selected = row.id
@@ -401,9 +403,13 @@ struct MacCalendarView: View {
                     if let item = row.payment {
                         Text(item.name).font(.title2.bold())
                         Text(abs(item.amount).dollars).font(.system(size:32,weight:.bold)).foregroundStyle(item.amount > 0 ? Theme.positive : .primary)
+                        if item.isDailyGroup {
+                            Button("View transactions") { dayEditor = item }
+                        } else {
                         Label(item.completed ? "Marked paid" : item.amount > 0 ? "Expected income" : "Scheduled payment",systemImage:item.completed ? "checkmark.circle" : "calendar")
                         if let notes = item.notes, !notes.isEmpty { Text(notes).foregroundStyle(.secondary) }
                         Button("Edit this occurrence",systemImage:"pencil") { dayEditor = item }.buttonStyle(.borderedProminent).disabled(store.demo || store.snapshot?.viewOnly != false)
+                        }
                     } else { Text("No scheduled transactions on this date.").foregroundStyle(.secondary) }
                     Divider()
                     MetricLine(label:"Projected day ending",value:row.ending)

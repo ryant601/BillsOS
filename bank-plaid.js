@@ -203,6 +203,34 @@ function register(app,{directory,calendarSnapshot,writeAdjustment,env=process.en
    writeAdjustment(t,'Delivery income · '+platform,false);
   }
  }
+ // Resolve by calendar source so older adjustments remain reviewable after the seven-day queue expires.
+ route('post','adjustment-detail',req=>{
+  const input=req.body,data=input.decision?current(input):read();
+  const {bills}=todayAccounts(data),calendar=calendarSnapshot();
+  const stale=()=>new BankError('STALE','Refresh the calendar and review this transaction again.');
+  if(!bills||!writeAdjustment||calendar.revision!==input.calendarRevision)throw stale();
+  const day=calendar.days.find(d=>d.date===input.date);
+  const item=day?.items.find(i=>i.sourceId===input.sourceId);
+  if(!item||!input.sourceId?.startsWith('balance-intraday-bank-'))throw stale();
+  const t=data.transactions.find(t=>t.accountId===bills.id&&t.connectionId===bills.connectionId&&
+   t.active!==false&&!t.pending&&t.date===day.date&&day.reconciledIDs.includes(t.id)&&
+   'balance-intraday-bank-'+digest(t.id)===item.sourceId);
+  if(!t||Math.round(item.amount*100)!==-t.amountCents)throw stale();
+  const links=data.billLinks??=[];
+  const reserved=new Set(links.filter(l=>l.transactionID!==t.id).map(l=>l.itemID));
+  const choices=calendar.days.filter(d=>Math.abs(Date.parse(d.date)-Date.parse(t.date))<=7*86400000)
+   .flatMap(d=>d.items.filter(i=>i.canComplete&&!String(i.sourceId).startsWith('balance-')&&
+    Math.round(i.amount*100)===-t.amountCents&&!reserved.has(i.id)).map(i=>({id:i.id,name:i.name,date:d.date})));
+  if(!input.decision)return {choices,revision:data.revision};
+  const match=input.decision==='match';
+  if(match?!choices.some(i=>i.id===input.itemID):input.decision!=='remove')throw stale();
+  const value={transactionID:t.id,cents:-t.amountCents,itemID:match?input.itemID:''};
+  const old=links.find(l=>l.transactionID===t.id);
+  if(old)Object.assign(old,value);else links.push(value);
+  writeAdjustment(t,item.name,true);
+  save(data);
+  return {saved:true};
+ });
  route('post','bill-matches',req=>{
   const input=req.body,data=input.transactionID?current(input):read();
   const view=present(data,{});let calendar=calendarSnapshot();

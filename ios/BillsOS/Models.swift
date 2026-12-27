@@ -205,3 +205,33 @@ enum RequestFeedback {
         return "Spareday couldn’t complete the request. Refresh and try again."
     }
 }
+
+extension Payment {
+    var adjustmentCategory: String? {
+        guard sourceId?.hasPrefix("balance-intraday-bank-") == true else { return nil }
+        if amount < 0 { return "Other charges" }
+        return name.hasPrefix("Delivery income ·") ? "Delivery income" : "Other income"
+    }
+
+    var isDailyGroup: Bool { sourceId == "balance-intraday-group" }
+    func matchesCalendarSearch(_ query: String) -> Bool {
+        query.isEmpty || name.localizedCaseInsensitiveContains(query) ||
+            (isDailyGroup && notes?.localizedCaseInsensitiveContains(query) == true)
+    }
+}
+
+extension CashDay {
+    // Only group the display rows. Forecast and reconciliation always use the original items.
+    var calendarItems: [Payment] {
+        var result = items.filter { $0.adjustmentCategory == nil }
+        for category in ["Delivery income", "Other income", "Other charges"] {
+            let members = items.filter { $0.adjustmentCategory == category }
+            guard !members.isEmpty else { continue }
+            let cents = members.reduce(0) { $0 + Int(($1.amount * 100).rounded()) }
+            result.append(Payment(id:date+"|group|"+category,name:"\(category) (\(members.count))",
+                amount:Double(cents)/100,completed:false,canComplete:false,
+                notes:members.map(\.name).joined(separator:"\n"),date:date,sourceId:"balance-intraday-group"))
+        }
+        return result
+    }
+}
