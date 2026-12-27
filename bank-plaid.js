@@ -699,7 +699,7 @@ function register(app,{directory,calendarSnapshot,writeAdjustment,env=process.en
   if (!connection?.accessToken || !['connected','awaiting_sync','refresh_failed'].includes(connection.status)) {
    return { changed: false };
   }
-  const cooldown = req.body.manual===true ? 60000 : 2 * 60 * 60 * 1000;
+  const cooldown = req.body.manual===true ? 60000 : 5 * 60 * 1000;
   const lastActivity = Math.max(Date.parse(connection.lastSyncedAt) || 0, Date.parse(connection.lastAttemptAt) || 0);
   if (now().getTime() - lastActivity < cooldown) return { changed: false };
 

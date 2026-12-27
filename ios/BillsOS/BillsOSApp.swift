@@ -221,7 +221,7 @@ struct TodayHome: View {
                             StatusBanner()
                             if owner {
                                 if let reviews {
-                                    TodayReviews(data:reviews) { Task { await load() } }
+                                    TodayReviews(data:reviews,syncActivity:{ Task { await refresh() } }) { Task { await load() } }
                                 } else {
                                     ProgressView("Loading reviews…")
                                 }

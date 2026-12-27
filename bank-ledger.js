@@ -31,6 +31,12 @@ function applySync(data,connection,update,accounts,now){
    }
   }
   const prior=existing.get(t.id);
+  // Preserve authorization time across pending replacements and edits.
+  const timestamp=value=>typeof value==='string'&&value.includes('T')&&Number.isFinite(Date.parse(value))?Date.parse(value):null;
+  t.authorizedAt=timestamp(r.authorized_datetime)??prior?.authorizedAt??pending?.authorizedAt??null;
+  t.activityAt=t.authorizedAt??timestamp(r.datetime)??prior?.activityAt??pending?.activityAt??null;
+  t.firstSeenAt=prior?.firstSeenAt??pending?.firstSeenAt??Date.parse(now);
+
   // Some banks update a pending row in place instead of replacing its ID.
   if(!prior||prior.pending||(prior.ruleCategory&&
       (merchantKey(prior)!==merchantKey(t)||amountGroup(prior)!==amountGroup(t)||!purchase(t)))){
@@ -323,7 +329,8 @@ function present(data,{environment,configured,missing=[]},query={},now=new Date(
  const today=now.toLocaleDateString('en-CA',{timeZone:'America/New_York'});
  const selected=String(query.accountId||data.selectedAccountId||''),account=data.accounts.find(a=>a.id===selected&&data.connections.some(c=>c.id===a.connectionId&&c.environment===environment));
  if(query.accountId&&!account)throw Error('Choose a connected spending account.');
- const all=data.transactions.filter(t=>t.accountId===account?.id&&t.active!==false).map(t=>({...t,kind:transactionKind(t),category:categoryName(t),needsReview:!t.hiddenFromCategories&&!t.userCategory&&['uncategorized','unknown','other'].includes(categoryName(t).toLowerCase())})).sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id));
+ const all=data.transactions.filter(t=>t.accountId===account?.id&&t.active!==false).map(t=>({...t,kind:transactionKind(t),category:categoryName(t),needsReview:!t.hiddenFromCategories&&!t.userCategory&&['uncategorized','unknown','other'].includes(categoryName(t).toLowerCase())})).sort((a,b)=>b.date.localeCompare(a.date)||
+  (b.activityAt??b.firstSeenAt??0)-(a.activityAt??a.firstSeenAt??0)||a.id.localeCompare(b.id));
  const period=String(query.period||'custom');if(!['cycle','week','month','custom'].includes(period))throw Error('Choose a valid spending period.');
  let end=String(query.end||today),start=String(query.start||end.slice(0,7)+'-01');
  const fundingIds=fundingTransfers(all);

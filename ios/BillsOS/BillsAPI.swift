@@ -362,7 +362,7 @@ enum APIError: LocalizedError {
             }
             #endif
             bankOwner = info.authenticated && info.role == "owner"
-            refreshLinkedAccounts(includeActivity: true)
+            refreshLinkedAccounts(includeRetirement: true)
             await refresh()
         } catch { self.error = RequestFeedback.refresh(error) }
     }
@@ -419,7 +419,7 @@ enum APIError: LocalizedError {
             _ = persisted
             #endif
             bankOwner = info.authenticated && info.role == "owner"
-            refreshLinkedAccounts(includeActivity: true)
+            refreshLinkedAccounts(includeRetirement: true)
             await refresh()
         } catch { self.error = RequestFeedback.message(error) }
     }
@@ -427,9 +427,9 @@ enum APIError: LocalizedError {
     private var lastBankCheck: Date?
 
     // Coalesce quick activation events. The server enforces the per-bank cooldown across devices.
-    func refreshLinkedAccounts(includeActivity: Bool = false) {
+    func refreshLinkedAccounts(includeRetirement: Bool = false) {
         guard signedIn, bankOwner, !demo, !spendingSyncInProgress else { return }
-        if !includeActivity, let lastBankCheck, Date().timeIntervalSince(lastBankCheck) < 5 { return }
+        if !includeRetirement, let lastBankCheck, Date().timeIntervalSince(lastBankCheck) < 5 { return }
         lastBankCheck = Date()
         spendingSyncInProgress = true
         loginSpendingSync = Task {
@@ -448,12 +448,12 @@ enum APIError: LocalizedError {
                 }
             }
             guard !Task.isCancelled, signedIn, !demo else { return }
-            guard includeActivity else { return }
-            _ = try? await json("api/bank/sync-on-login", body: [:])
+            let spending = try? await json("api/bank/sync-on-login", body: [:])
             guard signedIn, !demo, !Task.isCancelled else { return }
-            _ = try? await json("api/bank/sync-on-login", body: ["role":"bills"])
+            let bills = try? await json("api/bank/sync-on-login", body: ["role":"bills"])
             guard signedIn, !demo, !Task.isCancelled else { return }
-            await refresh()
+            if spending?["changed"].flag == true || bills?["changed"].flag == true { await refresh() }
+            guard includeRetirement, signedIn, !Task.isCancelled else { return }
             _ = try? await json("api/retirement", body: ["action":"refresh"])
         }
     }

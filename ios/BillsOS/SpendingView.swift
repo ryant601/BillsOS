@@ -587,7 +587,7 @@ struct SpendingView: View {
                                             HStack {
                                                 Label("Review transactions",systemImage:"checklist")
                                                 Spacer()
-                                                Text(data["requiredReviews"].number == 0 ? "All caught up" : "\(Int(data["requiredReviews"].number)) left")
+                                                Text(data["requiredReviews"].number == 0 ? "0 to review" : "\(Int(data["requiredReviews"].number)) left")
                                                     .foregroundStyle(theme.accent)
                                                 Image(systemName:"chevron.right").foregroundStyle(.secondary)
                                             }
@@ -1097,6 +1097,7 @@ struct SpendingView: View {
     private var recentCard: some View {
         Panel {
             HStack { Text(archived ? "Period activity" : "Latest activity").font(.sparedayHeading(.title3)); Spacer(); Button("See all") { showActivity(SpendingDrill(title:"All activity")) }.font(.footnote.bold()) }
+            if !archived { ActivityCheck(data:data) }
             Text("Tap a transaction to change its category.").font(.caption).foregroundStyle(.secondary)
             ForEach(Array(data["transactions"].list.prefix(5).enumerated()),id:\.offset) { _,t in
                 Button { selected = SourceSelection(value:t) } label: { SpendingTransactionRow(value:t) }.buttonStyle(.plain)
@@ -1237,14 +1238,15 @@ struct SpendingView: View {
                 balanceFailure = failure
             }
             try Task.checkCancellation()
-            store.bankLinkRevision += 1
+            defer { store.bankLinkRevision += 1 }
             await reload()
             try Task.checkCancellation()
             guard connection["status"].text != "reconnect_required" else {
                 if let balanceFailure { error = balanceFailure }
                 return
             }
-            _ = try await store.json("api/bank/sync",body:["connectionId":id])
+            do { _ = try await store.json("api/bank/sync",body:["connectionId":id]) }
+            catch { await reload(); throw error }
             await reload()
             if !Task.isCancelled, error == nil, let balanceFailure { error = balanceFailure }
         }
@@ -2039,9 +2041,34 @@ private struct TodayReviewLabel: View {
     }
 }
 
+private struct ActivityCheck: View {
+    let data: JSONValue
+    var body: some View {
+        let account = data["accounts"].list.first { $0["id"] == data["selectedAccountId"] }
+        let connection = data["connections"].list.first { $0["id"].text == account?["connectionId"].text }
+        let stamp = Dates.timestamp(connection?["lastSyncedAt"].text ?? "")
+        let connected = connection?["status"].text == "connected"
+        return TimelineView(.periodic(from:.now,by:60)) { context in
+            let stale = !connected || stamp.map { context.date.timeIntervalSince($0) >= 900 } ?? true
+            VStack(alignment:.leading,spacing:3) {
+                if let stamp {
+                    Text("Last activity check · " + stamp.formatted(date:.abbreviated,time:.shortened))
+                }
+                if stale {
+                    Label("Activity may be out of date",systemImage:"clock.badge.exclamationmark")
+                        .foregroundStyle(Theme.coral)
+                } else if data["transactions"].list.first?["date"].text != Dates.today {
+                    Text("No activity received for today yet.")
+                }
+            }.font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
 struct TodayReviews: View {
     @EnvironmentObject private var store: BillsStore
     let data: JSONValue
+    let syncActivity: () -> Void
     let retry: () -> Void
     @State private var labeling = false
 
@@ -2064,7 +2091,16 @@ struct TodayReviews: View {
                 } else {
                     let ready = linked && data["requiredReviews"] != .null
                     TodayReviewLabel(icon:ready ? "checkmark.circle.fill" : "tag",title:"Spending labels",
-                                     detail:ready ? "All caught up" : "Check your account in Spending",actionable:false)
+                                     detail:ready ? "No reviews in synced activity" : "Check your account in Spending",actionable:false)
+                }
+                if linked {
+                    HStack {
+                        ActivityCheck(data:data)
+                        Spacer()
+                        Button(action:syncActivity) {
+                            Image(systemName:"arrow.clockwise").frame(width:44,height:44)
+                        }.accessibilityLabel("Refresh spending activity").disabled(store.spendingSyncInProgress)
+                    }
                 }
                 Divider()
                 MorningBalanceFlag(data:data,busy:false,onToday:true,onClose:retry)
@@ -2843,7 +2879,8 @@ private struct SpendingReview: View {
                     }
                 }
                 if row == .null {
-                    Label("All caught up",systemImage:"checkmark.circle")
+                    Label("No reviews in synced activity",systemImage:"checkmark.circle")
+                    ActivityCheck(data:data)
                 } else {
                     Section("\(row["pending"].flag ? "Pending" : "Posted") · \(Int(data["requiredReviews"].number)) left") {
                         Text(row["merchant"].text).font(.headline)

@@ -129,7 +129,7 @@ test('unfinished bank links are visible only to the initiating device session',a
 });
 
 test('login refresh shares its cooldown across devices and leaves manual refresh available', async () => {
- const data = ledger.applySync(fixture(), connection, update([tx('existing')]), [account], '2026-12-04T13:00:00Z');
+ const data = ledger.applySync(fixture(), connection, update([tx('existing')]), [account], '2026-12-04T14:55:00Z');
  let clock = Date.parse('2026-12-04T14:59:59Z');
  let releaseSync;
  const providerWait = new Promise(resolve => { releaseSync = resolve; });
@@ -1178,4 +1178,28 @@ test('older daily charges can be rematched or removed individually without chang
  assert.equal((await request('second',{decision:'remove',calendarRevision:-1})).code,409);
  assert.equal((await request('second',{decision:'remove'})).code,200);
  assert.equal(day().ending,original);
+});
+
+test('same-day activity sorts by authorization time and preserves it through posting',()=>{
+ const sync=(data,rows,now)=>ledger.applySync(data,connection,update(rows),[account],now);
+ const view=data=>ledger.present(data,{environment:'sandbox'},{period:'cycle'},new Date('2026-12-04T22:00:00Z'));
+ let data=sync(fixture(),[tx('a',10,{datetime:'2026-12-04T10:30:00-05:00'}),tx('z',12,{pending:true,authorized_datetime:'2026-12-04T12:00:00-05:00'})],'2026-12-04T18:00:00Z');
+ assert.equal(view(data).transactions[0].amountCents,1200);
+ data=sync(data,[tx('posted',12,{pending_transaction_id:'z',datetime:'2026-12-04T19:00:00Z'}),tx('recent',22,{authorized_datetime:'2026-12-04T18:30:00Z'})],'2026-12-04T20:00:00Z');
+ assert.deepEqual(view(data).transactions.map(t=>t.amountCents),[2200,1200,1000]);
+ assert.equal(view(data).requiredReviews,3);
+ assert.equal(view(data).reviewItem.cents,2200);
+});
+test('reopening after five minutes retrieves new pending activity and updates reviews',async()=>{
+ const data=ledger.applySync(fixture(),connection,update([]),[account],'2026-12-04T14:55:00Z');
+ let clock=Date.parse('2026-12-04T14:59:59Z');
+ const h=harness((p,b)=>p==='/transactions/sync'?{added:[tx('fresh',11,{pending:true})],modified:[],removed:[],next_cursor:'fresh',has_more:false,transactions_update_status:'HISTORICAL_UPDATE_COMPLETE'}:link(p,b),data,{now:()=>new Date(clock)});
+ assert.equal((await h.request('sync-on-login',{})).value.changed,false);
+ clock+=1000;
+ assert.equal((await h.request('sync-on-login',{})).value.changed,true);
+ const overview=(await h.request('overview')).value;
+ assert.equal(overview.requiredReviews,1);
+ assert.equal(overview.reviewItem.pending,true);
+ assert.equal(overview.connections[0].lastSyncedAt,new Date(clock).toISOString());
+ assert.equal((await h.request('sync-on-login',{})).value.changed,false);
 });
