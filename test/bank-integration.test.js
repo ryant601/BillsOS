@@ -9,6 +9,7 @@ const update=(added=[],modified=[],removed=[])=>({added,modified,removed,cursor:
 function fixture(){return {...ledger.empty(),connections:[structuredClone(connection)]};}
 function harness(apiCall,initial=ledger.empty(),options={}){let data=structuredClone(initial);const routes=new Map(),calls=[];const store={read:()=>structuredClone(data),write(next){data=structuredClone(next);return next;}};register({get(p,f){routes.set('GET '+p,f);},post(p,f){routes.set('POST '+p,f);}},{env,directory:'unused',store,call:async(p,b)=>{calls.push({p,b});return apiCall(p,b);},now:()=>new Date('2026-12-04T15:00:00Z'),...options});return {calls,read:store.read,async request(endpoint,body=null,{role='owner',memberId=null,cookie='test-cookie'}={}){const res={code:200,setHeader(){},status(n){this.code=n;return this;},json(v){this.value=v;}};await routes.get((body?'POST':'GET')+' /api/bank/'+endpoint)({body:body||{},query:{},headers:{cookie},billsosSession:{role,memberId,username:'test-owner'}},res);return res;}};}
 const link=(p,b)=>{
+ if(p==='/transactions/refresh')return {request_id:'refresh'};
  if(p==='/link/token/create')return {link_token:'synthetic-link-token',hosted_link_url:'https://secure.plaid.com/hl/test',expiration:'2026-12-04T15:30:00Z'};
  if(p==='/link/token/get')return {link_sessions:[{finished_at:'2026-12-04T15:01:00Z',results:{item_add_results:[{public_token:'synthetic-public-token',institution:{name:'Sample Bank'}}]}}]};
  if(p==='/item/public_token/exchange')return {access_token:connection.accessToken,item_id:'item'};
@@ -153,10 +154,10 @@ test('login refresh shares its cooldown across devices and leaves manual refresh
  assert.deepEqual((await first).value, { changed: true });
  assert.equal(h.read().transactions.length, 2);
  assert.equal((await h.request('sync-on-login', {}, { cookie: 'iPhone session' })).value.changed, false);
- assert.equal(h.calls.length, 2);
+ assert.equal(h.calls.length, 3);
  clock += 60000;
  assert.equal((await h.request('sync', { connectionId: connection.id })).code, 200);
- assert.equal(h.calls.length, 4);
+ assert.equal(h.calls.length, 6);
 });
 
 test('login refresh preserves stored activity and backs off after a bank error', async () => {
@@ -171,7 +172,7 @@ test('login refresh preserves stored activity and backs off after a bank error',
  assert.equal(h.read().connections[0].status, 'reconnect_required');
  clock += 3 * 60 * 60 * 1000;
  assert.equal((await h.request('sync-on-login', {})).value.changed, false);
- assert.equal(h.calls.length, 3); // Includes an Item status check.
+ assert.equal(h.calls.length, 4); // Includes refresh and an Item status check.
 
  const transient = structuredClone(data);
  transient.connections[0].status = 'refresh_failed';
@@ -540,6 +541,7 @@ test('Today syncs a separate bills connection but respects a shared connection c
  const {data}=splitTD();
  const h=harness((p,b)=>{
   assert.equal(b.access_token,'second-token');
+  if(p==='/transactions/refresh')return {request_id:'refresh'};
   if(p==='/accounts/get')return {item:{item_id:'new-item'},accounts:[billsChecking]};
   if(p==='/transactions/sync')return {added:[tx('paid',50,{account_id:'bills'})],modified:[],removed:[],has_more:false,next_cursor:'updated'};
   throw Error('Unexpected endpoint');
@@ -1202,4 +1204,50 @@ test('reopening after five minutes retrieves new pending activity and updates re
  assert.equal(overview.reviewItem.pending,true);
  assert.equal(overview.connections[0].lastSyncedAt,new Date(clock).toISOString());
  assert.equal((await h.request('sync-on-login',{})).value.changed,false);
+});
+
+test('on-demand refresh precedes sync, shares a 15 minute clock and permits manual override',async()=>{
+ const data=ledger.applySync(fixture(),connection,update([]),[account,billsChecking],'2026-12-04T12:00:00Z');
+ data.selectedAccountId=data.accounts[0].id;
+ let clock=Date.parse('2026-12-04T15:00:00Z'),refreshes=0;
+ const h=harness((path,body)=>{
+  if(path==='/accounts/get')return {accounts:[account,billsChecking],item:{item_id:connection.itemId}};
+  if(path==='/transactions/refresh'){
+   assert.deepEqual(body,{access_token:connection.accessToken});
+   refreshes++;
+   return {request_id:'ok'};
+  }
+  assert.equal(path,'/transactions/sync');
+  return {added:refreshes===1?[tx('new-pending',15,{pending:true})]:[],modified:[],removed:[],has_more:false,next_cursor:'next'};
+ },data,{now:()=>new Date(clock)});
+ const run=async(minutes,body={})=>{
+  clock+=minutes*60000;
+  const res=await h.request('sync-on-login',body);
+  assert.equal(res.code,200);
+ };
+ await run(0);
+ assert.deepEqual(h.calls.map(x=>x.p),['/accounts/get','/transactions/refresh','/transactions/sync']);
+ assert.equal((await h.request('overview')).value.requiredReviews,1);
+ await run(5,{role:'bills'});
+ await run(5);
+ assert.equal(refreshes,1);
+ await run(5);
+ assert.equal(refreshes,2);
+ await run(1,{manual:true});
+ await run(0,{manual:true,role:'bills'});
+ assert.equal(refreshes,3);
+});
+test('refresh denial still syncs cached changes and preserves the active connection',async()=>{
+ const data=ledger.applySync(fixture(),connection,update([tx('prior')]),[account],'2026-12-04T12:00:00Z');
+ const h=harness((p,b)=>{
+  if(p==='/transactions/refresh')throw new BankError('PRODUCTS_NOT_SUPPORTED','unavailable');
+  if(p==='/transactions/sync')return {added:[tx('new')],modified:[],removed:[],has_more:false,next_cursor:'newcursor'};
+  return link(p,b);
+ },data);
+ assert.equal((await h.request('sync',{connectionId:connection.id})).code,200);
+ const after=h.read();
+ assert.equal(after.connections[0].status,'connected');
+ assert.equal(after.connections[0].cursor,'newcursor');
+ assert.equal(after.connections[0].refreshUnavailable,true);
+ assert.equal(after.transactions.length,2);
 });

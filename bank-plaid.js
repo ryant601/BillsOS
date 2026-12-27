@@ -2,10 +2,10 @@
 const crypto=require('node:crypto');
 const ledger=require('./bank-ledger');
 const hosts={sandbox:'https://sandbox.plaid.com',development:'https://development.plaid.com',production:'https://production.plaid.com'};
-const allowed=new Set(['/link/token/create','/link/token/get','/item/public_token/exchange','/accounts/get','/accounts/balance/get','/transactions/sync','/item/get','/item/remove']);
+const allowed=new Set(['/link/token/create','/link/token/get','/item/public_token/exchange','/accounts/get','/accounts/balance/get','/transactions/sync','/transactions/refresh','/item/get','/item/remove']);
 class BankError extends Error{constructor(code,message){super(message);this.code=code;}}
 function configuration(env){const environment=env.PLAID_ENV||'sandbox',missing=[];if(!hosts[environment])missing.push('PLAID_ENV');for(const k of ['PLAID_CLIENT_ID','PLAID_SECRET'])if(!env[k])missing.push(k);try{ledger.keyFrom(env.BANK_DATA_ENCRYPTION_KEY);}catch(_){missing.push('BANK_DATA_ENCRYPTION_KEY');}return {environment,configured:!missing.length,missing};}
-function client(env,fetcher=fetch){return async function call(endpoint,input){if(!allowed.has(endpoint))throw Error('Unsupported bank operation.');const c=configuration(env);if(!c.configured)throw new BankError('SETUP_REQUIRED','Bank linking needs a one-time server setup.');let response,body;try{response=await fetcher(hosts[c.environment]+endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(endpoint==='/accounts/balance/get'?21000:25000),headers:{'Content-Type':'application/json','Plaid-Version':'2020-09-14'},body:JSON.stringify({...input,client_id:env.PLAID_CLIENT_ID,secret:env.PLAID_SECRET})});body=await response.json();}catch(_){throw new BankError('CONNECTION_FAILED','The bank service could not be reached. Your saved activity is unchanged.');}if(!response.ok){const rawCode=String(body.error_code||''),code=/^[A-Z][A-Z0-9_]{0,79}$/.test(rawCode)?rawCode:'BANK_ERROR';
+function client(env,fetcher=fetch){return async function call(endpoint,input){if(!allowed.has(endpoint))throw Error('Unsupported bank operation.');const c=configuration(env);if(!c.configured)throw new BankError('SETUP_REQUIRED','Bank linking needs a one-time server setup.');let response,body;try{response=await fetcher(hosts[c.environment]+endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(endpoint==='/transactions/refresh'?15000:endpoint==='/accounts/balance/get'?21000:25000),headers:{'Content-Type':'application/json','Plaid-Version':'2020-09-14'},body:JSON.stringify({...input,client_id:env.PLAID_CLIENT_ID,secret:env.PLAID_SECRET})});body=await response.json();}catch(_){throw new BankError('CONNECTION_FAILED','The bank service could not be reached. Your saved activity is unchanged.');}if(!response.ok){const rawCode=String(body.error_code||''),code=/^[A-Z][A-Z0-9_]{0,79}$/.test(rawCode)?rawCode:'BANK_ERROR';
 const messages={ITEM_LOGIN_REQUIRED:'Your bank needs you to reconnect.',TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION:'Bank activity changed during the refresh.',RATE_LIMIT_EXCEEDED:'Please wait before refreshing this bank again.',INVALID_API_KEYS:'Plaid rejected the server credentials. Check the client ID and matching Production secret in Railway.',INVALID_CLIENT_ID:'Plaid rejected the client ID configured in Railway.',INVALID_SECRET:'Plaid rejected the secret configured in Railway. Check that it matches the Production environment.',INVALID_PRODUCT:'Plaid has not approved a requested product for this account.',PRODUCT_NOT_ENABLED:'Transactions access needs to be enabled for this Plaid account.',PRODUCTION_ACCESS_NOT_GRANTED:'Plaid Production access is not active for this account.',MISSING_FIELDS:'Plaid needs additional connection configuration.',INVALID_FIELD:'Plaid rejected part of the connection configuration.'};
 let message=messages[code]||'The bank service could not complete this request. Try again later.';
 // Only recognize a known configuration field; never reflect provider error text or tokens.
@@ -385,11 +385,31 @@ function register(app,{directory,calendarSnapshot,writeAdjustment,env=process.en
   data.sessions.find(x=>x.id===s.id).phase='done';const supported=result.accounts.some(a=>a.type==='depository'&&a.subtype==='checking'&&a.balances?.iso_currency_code==='USD');if(!supported){c.status='unsupported_accounts';c.lastError='No USD checking accounts were shared. Reconnect and select your everyday checking account.';}store.write(data);return {state:supported?'connected':'no_supported_accounts',overview:present(data)};
  });
  route('post','select',req=>{const data=current(req.body),account=data.accounts.find(a=>a.id===req.body.accountId&&a.authorized);if(!account)throw new BankError('NOT_FOUND','Choose an authorized checking account.');ownedConnection(data,account.connectionId);data.selectedAccountId=account.id;save(data);return present(data);});
- async function syncConnection(data, connection) {
-  connection.lastAttemptAt = now().toISOString();
+ async function syncConnection(data, connection, manual=false) {
+  // Each Plaid Item can back both checking accounts. Persist the attempt before
+  // contacting Plaid so failures and server restarts also respect the cooldown.
+  const at=now();
+  const elapsed=at.getTime()-(Date.parse(connection.lastRefreshAttemptAt)||0);
+  const refresh=env.PLAID_TRANSACTIONS_REFRESH!=='false' &&
+   elapsed >= (manual ? 60000 : 15*60000);
+  connection.lastAttemptAt = at.toISOString();
+  if(refresh)connection.lastRefreshAttemptAt=connection.lastAttemptAt;
   save(data);
   try {
    const accounts = await accountsFor(connection);
+   if(refresh){
+    try{
+     await call('/transactions/refresh',{access_token:connection.accessToken});
+     connection.lastRefreshSuccessAt=now().toISOString();
+     connection.refreshUnavailable=false;
+    }catch(error){
+     // Refresh is optional. Keep the existing cursor and retrieve any already
+     // available changes even when the bank declines or takes too long.
+     if(!(error instanceof BankError))throw error;
+     connection.refreshUnavailable=true;
+     console.warn('On-demand transaction refresh unavailable; using regular sync.');
+    }
+   }
    const update = await collectSync(call, connection);
    const next = ledger.applySync(data, connection, update, accounts.accounts, now().toISOString());
    store.write(next);
@@ -530,7 +550,7 @@ function register(app,{directory,calendarSnapshot,writeAdjustment,env=process.en
   if (now().getTime() - Date.parse(connection.lastAttemptAt) < 60000) {
    throw new BankError('WAIT','Please wait a minute before refreshing this bank again.');
   }
-  return present(await syncConnection(data, connection), req.body);
+  return present(await syncConnection(data, connection, true), req.body);
  });
  function todayAccounts(data){
   const view=present(data,{period:'cycle'});
@@ -704,7 +724,7 @@ function register(app,{directory,calendarSnapshot,writeAdjustment,env=process.en
   if (now().getTime() - lastActivity < cooldown) return { changed: false };
 
   // The sync records provider errors for Spending to display, while login remains independent.
-  await syncConnection(data, connection);
+  await syncConnection(data, connection, req.body.manual===true);
   return { changed: true };
  });
  route('post','merchant-rule',req=>{
