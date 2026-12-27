@@ -72,7 +72,26 @@ function comparePaidBills(calendar,transactions,account,today,spending){
  }).sort((a,b)=>b.date.localeCompare(a.date));
  return {rows,revision:calendar.revision,unseenToday:rows.filter(r=>r.date===today&&r.status==='missing').reduce((n,r)=>n+r.cents,0)};
 }
-function register(app,{directory,calendarSnapshot,env=process.env,store=ledger.storage(directory,()=>env.BANK_DATA_ENCRYPTION_KEY),call=client(env),now=()=>new Date()}){
+function adjustCalendar(data,legacy,t,name,undo=false){
+ const api=require('./mobile-api'),before=api.snapshot(data,legacy);
+ const day=before.days.find(d=>d.date===t.date);
+ const id='balance-intraday-bank-'+digest(t.id);
+ const events=data.oneTimeEvents||[],existing=events.find(e=>e.id===id);
+ const cents=-t.amountCents;
+ if(!day||t.pending||!Number.isSafeInteger(cents)||!cents||Math.abs(cents)>100000000||
+    (undo?(!existing||existing.reconciledIDs?.[0]!==t.id):before.days.some(d=>d.reconciledIDs.includes(t.id))||existing))
+  throw new BankError('STALE','Review the latest calendar first.');
+ const row={id,date:t.date,type:'adjustment',name,amount:cents/100,correctionDirection:cents>0?'add':'subtract',
+  reconciledIDs:[t.id],updatedAt:new Date().toISOString()};
+ const next=require('./bills-data-integrity').applyCalendarStatePatch({...data,
+  oneTimeEvents:undo?events.filter(e=>e.id!==id):events.concat(row)},
+  {baseRevision:before.revision,calendarState:api.calendarState(data,legacy)});
+ const after=api.snapshot(next,legacy).days.find(d=>d.date===t.date);
+ if(Math.round((after.ending-day.ending)*100)!==(undo?-cents:cents)||after.beginning!==day.beginning)
+  throw new BankError('STALE','Check the calendar adjustment.');
+ return next;
+}
+function register(app,{directory,calendarSnapshot,writeAdjustment,env=process.env,store=ledger.storage(directory,()=>env.BANK_DATA_ENCRYPTION_KEY),call=client(env),now=()=>new Date()}){
  let busy=false;
  const owner=req=>digest(String(req.billsosSession.username)),binding=req=>digest(String(req.headers?.cookie||''));
  const config=()=>configuration(env),read=()=>store.read();
@@ -156,15 +175,57 @@ function register(app,{directory,calendarSnapshot,env=process.env,store=ledger.s
  async function accountsFor(connection){const a=await call('/accounts/get',{access_token:connection.accessToken});if(!Array.isArray(a.accounts)||a.item?.item_id!==connection.itemId)throw new BankError('INVALID_RESPONSE','Bank account details could not be verified.');return a;}
  function sessionFor(data,req){const s=data.sessions.find(s=>s.id===req.body.sessionId&&s.owner===owner(req)&&s.binding===binding(req)&&s.environment===config().environment);if(!s||s.expiresAt<now().getTime())throw new BankError('LINK_EXPIRED','This connection session expired. Add the account again.');return s;}
  // Keep links in the encrypted bank ledger. A link never edits a scheduled payment.
+ function platformFor(t){
+  if(t.amountCents>=0||t.deliveryIgnored||t.deliveryReview)return '';
+  const memo=t.merchant+' '+(t.description||'');
+  if(skipDeliveryReview(t,memo,true))return '';
+  if(/^delivery income$/i.test(t.userCategory||''))return t.deliveryPlatform||t.merchant;
+  if(t.userCategory&&!/^(income|uncategorized)$/i.test(t.userCategory))return '';
+  return memo.match(/\b(walmart spark|spark driver|roadie|shipt|instacart|uber eats|doordash|grubhub|amazon flex)\b/i)?.[0]||'';
+ }
+ function importDeposits(previous,next,connection){
+  if(!writeAdjustment||!connection.cursor)return;
+  const {view,bills}=todayAccounts(next);
+  if(!bills||bills.connectionId!==connection.id||bills.manualCents!=null)return;
+  const posted=new Set(previous.transactions.filter(t=>!t.pending).map(t=>t.id));
+  for(const t of next.transactions){
+   if(t.accountId!==bills.id||t.connectionId!==connection.id||t.pending||!t.active||posted.has(t.id)||
+     t.date>view.today||Date.parse(view.today)-Date.parse(t.date)>=7*86400000||
+     next.billLinks?.some(l=>l.transactionID===t.id))continue;
+   const platform=platformFor(t);
+   if(!platform)continue;
+   const days=calendarSnapshot().days;
+   if(!days.some(d=>d.date===t.date)||days.some(d=>d.reconciledIDs.includes(t.id)||
+    (t.pendingProviderId&&d.reconciledIDs.includes(t.accountId+':'+t.pendingProviderId))||
+    (d.date>=t.date&&d.openingReviewed&&d.date>t.date)||
+    (Math.abs(Date.parse(d.date)-Date.parse(t.date))<=604800000&&
+      d.items.some(i=>Math.round(i.amount*100)===-t.amountCents))))continue;
+   writeAdjustment(t,'Delivery income · '+platform,false);
+  }
+ }
  route('post','bill-matches',req=>{
   const input=req.body,data=input.transactionID?current(input):read();
-  const view=present(data,{}),calendar=calendarSnapshot();
+  const view=present(data,{});let calendar=calendarSnapshot();
   const accounts=view.accounts.filter(a=>a.authorized&&a.mask==='6189');
   if(accounts.length!==1||accounts[0].id!==input.accountId)throw new BankError('STALE','Refresh your bills account.');
   const account=accounts[0],day=86400000,age=date=>(Date.parse(view.today)-Date.parse(date))/day;
   const connection=ownedConnection(data,account.connectionId);
   if(!["connected","awaiting_sync"].includes(connection.status))throw new BankError("STALE","Refresh the bills account in Spending before matching.");
+  const bankRows=data.transactions.filter(t=>t.accountId===account.id&&t.connectionId===account.connectionId&&
+   t.active!==false&&age(t.date)>=0&&age(t.date)<7);
+  const adjusted=t=>calendar.days.find(d=>d.date===t.date)?.items.find(i=>i.sourceId==='balance-intraday-bank-'+digest(t.id));
   const handled=new Set(calendar.days.flatMap(d=>d.reconciledIDs||[]));
+  if(input.action){
+   const t=bankRows.find(t=>t.id===input.transactionID&&!t.pending);
+   const undo=input.action==='undo';
+   if(!writeAdjustment||!t||calendar.revision!==input.calendarRevision||!['add','undo'].includes(input.action)||
+     (undo?!adjusted(t):handled.has(t.id)||data.billLinks?.some(l=>l.transactionID===t.id&&l.itemID!=='')))
+    throw new BankError('STALE','Refresh before changing the forecast.');
+   const platform=platformFor(t);
+   writeAdjustment(t,platform?'Delivery income · '+platform:'Bank activity · '+t.merchant,undo);
+   calendar=calendarSnapshot();
+   if(undo)handled.delete(t.id);else handled.add(t.id);
+  }
   const items=calendar.days.filter(d=>Math.abs(age(d.date))<=21).flatMap(d=>d.items
    .filter(i=>i.canComplete&&!String(i.sourceId).startsWith('balance-'))
    .map(i=>({id:i.id,name:i.name,date:d.date,cents:Math.round(i.amount*100)})));
@@ -187,7 +248,8 @@ function register(app,{directory,calendarSnapshot,env=process.env,store=ledger.s
    if(old)Object.assign(old,value);else links.push(value);
    changed=true;
   }
-  if(input.transactionID){
+  if(input.action==='undo')record(bankRows.find(t=>t.id===input.transactionID),'');
+  if(input.transactionID&&!input.action){
    const t=recent.find(t=>t.id===input.transactionID);
    if(!t||calendar.revision!==input.calendarRevision||
      (input.itemID!==null&&input.itemID!==''&&!items.some(i=>i.id===input.itemID&&fits(t,i)&&!used.has(i.id))))
@@ -211,9 +273,14 @@ function register(app,{directory,calendarSnapshot,env=process.env,store=ledger.s
    const id=link(t)?.itemID,match=items.find(i=>i.id===id&&fits(t,i));
    const choices=items.filter(i=>fits(t,i)&&!used.has(i.id)).sort((a,b)=>
     Math.abs(age(a.date)-age(t.date))-Math.abs(age(b.date)-age(t.date)));
-   return {id:t.id,name:t.merchant,date:t.date,cents:-t.amountCents,match,skipped:id===null,choices};
+   return {id:t.id,name:t.merchant,platform:platformFor(t),date:t.date,cents:-t.amountCents,match,skipped:id===null,choices};
   });
-  return {rows,revision:data.revision,calendarRevision:calendar.revision};
+  const entry=t=>({id:t.id,name:t.merchant,date:t.date,cents:-t.amountCents});
+  const added=bankRows.filter(t=>!t.pending&&adjusted(t)).map(t=>({...entry(t),name:adjusted(t).name}));
+  const pending=bankRows.filter(t=>t.pending&&platformFor(t)).map(entry);
+  const baseline=added.length?calendarSnapshot(added.map(t=>'balance-intraday-bank-'+digest(t.id))):calendar;
+  const forecast=calendar.days.filter(d=>d.date>=view.today&&age(d.date)>-4).map(d=>({date:d.date,before:Math.round(baseline.days.find(b=>b.date===d.date).ending*100),ending:Math.round(d.ending*100)}));
+  return {rows,added,pending,forecast,revision:data.revision,calendarRevision:calendar.revision};
  });
  route('get','overview',req=>{
   const data=read(),view=present(data,req.query);
@@ -298,6 +365,7 @@ function register(app,{directory,calendarSnapshot,env=process.env,store=ledger.s
    const update = await collectSync(call, connection);
    const next = ledger.applySync(data, connection, update, accounts.accounts, now().toISOString());
    store.write(next);
+   try{importDeposits(data,next,connection);}catch{console.warn('Review new delivery deposits in Match transactions.');}
    return next;
   } catch (error) {
    const latest = read();
@@ -678,4 +746,4 @@ function register(app,{directory,calendarSnapshot,env=process.env,store=ledger.s
   t.userCategory=category||null;t.userKind=kind;save(data);return present(data,req.body);});
  route('post','disconnect',async req=>{requireConfig();const data=current(req.body),c=ownedConnection(data,req.body.connectionId);await call('/item/remove',{access_token:c.accessToken});delete c.accessToken;c.disconnected=true;c.status='disconnected';data.accounts=data.accounts.map(a=>a.connectionId===c.id?{...a,authorized:false}:a);data.sessions=data.sessions.filter(s=>s.connectionId!==c.id);save(data);return present(data);});
 }
-module.exports={comparePaidBills,register,configuration,client,collectSync,BankError};
+module.exports={adjustCalendar,comparePaidBills,register,configuration,client,collectSync,BankError};

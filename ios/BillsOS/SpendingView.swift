@@ -2143,24 +2143,26 @@ struct MorningBalanceFlag: View {
     @State private var queue: JSONValue = .null
     @State private var matchError: String?
 
-    @MainActor private func loadMatches(_ account: String, row: JSONValue? = nil, item: Any = NSNull()) async throws {
+    @MainActor private func loadMatches(_ account: String, row: JSONValue? = nil, item: Any = NSNull(), action: String? = nil) async throws {
         var body: [String:Any] = ["accountId":account]
         if let row {
             body["transactionID"] = row["id"].text
             body["itemID"] = item
+            if let action { body["action"] = action }
             body["revision"] = Int(queue["revision"].number)
             body["calendarRevision"] = Int(queue["calendarRevision"].number)
         }
         queue = try await store.json("api/bank/bill-matches",body:body)
+        if action != nil || row == nil { await store.refresh() }
         matchError = nil
     }
 
-    private func choose(_ row: JSONValue, item: Any = NSNull()) {
+    private func choose(_ row: JSONValue, item: Any = NSNull(), action: String? = nil) {
         guard !processing else { return }
         processing = true
         Task { @MainActor in
             defer { processing = false }
-            do { try await loadMatches(matchAccount,row:row,item:item) }
+            do { try await loadMatches(matchAccount,row:row,item:item,action:action) }
             catch { matchError = RequestFeedback.message(error) }
         }
     }
@@ -2189,9 +2191,69 @@ struct MorningBalanceFlag: View {
                         }.frame(minHeight:44)
                     }
                 }
+                Button(row["cents"].number < 0 ? "Add expense" : "Add income") { proposed = row }.frame(minHeight:44)
                 Button("Skip") { choose(row) }.frame(minHeight:44)
             }
         }.buttonStyle(.borderless)
+    }
+
+    @State private var impact = false
+    @State private var proposed: JSONValue?
+    private var forecastHeader: some View {
+        let added = queue["added"].list
+        let delivery = added.filter { $0["name"].text.hasPrefix("Delivery income ·") }.reduce(0) { $0 + Int($1["cents"].number) }
+        return VStack(alignment:.leading,spacing:10) {
+            Picker("View",selection:$impact) {
+                Text("Transactions").tag(false)
+                Text("Calendar impact").tag(true)
+            }.pickerStyle(.segmented)
+            if let today = queue["forecast"].list.first {
+                VStack(alignment:.leading,spacing:8) {
+                    Text("Projected ending balance · " + Dates.label(today["date"].text)).font(.subheadline)
+                    Text(money(Int(today["ending"].number))).font(.largeTitle.bold()).monospacedDigit()
+                    LabeledContent("Delivery income · 7 days",value:"+" + money(delivery))
+                    Divider()
+                    LabeledContent("Before adjustments",value:money(Int(today["before"].number)))
+                }.padding(16).foregroundStyle(.white).background(Color(red:0.02,green:0.32,blue:0.27),in:RoundedRectangle(cornerRadius:20))
+            }
+        }
+    }
+
+    @ViewBuilder private var adjustmentSections: some View {
+        let added = queue["added"].list
+        let pending = queue["pending"].list
+        if !added.isEmpty {
+            Section("Added to calendar · Last 7 days") {
+                ForEach(added.indices,id:\.self) { index in
+                    let row = added[index]
+                    VStack(alignment:.leading,spacing:4) {
+                        Text(row["name"].text).font(.headline)
+                        LabeledContent(Dates.label(row["date"].text),value:money(Int(row["cents"].number)))
+                        Button("Undo") { choose(row,action:"undo") }.buttonStyle(.borderless).frame(minHeight:44)
+                    }
+                }
+            }
+        }
+        if impact {
+            let days = queue["forecast"].list
+            Section("Upcoming ending balances") {
+                ForEach(days.indices,id:\.self) { index in
+                    let day = days[index]
+                    VStack(alignment:.leading) {
+                        LabeledContent(Dates.label(day["date"].text),value:money(Int(day["ending"].number)))
+                        Text("Previously " + money(Int(day["before"].number))).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        } else if !pending.isEmpty {
+            DisclosureGroup("Pending deposits (\(pending.count))") {
+                ForEach(pending.indices,id:\.self) { index in
+                    let row = pending[index]
+                    LabeledContent(row["name"].text,value:money(Int(row["cents"].number)))
+                }
+                Text("Waiting to post. No change to your forecast.").font(.footnote)
+            }
+        }
     }
 
     private var matchSheet: some View {
@@ -2200,13 +2262,17 @@ struct MorningBalanceFlag: View {
         let done = rows.filter { $0["match"] != .null || $0["skipped"].flag }
         return NavigationStack {
             List {
-                Section("Bills ••••6189 · Posted in the last 7 days") {
+                forecastHeader
+                if !impact {
+                Section("Needs review (\(open.count)) · Bills ••••6189") {
                     if open.isEmpty {
-                        Label(rows.isEmpty ? "No new transactions" : "All caught up",systemImage:"checkmark.circle")
+                        Label("All caught up",systemImage:"checkmark.circle")
                     }
                     ForEach(open.indices,id:\.self) { index in transactionRow(open[index]) }
                 }
-                if !done.isEmpty {
+                }
+                adjustmentSections
+                if !impact && !done.isEmpty {
                     DisclosureGroup("Matched and skipped (\(done.count))") {
                         ForEach(done.indices,id:\.self) { index in transactionRow(done[index]) }
                     }
@@ -2214,6 +2280,12 @@ struct MorningBalanceFlag: View {
             }
             .disabled(processing)
             .navigationTitle("Match transactions")
+            .confirmationDialog("Add a one-time calendar adjustment?",isPresented:Binding(get:{ proposed != nil },set:{ if !$0 { proposed = nil } }),presenting:proposed) { row in
+                Button("Add " + money(Int(row["cents"].number))) { choose(row,action:"add") }
+                Button("Cancel",role:.cancel) {}
+            } message: { row in
+                Text(row["name"].text + " · " + Dates.label(row["date"].text) + ". Only add this if it isn’t already in the forecast.")
+            }
             .toolbar {
                 ToolbarItem(placement:.confirmationAction) {
                     Button("Done") { matching = false }.disabled(processing)

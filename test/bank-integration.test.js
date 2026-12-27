@@ -1118,3 +1118,40 @@ test('skip, restore and unmatch persist across bank sync without silently relink
  assert.equal((await run('')).value.rows[0].skipped,false);
  assert.equal((await h.request('bill-matches',body)).value.rows[0].match,undefined);
 });
+
+test('posted delivery changes the forecast once, carries forward and can be undone',()=>{
+ const {adjustCalendar}=require('../bank-plaid'),{snapshot}=require('../mobile-api');
+ const data={income:[],bills:[],oneTimeEvents:[{id:'open',name:'Opening',date:'2026-06-01',type:'balance-opening-adjustment',amount:500,requestedBalance:500}]};
+ const t={id:'test',date:'2026-12-26',amountCents:-6842};
+ const ending=(data,date='2026-12-26')=>snapshot(data).days.find(d=>d.date===date).ending;
+ const next=adjustCalendar(data,{},t,'Delivery income · Shipt');
+ assert.equal(ending(next),ending(data)+68.42);
+ assert.equal(ending(next,'2026-12-27'),ending(data,'2026-12-27')+68.42);
+ assert.throws(()=>adjustCalendar(next,{},t,'duplicate'));
+ assert.throws(()=>adjustCalendar(data,{},{...t,pending:true},'pending'));
+ assert.equal(ending(adjustCalendar(next,{},t,'',true)),ending(data));
+ assert.equal(ending(adjustCalendar(data,{},{...t,amountCents:8499},'Expense')),ending(data)-84.99);
+});
+
+test('bills sync adds only new posted delivery, supports undo and manual expense without replay',async()=>{
+ const bills={...account,mask:'6189'},deposit=(id,extra={})=>tx(id,-42,{merchant_name:'Shipt',...extra});
+ const data=ledger.applySync(fixture(),connection,update([deposit('old',{merchant_name:'Paycheck'})]),[bills],'2026-12-04T10:00:00Z');
+ const {snapshot}=require('../mobile-api'),{adjustCalendar}=require('../bank-plaid');
+ let cal={bills:[],income:[],oneTimeEvents:[]};
+ const h=harness(p=>p==='/accounts/get'?{accounts:[bills],item:{item_id:'item'}}:{
+  added:[deposit('new'),deposit('hold',{pending:true}),deposit('refund',{name:'refund'}),tx('debit',12)],modified:[],removed:[],next_cursor:'next2',has_more:false,transactions_update_status:'HISTORICAL_UPDATE_COMPLETE'
+ },data,{calendarSnapshot:()=>snapshot(cal),writeAdjustment:(...args)=>{cal=adjustCalendar(cal,{},...args);}});
+ const run=async()=>h.request('sync-on-login',{role:'bills',manual:true});
+ assert.equal((await run()).code,200);
+ const body={accountId:data.accounts[0].id};
+ const review=async extra=>(await h.request('bill-matches',{...body,...extra})).value;
+ let q=await review();
+ assert.equal(q.added.length,1);
+ assert.equal(q.pending.length,1);
+ const change=(action,id)=>review({action,transactionID:id,revision:q.revision,calendarRevision:q.calendarRevision});
+ q=await change('undo',q.added[0].id);
+ assert.equal(q.added.length,0);
+ q=await change('add',q.rows.find(t=>t.cents===-1200).id);
+ assert.equal(q.added[0].cents,-1200);
+ assert.equal((await review()).added.length,1);
+});

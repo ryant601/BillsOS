@@ -391,7 +391,15 @@ household.register(app,access);
 pushAlerts.register(app);
 require('./mobile-widget').registerOwner(app,widgetDependencies);
 require('./bank-plaid').register(app,{directory:DATA_DIR,
-  calendarSnapshot:()=>require('./mobile-api').snapshot(readBillsData(),readCheckmarks().completed)
+  writeAdjustment:(t,name,undo)=>{
+    const next=require('./bank-plaid').adjustCalendar(readBillsData(),readCheckmarks().completed,t,name,undo);
+    writeReadonlySnapshot(writeBillsData(next));
+  },
+  calendarSnapshot:(omit=[])=>{
+    const data=readBillsData();
+    if(omit.length)data.oneTimeEvents=data.oneTimeEvents.filter(e=>!omit.includes(e.id));
+    return require('./mobile-api').snapshot(data,readCheckmarks().completed);
+  }
 });
 const collectRetirement=require('./retirement').register(app,{directory:path.join(DATA_DIR,'retirement')});
 function updateRetirement(){
