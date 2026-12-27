@@ -2,7 +2,7 @@
 const crypto=require('node:crypto');
 const ledger=require('./bank-ledger');
 const hosts={sandbox:'https://sandbox.plaid.com',development:'https://development.plaid.com',production:'https://production.plaid.com'};
-const allowed=new Set(['/link/token/create','/link/token/get','/item/public_token/exchange','/accounts/get','/accounts/balance/get','/transactions/sync','/transactions/refresh','/item/get','/item/remove']);
+const allowed=new Set(['/link/token/create','/link/token/get','/item/public_token/exchange','/accounts/get','/accounts/balance/get','/transactions/get','/transactions/sync','/transactions/refresh','/item/get','/item/remove']);
 class BankError extends Error{constructor(code,message){super(message);this.code=code;}}
 function configuration(env){const environment=env.PLAID_ENV||'sandbox',missing=[];if(!hosts[environment])missing.push('PLAID_ENV');for(const k of ['PLAID_CLIENT_ID','PLAID_SECRET'])if(!env[k])missing.push(k);try{ledger.keyFrom(env.BANK_DATA_ENCRYPTION_KEY);}catch(_){missing.push('BANK_DATA_ENCRYPTION_KEY');}return {environment,configured:!missing.length,missing};}
 function client(env,fetcher=fetch){return async function call(endpoint,input){if(!allowed.has(endpoint))throw Error('Unsupported bank operation.');const c=configuration(env);if(!c.configured)throw new BankError('SETUP_REQUIRED','Bank linking needs a one-time server setup.');let response,body;try{response=await fetcher(hosts[c.environment]+endpoint,{method:'POST',redirect:'error',signal:AbortSignal.timeout(endpoint==='/transactions/refresh'?15000:endpoint==='/accounts/balance/get'?21000:25000),headers:{'Content-Type':'application/json','Plaid-Version':'2020-09-14'},body:JSON.stringify({...input,client_id:env.PLAID_CLIENT_ID,secret:env.PLAID_SECRET})});body=await response.json();}catch(_){throw new BankError('CONNECTION_FAILED','The bank service could not be reached. Your saved activity is unchanged.');}if(!response.ok){const rawCode=String(body.error_code||''),code=/^[A-Z][A-Z0-9_]{0,79}$/.test(rawCode)?rawCode:'BANK_ERROR';
@@ -92,6 +92,59 @@ function adjustCalendar(data,legacy,t,name,undo=false){
  return next;
 }
 function register(app,{directory,calendarSnapshot,writeAdjustment,env=process.env,store=ledger.storage(directory,()=>env.BANK_DATA_ENCRYPTION_KEY),call=client(env),now=()=>new Date()}){
+ // One-shot verification only. Never merge the snapshot or persist its contents.
+ let auditAttempts=0,auditComplete=false,auditRunning=false;
+ async function compareSpending(data,connection){
+  if(auditComplete||auditRunning||auditAttempts>=2||now().getTime()>=Date.parse('2026-12-28T03:00:00Z'))return;
+  auditRunning=true;
+  try{
+   const view=present(data,{period:'cycle'});
+   const a=view.accounts.find(a=>a.id===view.selectedAccountId&&a.mask==='3829'&&a.authorized&&a.connectionId===connection.id);
+   if(!a?.providerId)return;
+   auditAttempts++;
+   const today=view.today,shift=n=>new Date(Date.parse(today)+n*86400000).toISOString().slice(0,10);
+   const start=shift(-13);
+   let end=shift(7);
+   const remote=new Map();
+   let total;
+   do{
+    const request={access_token:connection.accessToken,start_date:start,end_date:end,
+     options:{account_ids:[a.providerId],count:500,offset:remote.size}};
+    let page;
+    try{page=await call('/transactions/get',request);}
+    catch(e){
+     if(remote.size||!['INVALID_FIELD','INVALID_REQUEST','INVALID_DATE_RANGE'].includes(e.code))throw e;
+     end=today;
+     page=await call('/transactions/get',{...request,end_date:end});
+    }
+    total??=page.total_transactions;
+    if(!Number.isSafeInteger(total)||total<0||total>5000||page.total_transactions!==total||
+       !Array.isArray(page.transactions)||(!page.transactions.length&&remote.size<total))throw Error();
+    for(const t of page.transactions){
+     if(t.account_id!==a.providerId||!t.transaction_id||remote.has(t.transaction_id))throw Error();
+     remote.set(t.transaction_id,t);
+    }
+   }while(remote.size<total);
+   if(remote.size!==total)throw Error();
+   const local=new Map(data.transactions.filter(t=>t.accountId===a.id&&t.active!==false&&t.date>=start&&t.date<=end).map(t=>[t.providerId,t]));
+   const pending=[...remote.values()].filter(t=>t.pending);
+   const saved=[...local.values()].filter(t=>t.pending);
+   const visible=new Set(view.transactions.map(t=>t.id));
+   const counts={futureCovered:Number(end>today),full:total,ledger:local.size,
+    fullOnly:[...remote.keys()].filter(id=>!local.has(id)).length,
+    ledgerOnly:[...local.keys()].filter(id=>!remote.has(id)).length,
+    fullPending:pending.length,ledgerPending:saved.length,
+    pendingOnlyFull:pending.filter(t=>!local.get(t.transaction_id)?.pending).length,
+    pendingOnlyLedger:saved.filter(t=>!remote.get(t.providerId)?.pending).length,
+    pendingFuture:pending.filter(t=>t.date>today).length,
+    pendingSaturday:pending.filter(t=>t.date==='2026-12-26'||t.authorized_date==='2026-12-26').length,
+    pendingMonday:pending.filter(t=>t.date==='2026-12-28').length,
+    pendingOutsideResponse:pending.filter(t=>!visible.has(local.get(t.transaction_id)?.id)).length};
+   console.info('SpendCompare '+JSON.stringify(counts));
+   auditComplete=true;
+  }catch{console.info('SpendCompare {"failed":1}');}
+  finally{auditRunning=false;}
+ }
  let busy=false;
  const owner=req=>digest(String(req.billsosSession.username)),binding=req=>digest(String(req.headers?.cookie||''));
  const config=()=>configuration(env),read=()=>store.read();
@@ -445,6 +498,7 @@ function register(app,{directory,calendarSnapshot,writeAdjustment,env=process.en
    const next = ledger.applySync(data, connection, update, accounts.accounts, now().toISOString());
    store.write(next);
    traceActivity(next,null,update,connection);
+   if(manual)void compareSpending(next,connection);
    try{importDeposits(data,next,connection);}catch{console.warn('Review new delivery deposits in Match transactions.');}
    return next;
   } catch (error) {

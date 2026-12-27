@@ -1257,7 +1257,7 @@ test('temporary sync trace logs only numeric counts and expires',async t=>{
  const data=ledger.applySync(fixture(),connection,update([]),[checking],'2026-12-26T14:00:00Z');
  let clock=new Date('2026-12-27T02:40:00Z');
  const logs=[];
- t.mock.method(console,'info',message=>logs.push(message));
+ t.mock.method(console,'info',message=>{if(message.startsWith('SpendCounts'))logs.push(message);});
  const h=harness(p=>{
   if(p==='/accounts/get')return {accounts:[checking],item:{item_id:connection.itemId}};
   if(p==='/transactions/refresh')return {};
@@ -1268,4 +1268,26 @@ test('temporary sync trace logs only numeric counts and expires',async t=>{
  clock=new Date('2026-12-28T03:00:00Z');
  assert.equal((await h.request('sync',{connectionId:connection.id})).code,200);
  assert.equal(logs.length,1);
+});
+
+test('manual snapshot comparison counts missing future activity without modifying the ledger',async t=>{
+ const checking={...account,mask:'3829'};
+ const data=ledger.applySync(fixture(),connection,update([]),[checking],'2026-12-26T14:00:00Z');
+ const logs=[];
+ t.mock.method(console,'info',line=>{if(line.startsWith('SpendCompare'))logs.push(line);});
+ const first=tx('private',8,{pending:true,date:'2026-12-26'});
+ const h=harness((p,b)=>{
+  if(p==='/accounts/get')return {accounts:[checking],item:{item_id:connection.itemId}};
+  if(p==='/transactions/refresh')return {};
+  if(p==='/transactions/get'){
+   assert.deepEqual(b.options.account_ids,['checking']);
+   return {total_transactions:2,transactions:[b.options.offset?tx('secret',45,{date:'2026-12-28',pending:true}):first]};
+  }
+  return {added:[first],modified:[],removed:[],next_cursor:'untouched',has_more:false};
+ },data,{now:()=>new Date('2026-12-27T02:45:00Z')});
+ assert.equal((await h.request('sync',{connectionId:connection.id})).code,200);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(logs,['SpendCompare '+JSON.stringify({futureCovered:1,full:2,ledger:1,fullOnly:1,ledgerOnly:0,fullPending:2,ledgerPending:1,pendingOnlyFull:1,pendingOnlyLedger:0,pendingFuture:1,pendingSaturday:1,pendingMonday:1,pendingOutsideResponse:1})]);
+ assert.equal(h.read().connections[0].cursor,'untouched');
+ assert.equal(h.read().transactions.length,1);
 });
