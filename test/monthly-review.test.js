@@ -107,3 +107,37 @@ test('review offers only valid children and uses stable keys for renamed suggest
  data.transactions[0].userCategory='Fast Food';
  assert.equal(review().suggestionKey,'Fast Food');
 });
+
+test('Saturday shows Monday pending purchases in live activity and review only once',()=>{
+ const {data,add}=fixture();
+ data.accounts[0].mask='3829';
+ const saturday=new Date('2026-12-27T02:28:34Z');
+ const view=(query={period:'cycle'},date=saturday)=>ledger.present(data,{environment:'sandbox'},query,date);
+ add('2026-12-28',{pending:true,amountCents:410,userKind:'expense'});
+ add('2026-12-28',{pending:false,amountCents:999});
+ add('2026-12-28',{pending:true,amountCents:-500,userKind:'income'});
+ add('2026-12-28',{pending:true,amountCents:123,userKind:'transfer'});
+ const live=view();
+ assert.equal(live.today,'2026-12-26');
+ assert.equal(live.transactions.length,1);
+ assert.equal(live.transactions[0].date,'2026-12-28');
+ assert.equal(live.requiredReviews,1);
+ assert.equal(live.reviewItem.pending,true);
+ assert.equal(live.totals.pendingSpendingCents,410);
+ assert.equal(live.totals.postedSpendingCents,0);
+ assert.equal(view({period:'custom',start:live.start,end:live.end,filter:'pending'}).transactions.length,1);
+ assert.equal(view({period:'custom',start:'2026-12-01',end:'2026-12-25'}).transactions.length,0);
+ data.accounts[0].mask='6189';
+ assert.equal(view().transactions.length,0);
+ data.accounts[0].mask='3829';
+ data.transactions=data.transactions.slice(0,1);
+ const purchase=data.transactions[0];
+ purchase.userCategory='Fast Food';
+ purchase.spendingReview={merchant:purchase.merchant,category:purchase.userCategory,cents:410};
+ assert.equal(view().requiredReviews,0);
+ purchase.pending=false;
+ const monday=view(undefined,new Date('2026-12-28T18:00:00Z'));
+ assert.equal(monday.requiredReviews,0);
+ assert.equal(monday.totals.postedSpendingCents,410);
+ assert.equal(monday.totals.pendingSpendingCents,0);
+});

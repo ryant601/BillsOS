@@ -396,7 +396,11 @@ function present(data,{environment,configured,missing=[]},query={},now=new Date(
   }
   t.canSetRule=purchase(t);
  }
- const rows=all.filter(t=>t.date>=start&&t.date<=end),sum=predicate=>rows.filter(predicate).reduce((n,t)=>n+Math.abs(t.amountCents),0),expenses=rows.filter(t=>t.kind==='expense'&&t.amountCents>0&&!t.pending),categories=new Map(),incomeCategories=new Map(),merchants=new Map(),daily=new Map();
+ // A pending purchase may carry the next banking day's date. Show the
+ // authorization in live activity without changing its date or posting it.
+ const pendingAhead=t=>account?.mask!=='6189'&&t.pending===true&&t.date>today&&
+  t.kind==='expense'&&t.amountCents>0;
+ const rows=all.filter(t=>t.date>=start&&(t.date<=end||(end===today&&pendingAhead(t)))),sum=predicate=>rows.filter(predicate).reduce((n,t)=>n+Math.abs(t.amountCents),0),expenses=rows.filter(t=>t.kind==='expense'&&t.amountCents>0&&!t.pending),categories=new Map(),incomeCategories=new Map(),merchants=new Map(),daily=new Map();
  for(const t of expenses){categories.set(t.category,(categories.get(t.category)||0)+t.amountCents);const m=merchants.get(t.merchant)||{amountCents:0,count:0};m.amountCents+=t.amountCents;m.count++;merchants.set(t.merchant,m);daily.set(t.date,(daily.get(t.date)||0)+t.amountCents);}
  for(const t of rows.filter(t=>t.kind==='income'&&!t.pending))incomeCategories.set(t.category,(incomeCategories.get(t.category)||0)+Math.abs(t.amountCents));
  const group=m=>[...m].map(([name,amountCents])=>({name,amountCents})).sort((a,b)=>b.amountCents-a.amountCents);
@@ -414,7 +418,7 @@ function present(data,{environment,configured,missing=[]},query={},now=new Date(
  const children=new Set(categoryTree.filter(i=>i.parent).map(i=>categoryKey(i.key)));
  const outstanding=all.filter(t=>{
   const stamp=t.spendingReview;
-  const inScope=t.date<=today&&(t.date>=liveStart||t.date>=reviewStart||!!stamp);
+  const inScope=pendingAhead(t)||t.date<=today&&(t.date>=liveStart||t.date>=reviewStart||!!stamp);
   const confirmed=stamp&&stamp.category===t.userCategory&&
    stamp.merchant===t.merchant&&children.has(categoryKey(t.userCategory));
   t.needsReview=inScope&&!confirmed;
