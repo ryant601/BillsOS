@@ -310,8 +310,39 @@ function register(app,{directory,calendarSnapshot,writeAdjustment,env=process.en
   const forecast=calendar.days.filter(d=>d.date>=view.today&&age(d.date)>-4).map(d=>({date:d.date,before:Math.round(baseline.days.find(b=>b.date===d.date).ending*100),ending:Math.round(d.ending*100)}));
   return {rows,added,pending,forecast,revision:data.revision,calendarRevision:calendar.revision};
  });
+ // Temporary, count-only investigation. Never log provider objects, query parameters or errors.
+ function traceActivity(data,overview,delta,connection){
+  try{
+   if(now().getTime()>=Date.parse('2026-12-28T03:00:00Z'))return;
+   const view=overview||present(data,{period:'cycle'});
+   const selected=view.accounts.find(a=>a.id===view.selectedAccountId);
+   if(!selected||selected.mask==='6189')return;
+   const pending=data.transactions.filter(t=>t.pending&&t.active!==false&&t.accountId===selected.id);
+   const visible=view.transactions.filter(t=>t.pending);
+   const counts={
+    selectedSpending:Number(selected.mask==='3829'),
+    activePending:pending.length,
+    futurePending:pending.filter(t=>t.date>view.today).length,
+    futureExpenses:pending.filter(t=>t.date>view.today&&t.amountCents>0&&ledger.transactionKind(t)==='expense').length,
+    excludedPending:pending.length-view.insights.pendingCount,
+    returnedPending:visible.length,
+    latestFivePending:view.transactions.slice(0,5).filter(t=>t.pending).length,
+    pendingFlagged:visible.filter(t=>t.needsReview).length,
+    reviewQueue:view.requiredReviews
+   };
+   if(delta){
+    const changes=[...delta.added,...delta.modified].filter(t=>t.pending===true);
+    counts.spendingConnection=Number(selected.connectionId===connection.id);
+    counts.pendingChanges=changes.length;
+    counts.pendingForSelected=changes.filter(t=>ledger.accountKey(connection.environment,t.account_id)===selected.id).length;
+    counts.removedChanges=delta.removed.length;
+   }
+   console.info('SpendCounts '+(delta?'sync ':'cycle ')+JSON.stringify(counts));
+  }catch{ /* Diagnostics must never affect sync or expose exception details. */ }
+ }
  route('get','overview',req=>{
   const data=read(),view=present(data,req.query);
+  if(req.query?.period==='cycle'&&!req.query.search&&!req.query.merchant&&!req.query.category&&(!req.query.filter||req.query.filter==='all'))traceActivity(data,view);
   if(calendarSnapshot && req.query?.checkPaid==='1'){
    const matches=view.accounts.filter(a=>a.authorized&&a.mask==='6189');
    if(matches.length===1 && matches[0].id===view.selectedAccountId){
@@ -413,6 +444,7 @@ function register(app,{directory,calendarSnapshot,writeAdjustment,env=process.en
    const update = await collectSync(call, connection);
    const next = ledger.applySync(data, connection, update, accounts.accounts, now().toISOString());
    store.write(next);
+   traceActivity(next,null,update,connection);
    try{importDeposits(data,next,connection);}catch{console.warn('Review new delivery deposits in Match transactions.');}
    return next;
   } catch (error) {

@@ -1251,3 +1251,21 @@ test('refresh denial still syncs cached changes and preserves the active connect
  assert.equal(after.connections[0].refreshUnavailable,true);
  assert.equal(after.transactions.length,2);
 });
+
+test('temporary sync trace logs only numeric counts and expires',async t=>{
+ const checking={...account,mask:'3829'};
+ const data=ledger.applySync(fixture(),connection,update([]),[checking],'2026-12-26T14:00:00Z');
+ let clock=new Date('2026-12-27T02:40:00Z');
+ const logs=[];
+ t.mock.method(console,'info',message=>logs.push(message));
+ const h=harness(p=>{
+  if(p==='/accounts/get')return {accounts:[checking],item:{item_id:connection.itemId}};
+  if(p==='/transactions/refresh')return {};
+  return {added:[tx('private-id',123.45,{merchant_name:'private-merchant',pending:true,date:'2026-12-28'})],modified:[],removed:[],next_cursor:'private-cursor',has_more:false};
+ },data,{now:()=>clock});
+ assert.equal((await h.request('sync',{connectionId:connection.id})).code,200);
+ assert.deepEqual(logs,['SpendCounts sync '+JSON.stringify({selectedSpending:1,activePending:1,futurePending:1,futureExpenses:1,excludedPending:0,returnedPending:1,latestFivePending:1,pendingFlagged:1,reviewQueue:1,spendingConnection:1,pendingChanges:1,pendingForSelected:1,removedChanges:0})]);
+ clock=new Date('2026-12-28T03:00:00Z');
+ assert.equal((await h.request('sync',{connectionId:connection.id})).code,200);
+ assert.equal(logs.length,1);
+});
