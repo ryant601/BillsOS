@@ -29,7 +29,7 @@ function provider(env) {
       const req = client.request({':method':'POST',':path':'/3/device/'+device.token,
         authorization:'bearer '+jwt,'apns-topic':topics[device.platform],
         'apns-push-type':'alert','apns-expiration':String(now+300),
-        'apns-collapse-id':event?.kind==='paid'?crypto.randomUUID():event?.kind||(test?'test':'calendar')});
+        'apns-collapse-id':['paid','deposit'].includes(event?.kind)?crypto.randomUUID():event?.kind||(test?'test':'calendar')});
       req.on('error',fail);
       req.on('response', headers => { resolve(headers[':status']); client.close(); });
       req.resume();
@@ -160,6 +160,14 @@ function create(directory, env=process.env, transport, active=()=>false) {
       } catch { return res.status(503).json({error:'Could not update this device. Try again.'}); }
     });
   }
-  return {register,logout,changed,start,tick};
+  function deposit({cents,source,mask,date}) {
+    const amount=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(cents/100);
+    const account=/^\d{4}$/.test(mask) ? 'Checking •'+mask : 'Checking';
+    const payer=source.replace(/\d{5,}/g,'…').replace(/\s+/g,' ').trim().slice(0,60);
+    const alert={title:'Direct deposit posted',body:[amount,payer,account].filter(Boolean).join(' · ')};
+    for (const d of devices) if (d.expires>Date.now())
+      void deliver(d,false,{kind:'deposit',alert,date,destination:'calendar'});
+  }
+  return {register,logout,changed,start,tick,deposit};
 }
 module.exports = {create,provider};

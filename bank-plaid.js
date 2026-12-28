@@ -91,7 +91,7 @@ function adjustCalendar(data,legacy,t,name,undo=false){
   throw new BankError('STALE','Check the calendar adjustment.');
  return next;
 }
-function register(app,{directory,calendarSnapshot,writeAdjustment,env=process.env,store=ledger.storage(directory,()=>env.BANK_DATA_ENCRYPTION_KEY),call=client(env),now=()=>new Date()}){
+function register(app,{directory,calendarSnapshot,writeAdjustment,onDeposit,env=process.env,store=ledger.storage(directory,()=>env.BANK_DATA_ENCRYPTION_KEY),call=client(env),now=()=>new Date()}){
  // One-shot verification only. Never merge the snapshot or persist its contents.
  let auditAttempts=0,auditComplete=false,auditRunning=false;
  async function compareSpending(data,connection){
@@ -235,6 +235,23 @@ function register(app,{directory,calendarSnapshot,writeAdjustment,env=process.en
   if(/^delivery income$/i.test(t.userCategory||''))return t.deliveryPlatform||t.merchant;
   if(t.userCategory&&!/^(income|uncategorized)$/i.test(t.userCategory))return '';
   return memo.match(/\b(walmart spark|spark driver|roadie|shipt|instacart|uber eats|doordash|grubhub|amazon flex)\b/i)?.[0]||'';
+ }
+ function notifyDeposits(previous,next,connection){
+  if(!onDeposit||!connection.cursor||['INITIAL_UPDATE_COMPLETE','NOT_READY'].includes(connection.updateStatus))return;
+  const posted=new Set(previous.transactions.filter(t=>!t.pending).map(t=>t.id));
+  const today=Date.parse(now().toLocaleDateString('en-CA',{timeZone:'America/New_York'}));
+  for(const t of next.transactions){
+   if(t.connectionId!==connection.id||!t.active||t.pending||t.amountCents>=0||posted.has(t.id))continue;
+   const age=today-Date.parse(t.date);
+   if(age<0||age>=7*86400000)continue;
+   const account=next.accounts.find(a=>a.authorized&&a.id===t.accountId&&a.connectionId===connection.id);
+   if(!account||platformFor(t)||t.deliveryPlatform||t.userKind==='transfer'||t.providerDetail==='TRANSFER_IN_ACCOUNT_TRANSFER')continue;
+   const memo=(t.merchant+' '+t.description).replace(/[_*.-]+/g,' ');
+   if(/\b(refund|reversal|return|chargeback|zelle|internal transfer|transfer from|cash back)\b/i.test(memo))continue;
+   if(!/^INCOME_(WAGES|RETIREMENT_PENSION|UNEMPLOYMENT)$/.test(t.providerDetail)&&
+      !/\b(pay\s*roll|paycheck|salary|wages|dir(?:ect)?\s*dep(?:osit)?)\b/i.test(memo))continue;
+   onDeposit({cents:-t.amountCents,source:t.merchant,mask:account.mask,date:t.date});
+  }
  }
  function importDeposits(previous,next,connection){
   if(!writeAdjustment||!connection.cursor)return;
@@ -497,6 +514,7 @@ function register(app,{directory,calendarSnapshot,writeAdjustment,env=process.en
    const update = await collectSync(call, connection);
    const next = ledger.applySync(data, connection, update, accounts.accounts, now().toISOString());
    store.write(next);
+   try{notifyDeposits(data,next,connection);}catch{console.warn('Direct deposit notification unavailable.');}
    traceActivity(next,null,update,connection);
    if(manual)void compareSpending(next,connection);
    try{importDeposits(data,next,connection);}catch{console.warn('Review new delivery deposits in Match transactions.');}

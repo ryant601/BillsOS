@@ -1291,3 +1291,15 @@ test('manual snapshot comparison counts missing future activity without modifyin
  assert.equal(h.read().connections[0].cursor,'untouched');
  assert.equal(h.read().transactions.length,1);
 });
+
+test('only newly posted direct deposits trigger alerts after sync',async()=>{
+ const sent=[],pay=id=>tx(id,-1234.56,{name:'ACME DIR DEP',merchant_name:'Acme'});
+ const initial=ledger.applySync(fixture(),connection,update([pay('prior'),{...pay('pending'),pending:true}]),[account],'2026-12-01T15:00:00Z');
+ const h=harness((p,b)=>p==='/transactions/sync'?{
+  added:[pay('prior'),{...pay('posted'),pending_transaction_id:'pending'},{...pay('wait'),pending:true},
+   {...pay('old'),date:'2026-10-01'},tx('refund',-20),{...pay('transfer'),name:'Internal transfer'}],
+  modified:[],removed:[{transaction_id:'pending'}],next_cursor:'done',has_more:false,transactions_update_status:'HISTORICAL_UPDATE_COMPLETE'
+ }:link(p,b),initial,{onDeposit:event=>sent.push(event)});
+ assert.equal((await h.request('sync',{connectionId:connection.id})).code,200);
+ assert.deepEqual(sent,[{cents:123456,source:'Acme',mask:'0000',date:'2026-12-04'}]);
+});

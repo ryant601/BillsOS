@@ -74,3 +74,14 @@ test('APNs production request signs correctly and keeps plan data out of payload
     assert.ok(crypto.verify('sha256',Buffer.from(header+'.'+claims),{key:publicKey,dsaEncoding:'ieee-p1363'},Buffer.from(signature,'base64url')));
   }
 });
+
+test('posted deposit includes source, exact amount and masked checking account',async t=>{
+  const {dir}=setup(t),sent=[];
+  const service=create(dir,{APNS_PRIVATE_KEY:'fixture'},async(d,test,event)=>{sent.push(event);return 200;});
+  let handle;
+  service.register({use(){},post(path,fn){handle=fn;}});
+  await handle({headers:{cookie:'billsos_session=test'},billsosSession:{role:'owner',expiresAt:Date.now()+60000},
+    body:{action:'enable',platform:'ios',token:'a'.repeat(64)}},{setHeader(){},json(){}});
+  service.deposit({source:'Acme',cents:123456,mask:'1234',date:'2026-12-04'});
+  assert.deepEqual(sent[0].alert,{title:'Direct deposit posted',body:'$1,234.56 · Acme · Checking •1234'});
+});
