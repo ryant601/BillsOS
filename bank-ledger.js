@@ -83,6 +83,17 @@ function isWholeDollarFuel(t){
  return t.amountCents>0&&t.amountCents%100===0&&transactionKind(t)==='expense'&&(/\b(?:quick\s*che(?:c?k)|wawa|7[\s-]*eleven|seven[\s-]*eleven)\b|^7\s*\/\s*11\b/i).test(String(t.merchant||''));
 }
 // Learn only from explicit, posted purchase labels. Never train on our own output.
+// Compare labels only within a saved transaction or its bank-linked replacement.
+// Never use this key to infer that separate purchases are the same transaction.
+function sameReviewMerchant(saved,current){
+ if(saved===current)return true;
+ const clean=name=>categoryKey(name).normalize('NFKC')
+  .replace(/^(?:(?:pending|pos purchase|debit card purchase|checkcard)[\s:*-]+)+/u,'')
+  .replace(/\s*#\s*\d+\s*$/u,'')
+  .replace(/[^\p{L}\p{N}]/gu,'');
+ const key=clean(saved);
+ return !!key&&key===clean(current);
+}
 function merchantKey(t){
  const key=categoryKey(t.merchant);
  return /^(transaction|purchase|unknown|debit card purchase|pos purchase|debit card|payment|other|n\/a)$/.test(key)?'':key;
@@ -420,7 +431,7 @@ function present(data,{environment,configured,missing=[]},query={},now=new Date(
   const stamp=t.spendingReview;
   const inScope=pendingAhead(t)||t.date<=today&&(t.date>=liveStart||t.date>=reviewStart||!!stamp);
   const confirmed=stamp&&stamp.category===t.userCategory&&
-   stamp.merchant===t.merchant&&children.has(categoryKey(t.userCategory));
+   sameReviewMerchant(stamp.merchant,t.merchant)&&children.has(categoryKey(t.userCategory));
   t.needsReview=inScope&&!confirmed;
   return t.needsReview;
  });

@@ -83,6 +83,11 @@ test('pending review follows the posted ID even when the amount changes',()=>{
  const final=tipped.transactions.find(t=>t.providerId===posted.transaction_id);
  assert.equal(final.amountCents,1200);
  assert.equal(final.userCategory,'Fast Food');
+ const formatted=sync(pending,{...posted,name:'POS PURCHASE CAFE #1234',amount:12});
+ assert.equal(count(formatted),0);
+ assert.equal(count(sync(formatted,{...posted,name:'CAFE.'})),0);
+ assert.equal(count(sync(pending,{...row,name:'Pending - CAFE'})),0);
+ assert.equal(count(sync(pending,{...posted,name:'Cafe Bakery'})),1);
  assert.equal(count(sync(pending,{...posted,name:'Other merchant'})),1);
  assert.equal(count(sync(pending,{...posted,pending_transaction_id:null})),1);
 });
