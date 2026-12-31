@@ -147,36 +147,14 @@ struct LoginView: View {
 #if os(iOS)
 struct WorkspaceView: View {
     @ObservedObject private var route = NotificationRoute.shared
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    // The floating tab bar sizes items from their titles. Match opposite pairs
-    // so the two sides of Spending have the same intrinsic width.
-    private func tabTitle(_ title: String, matching opposite: String) -> String {
-        guard #available(iOS 26.0, *), UIDevice.current.userInterfaceIdiom == .phone,
-              !typeSize.isAccessibilitySize else { return title }
-        let font = UIFont.systemFont(ofSize: 10, weight: .medium)
-        func width(_ text: String) -> CGFloat {
-            (text as NSString).size(withAttributes: [.font: font]).width
-        }
-        let inset = (width(opposite) - width(title)) / 2
-        guard inset > 0 else { return title }
-        // Use symmetric typographic spaces, keeping the visible title centered.
-        let space = "\u{00A0}"
-        let count = Int(inset / max(1, width(space)))
-        let remainder = inset - CGFloat(count) * width(space)
-        let fine = Int((remainder / max(0.5, width("\u{200A}"))).rounded())
-        let outer = String(repeating: space, count: count)
-        let inner = String(repeating: "\u{200A}", count: fine)
-        return outer + inner + title + inner + outer
-    }
 
     var body: some View {
         TabView(selection:$route.tab) {
-            TodayHome().tabItem { Label(tabTitle("Today", matching:"Hub"),systemImage:"sun.max.fill").accessibilityLabel("Today") }.tag(AppTab.thisWeek)
-            PaymentCalendarView().tabItem { Label("Bills Calendar",systemImage:"calendar") }.tag(AppTab.calendar)
+            TodayHome().tabItem { Label("Today",systemImage:"sun.max.fill").accessibilityLabel("Today") }.tag(AppTab.thisWeek)
+            PaymentCalendarView().tabItem { Label("Bills",systemImage:"calendar").accessibilityLabel("Bills Calendar") }.tag(AppTab.calendar)
             NavigationStack { SpendingView() }.tabItem { Label("Spending",systemImage:"cart.fill") }.tag(AppTab.spending)
-            NavigationStack { ForecastReportsView() }.tabItem { Label(tabTitle("Reports", matching: "Bills Calendar"), systemImage: "chart.bar.xaxis").accessibilityLabel("Reports") }.tag(AppTab.reports)
-            NavigationStack { ControlCenterView() }.tabItem { Label(tabTitle("Hub", matching: "Today"), systemImage: "square.grid.2x2.fill").accessibilityLabel("Hub") }.tag(AppTab.manage)
+            NavigationStack { ForecastReportsView() }.tabItem { Label("Reports", systemImage: "chart.bar.xaxis").accessibilityLabel("Reports") }.tag(AppTab.reports)
+            NavigationStack { ControlCenterView() }.tabItem { Label("Hub", systemImage: "square.grid.2x2.fill").accessibilityLabel("Hub") }.tag(AppTab.manage)
         }
     }
 }
