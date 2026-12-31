@@ -349,8 +349,8 @@ function register(app,{directory,calendarSnapshot,writeMatchedAmount,writeAdjust
    seen.add(i.id);
   }
   const editable=(t,i)=>writeMatchedAmount&&available.has(i.id)&&!used.has(i.id)&&
-   Number.isSafeInteger(t.amountCents)&&t.amountCents>0&&t.amountCents<=100000000&&
-   i.cents<0&&i.cents!==-t.amountCents&&Math.abs(age(i.date)-age(t.date))<=7;
+   Number.isSafeInteger(t.amountCents)&&t.amountCents!==0&&Math.abs(t.amountCents)<=100000000&&
+   Math.sign(i.cents)===Math.sign(-t.amountCents)&&i.cents!==-t.amountCents&&Math.abs(age(i.date)-age(t.date))<=7;
   const spending=view.accounts.filter(a=>a.authorized&&a.mask==='3829');
   const paid=comparePaidBills(calendar,data.transactions,account,view.today,spending.length===1?spending[0]:null);
   const strong=paid.rows.filter(r=>r.status==='posted');

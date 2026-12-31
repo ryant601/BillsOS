@@ -1332,3 +1332,33 @@ for(const actual of [14.23,6.75])test('confirmed bill match updates just one occ
  assert.deepEqual(others(after),others(before));
  assert.notEqual((await run(body)).code,200);
 });
+
+for(const actual of [4260,3500.75])test('early posted deposit updates only the selected paycheck to '+actual,async()=>{
+ const data=ledger.applySync(fixture(),connection,update([tx('pay',-actual),tx('hold',-100,{pending:true})]),[{...account,mask:'6189'}],'2026-12-04T15:00:00Z');
+ data.accounts[0].authorized=true;
+ const {snapshot}=require('../mobile-api'),{updateMatchedAmount}=require('../bank-plaid');
+ let cal={bills:[],income:[{id:'pay',name:'Payroll',schedule:'biweekly',startDate:'2026-12-06',amount:3761}],
+  oneTimeEvents:[{id:'expense',date:'2026-12-04',name:'Card',amount:-90,type:'expense'}]};
+ const h=harness(link,data,{calendarSnapshot:()=>snapshot(cal),writeMatchedAmount:(...args)=>{cal=updateMatchedAmount(cal,{},...args);}});
+ const run=extra=>h.request('bill-matches',{accountId:data.accounts[0].id,...extra});
+ const before=snapshot(cal),{rows,revision,calendarRevision}=(await run()).value;
+ assert.equal(rows.length,1);
+ const [row]=rows;
+ assert.equal(row.match,undefined);
+ assert.deepEqual(row.alternatives.map(i=>i.date),['2026-12-06']);
+ const [item]=row.alternatives;
+ const body={action:'resize',transactionID:row.id,itemID:item.id,revision,calendarRevision,actualCents:row.cents,plannedCents:item.cents};
+ const day=(s,date)=>s.days.find(d=>d.date===date);
+ const expense=day(before,'2026-12-04').items[0];
+ assert.notEqual((await run({...body,itemID:expense.id,plannedCents:-9000})).code,200);
+ const result=await run(body);
+ assert.equal(result.code,200);
+ assert.equal(result.value.rows[0].match.cents,actual*100);
+ assert.equal((await run()).value.rows[0].match.id,item.id);
+ const after=snapshot(cal);
+ assert.deepEqual(day(after,'2026-12-04'),day(before,'2026-12-04'));
+ assert.equal(day(after,'2026-12-06').items[0].amount,actual);
+ assert.equal(day(after,'2026-12-20').items[0].amount,3761);
+ assert.equal(day(after,'2026-12-20').ending-day(before,'2026-12-20').ending,actual-3761);
+ assert.equal(cal.income[0].amount,3761);
+});
