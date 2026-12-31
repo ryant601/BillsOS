@@ -15,8 +15,8 @@ function normalizeTransaction(row,connection){
  const amountCents=money(row.amount),id=accountKey(connection.environment,row.account_id)+':'+row.transaction_id;
  return {id,providerId:row.transaction_id,accountId:accountKey(connection.environment,row.account_id),connectionId:connection.id,date:row.date,amountCents,merchant:String(row.merchant_name||row.name||'Transaction').slice(0,250),description:String(row.name||'').slice(0,500),pending:row.pending===true,pendingProviderId:row.pending_transaction_id||null,providerCategory:row.personal_finance_category?.primary||'UNCATEGORIZED',providerDetail:row.personal_finance_category?.detailed||'',active:true};
 }
-function applySync(data,connection,update,accounts,now){
- const known=new Set(accounts.filter(a=>a.type==='depository'&&a.subtype==='checking'&&a.balances?.iso_currency_code==='USD').map(a=>a.account_id));
+function applySync(data,connection,update,accounts,now,subtype='checking'){
+ const known=new Set(accounts.filter(a=>a.type==='depository'&&a.subtype===subtype&&a.balances?.iso_currency_code==='USD').map(a=>a.account_id));
  // Carry pending classifications only on first import. Later corrections
  // must retain edits made against the posted transaction itself.
  const existing=new Map(data.transactions.filter(t=>t.connectionId===connection.id).map(t=>[t.id,t]));

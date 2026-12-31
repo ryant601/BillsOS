@@ -256,6 +256,25 @@ private struct DeliveryIncomeCard: View {
         return (platforms + ["Unassigned"]).filter { amounts[$0].number > 0 }
             .sorted { amounts[$0].number > amounts[$1].number }
     }
+    private var accountBreakdown: some View {
+        let sources = data["sources"].list.filter { !$0["name"].text.isEmpty && $0["status"].text != "unavailable" }
+        return Group {
+            if !sources.isEmpty {
+                Text("By account").font(.headline)
+                ForEach(sources.indices,id:\.self) { index in
+                    let source = sources[index]
+                    let mask = source["mask"].text
+                    if source["status"].text == "ambiguous" {
+                        Text("Multiple connections for ••••\(mask). Excluded from totals.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        MetricLine(label:source["name"].text + " ••••" + mask,
+                                   value:summary["byAccount"][mask].number / 100)
+                    }
+                }
+            }
+        }
+    }
     private func needsReview(_ row: JSONValue) -> Bool {
         row["state"].text == "review" || (row["state"].text == "confirmed" && row["platform"].text.isEmpty)
     }
@@ -283,6 +302,7 @@ private struct DeliveryIncomeCard: View {
                         .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
                 }
                 if period == "month" { monthlyGoal }
+                if !breakdown.isEmpty { accountBreakdown }
                 if !breakdown.isEmpty { Text("By platform").font(.headline) }
                 ForEach(breakdown,id:\.self) { name in
                     let cents = summary["byPlatform"][name].number
@@ -306,7 +326,7 @@ private struct DeliveryIncomeCard: View {
                     let source = data["sources"].list[index]
                     let status = source["status"].text.replacingOccurrences(of:"_",with:" ")
                     let stamp = Dates.timestamp(source["syncedAt"].text)?.formatted(date:.abbreviated,time:.shortened) ?? "No sync yet"
-                    Text("••••\(source["mask"].text) · \(status) · \(stamp)").font(.caption).foregroundStyle(.secondary)
+                    Text("\(source["name"].text) ••••\(source["mask"].text) · \(status) · \(stamp)").font(.caption).foregroundStyle(.secondary)
                 }
             } else if error == nil { ProgressView("Loading deposits…") }
             if let error {
@@ -468,7 +488,7 @@ private struct DeliveryIncomeCard: View {
     private var matches: [JSONValue] {
         let filtered = selected.filter { row in
             let matchesFilter = filter == "review" ? needsReview(row) : row["state"].text == filter
-            let terms = ["merchant","description","mask","platform","hint","date"].map { row[$0].text }.joined(separator:" ")
+            let terms = ["merchant","description","mask","accountName","platform","hint","date"].map { row[$0].text }.joined(separator:" ")
             return matchesFilter && (search.isEmpty || terms.localizedCaseInsensitiveContains(search))
         }
         guard filter == "review" else { return filtered }
@@ -516,7 +536,7 @@ private struct DeliveryIncomeCard: View {
                 Text(row["description"].text).font(.caption).foregroundStyle(.secondary)
             }
             let pending = row["pending"].flag
-            Label((pending ? "Pending" : "Posted") + " · " + row["date"].text + " · ••••" + row["mask"].text,
+            Label((pending ? "Pending" : "Posted") + " · " + row["date"].text + " · " + row["accountName"].text + " ••••" + row["mask"].text,
                   systemImage: pending ? "clock" : "checkmark.circle")
                 .font(.caption).foregroundStyle(pending ? theme.accent : Color.secondary)
             if state == "excluded" {

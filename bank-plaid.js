@@ -245,15 +245,52 @@ function register(app,{directory,calendarSnapshot,writeMatchedAmount,writeAdjust
   if(t.userCategory&&!/^(income|uncategorized)$/i.test(t.userCategory))return '';
   return memo.match(/\b(walmart spark|spark driver|roadie|shipt|instacart|uber eats|doordash|grubhub|amazon flex)\b/i)?.[0]||'';
  }
+ // Reuse the Item cursor and pending replacement logic, keeping savings
+ // outside all spending, merchant learning and calendar projections.
+ function applyBankSync(data,c,update,accounts,stamp){
+  const next=ledger.applySync(data,c,update,accounts,stamp);
+  if(!/^TD\b/i.test(c.institution))return next;
+  const previous=data.deliverySavings||{accounts:[],transactions:[]};
+  const saved=ledger.applySync({...ledger.empty(),...previous,connections:[c]},c,update,accounts,stamp,'savings');
+  next.deliverySavings={accounts:saved.accounts,transactions:saved.transactions.filter(t=>t.amountCents<0)};
+  return next;
+ }
+ function savingsSources(data){
+  return (data.deliverySavings?.accounts||[]).filter(a=>a.authorized && /^\d{4}$/.test(a.mask) &&
+   data.connections.some(c=>c.id===a.connectionId && !c.disconnected && c.environment===config().environment));
+ }
+ function automaticPlatform(t){
+  if(t.deliveryIgnored||t.deliveryReview||t.userCategory||t.userKind==='transfer'||t.amountCents>=0)return null;
+  if(t.date<(env.DELIVERY_REVIEW_START??'2026-12-05'))return null;
+  if(/INTEREST|DIVIDEND|ACCOUNT_TRANSFER/.test(t.providerDetail||''))return null;
+  const memo=(t.merchant+' '+t.description).replace(/[_*.-]+/g,' ');
+  if(skipDeliveryReview(t,memo,true)||/\b(?:refund|return|reversal|transfer from|zelle|venmo|cash app)\b/i.test(memo))return null;
+  if(/\b(?:walmart spark|spark driver|spark delivery)\b/i.test(memo))return 'Spark';
+  if(/\buber eats\b/i.test(memo))return 'Uber';
+  return platforms.slice(1,-1).find(name=>name!=='Spark' && new RegExp('\\b'+name+'\\b','i').test(memo))||null;
+ }
  function notifyDeposits(previous,next,connection){
   if(!onDeposit||!connection.cursor||['INITIAL_UPDATE_COMPLETE','NOT_READY'].includes(connection.updateStatus))return;
-  const posted=new Set(previous.transactions.filter(t=>!t.pending).map(t=>t.id));
+  const savings=savingsSources(next);
+  const posted=new Set(previous.transactions.concat(previous.deliverySavings?.transactions||[]).filter(t=>!t.pending).map(t=>t.id));
   const today=Date.parse(now().toLocaleDateString('en-CA',{timeZone:'America/New_York'}));
-  for(const t of next.transactions){
+  for(const t of next.transactions.concat(next.deliverySavings?.transactions||[])){
    if(t.connectionId!==connection.id||!t.active||t.pending||t.amountCents>=0||posted.has(t.id))continue;
    const age=today-Date.parse(t.date);
    if(age<0||age>=7*86400000)continue;
    const account=next.accounts.find(a=>a.authorized&&a.id===t.accountId&&a.connectionId===connection.id);
+   const targets=savings.filter(a=>a.id===t.accountId && a.connectionId===connection.id);
+   const target=account||targets[0];
+   if(!target)continue;
+   const platform=automaticPlatform(t)||(t.userCategory==='Delivery income' && t.deliveryPlatform);
+   if(platform){
+    const rows=account?present(next).accounts:savings;
+    if(!account && ['3829','6189'].includes(target.mask))continue;
+    if(rows.filter(a=>a.authorized&&a.mask===target.mask).length===1 &&
+       (!account||['3829','6189'].includes(target.mask)))
+     onDeposit({cents:-t.amountCents,source:platform,mask:target.mask,date:t.date,delivery:true,savings:!account});
+    continue;
+   }
    if(!account||platformFor(t)||t.deliveryPlatform||t.userKind==='transfer'||t.providerDetail==='TRANSFER_IN_ACCOUNT_TRANSFER')continue;
    const memo=(t.merchant+' '+t.description).replace(/[_*.-]+/g,' ');
    if(/\b(refund|reversal|return|chargeback|zelle|internal transfer|transfer from|cash back)\b/i.test(memo))continue;
@@ -459,7 +496,7 @@ function register(app,{directory,calendarSnapshot,writeMatchedAmount,writeAdjust
    s.connectionId===req.body.connectionId && s.owner===owner(req) && s.binding===binding(req)));
   const active=data.sessions.filter(s=>s.expiresAt>now().getTime()&&s.phase!=='done');if(active.length>=5)throw new BankError('LINK_LIMIT','Finish or cancel your existing connection first.');
   const id=crypto.randomUUID(),state=crypto.randomBytes(24).toString('hex'),connection=req.body.connectionId?ownedConnection(data,req.body.connectionId):null;
-  const input={client_name:'BillsOS',language:'en',country_codes:['US'],user:{client_user_id:'billsos-'+owner(req)},hosted_link:{is_mobile_app:false,url_lifetime_seconds:1800,completion_redirect_uri:'https://billsos-production.up.railway.app/bank-link/complete'+(req.body.returnPlatform==='mac'?'?platform=mac':'')},...(connection?{access_token:connection.accessToken,update:{account_selection_enabled:true},account_filters:{depository:{account_subtypes:['checking']}}}:{products:['transactions'],transactions:{days_requested:365},account_filters:{depository:{account_subtypes:['checking']}}})};
+  const input={client_name:'BillsOS',language:'en',country_codes:['US'],user:{client_user_id:'billsos-'+owner(req)},hosted_link:{is_mobile_app:false,url_lifetime_seconds:1800,completion_redirect_uri:'https://billsos-production.up.railway.app/bank-link/complete'+(req.body.returnPlatform==='mac'?'?platform=mac':'')},...(connection?{access_token:connection.accessToken,update:{account_selection_enabled:true},account_filters:{depository:{account_subtypes:['checking','savings']}}}:{products:['transactions'],transactions:{days_requested:365},account_filters:{depository:{account_subtypes:['checking','savings']}}})};
   // External browser flow: Plaid handles browser OAuth; no mobile Universal Link is requested.
   const result=await call('/link/token/create',input),url=new URL(result.hosted_link_url);
   if(typeof result.link_token!=='string'||!Number.isFinite(Date.parse(result.expiration)))throw new BankError('INVALID_RESPONSE','The bank link could not be verified.');
@@ -512,7 +549,7 @@ function register(app,{directory,calendarSnapshot,writeMatchedAmount,writeAdjust
   const connection=ownedConnection(data,s.connectionId),result=await accountsFor(connection);
   // Only consented USD checking accounts are exposed to the spending ledger.
   const update={added:[],modified:[],removed:[],cursor:connection.cursor||'',updateStatus:'NOT_READY'};
-  data=ledger.applySync(data,connection,update,result.accounts,now().toISOString());const c=data.connections.find(c=>c.id===connection.id);restored(data,c);
+  data=applyBankSync(data,connection,update,result.accounts,now().toISOString());const c=data.connections.find(c=>c.id===connection.id);restored(data,c);
   data.sessions.find(x=>x.id===s.id).phase='done';const supported=result.accounts.some(a=>a.type==='depository'&&a.subtype==='checking'&&a.balances?.iso_currency_code==='USD');if(!supported){c.status='unsupported_accounts';c.lastError='No USD checking accounts were shared. Reconnect and select your everyday checking account.';}store.write(data);return {state:supported?'connected':'no_supported_accounts',overview:present(data)};
  });
  route('post','select',req=>{const data=current(req.body),account=data.accounts.find(a=>a.id===req.body.accountId&&a.authorized);if(!account)throw new BankError('NOT_FOUND','Choose an authorized checking account.');ownedConnection(data,account.connectionId);data.selectedAccountId=account.id;save(data);return present(data);});
@@ -542,7 +579,7 @@ function register(app,{directory,calendarSnapshot,writeMatchedAmount,writeAdjust
     }
    }
    const update = await collectSync(call, connection);
-   const next = ledger.applySync(data, connection, update, accounts.accounts, now().toISOString());
+   const next = applyBankSync(data, connection, update, accounts.accounts, now().toISOString());
    store.write(next);
    try{notifyDeposits(data,next,connection);}catch{console.warn('Direct deposit notification unavailable.');}
    traceActivity(next,null,update,connection);
@@ -574,7 +611,7 @@ function register(app,{directory,calendarSnapshot,writeMatchedAmount,writeAdjust
     throw new BankError('ITEM_LOGIN_REQUIRED','Reconnect your bank to check the balance.');
    }
    const result=await accountsFor(c);
-   data=ledger.applySync(data,c,{added:[],modified:[],removed:[],cursor:c.cursor,updateStatus:c.updateStatus},
+   data=applyBankSync(data,c,{added:[],modified:[],removed:[],cursor:c.cursor,updateStatus:c.updateStatus},
     result.accounts,now().toISOString());
    c=ownedConnection(data,c.id);
    restored(data,c);
@@ -727,17 +764,21 @@ function register(app,{directory,calendarSnapshot,writeMatchedAmount,writeAdjust
  function deliveryReport(data){
   const view=present(data,{period:'cycle'});
   const sources=[], deposits=[], totals=new Map();
-  for(const mask of ['3829','6189']){
-   const matches=view.accounts.filter(a=>a.authorized && a.mask===mask);
+  const savings=savingsSources(data);
+  for(const mask of new Set(['3829','6189',...savings.map(a=>a.mask)])){
+   const checking=['3829','6189'].includes(mask);
+   const name=mask==='3829'?'Everyday spending':mask==='6189'?'Bills':'Savings';
+   const matches=(checking?view.accounts.concat(savings):savings).filter(a=>a.authorized && a.mask===mask);
    const account=matches.length===1?matches[0]:null;
    const c=account && view.connections.find(c=>c.id===account.connectionId);
-   sources.push({mask,status:c?.status||(matches.length?'ambiguous':'unavailable'),syncedAt:c?.lastSyncedAt||null});
+   sources.push({mask,name,status:c?.status||(matches.length?'ambiguous':'unavailable'),syncedAt:c?.lastSyncedAt||null});
    if(!account || !c || c.status==='disconnected')continue;
-   for(const t of data.transactions){
+   for(const t of (checking?data.transactions:data.deliverySavings.transactions)){
     if(t.accountId!==account.id || t.connectionId!==c.id || t.active===false || t.amountCents>=0 || t.date>view.today)continue;
     const label=String(t.userCategory||'').trim().toLowerCase();
-    const existing=label==='delivery income' && ledger.transactionKind(t)==='income';
-    const platform=existing && platforms.includes(t.deliveryPlatform)?t.deliveryPlatform:null;
+    const automatic=automaticPlatform(t);
+    const existing=!!automatic || label==='delivery income' && ledger.transactionKind(t)==='income';
+    const platform=automatic || (existing && platforms.includes(t.deliveryPlatform)?t.deliveryPlatform:null);
     const merchant=t.merchant||t.description||'Deposit';
     const memo=merchant+' '+(t.description||'');
     const hint=platforms.slice(0,-1).find(p=>new RegExp('\\b'+p.replace(' ','\\s*')+'\\b','i').test(memo))||null;
@@ -747,11 +788,12 @@ function register(app,{directory,calendarSnapshot,writeMatchedAmount,writeAdjust
     const day=new Date(t.date+'T12:00:00Z');
     day.setUTCDate(day.getUTCDate()-day.getUTCDay());
     const week=day.toISOString().slice(0,10),month=t.date.slice(0,7);
-    deposits.push({id:t.id,mask,pending:t.pending===true,date:t.date,month,week,merchant,description:t.description,cents,state,platform,hint,skipReason});
+    deposits.push({id:t.id,mask,accountName:name,pending:t.pending===true,date:t.date,month,week,merchant,description:t.description,cents,state,platform,hint,skipReason});
     if(!existing)continue;
     for(const key of ['all',month,week]){
-     const group=totals.get(key)||{key,cents:0,pendingCents:0,count:0,byPlatform:{}};
+     const group=totals.get(key)||{key,cents:0,pendingCents:0,count:0,byPlatform:{},byAccount:{}};
      const name=platform||'Unassigned';
+     group.byAccount[mask]=(group.byAccount[mask]||0)+cents;
      group.cents+=cents;
      if(t.pending)group.pendingCents+=cents;
      group.count++;
@@ -792,7 +834,7 @@ function register(app,{directory,calendarSnapshot,writeMatchedAmount,writeAdjust
   if(![...platforms,'review','excluded'].includes(choice))throw new BankError('INVALID_INPUT','Choose a delivery platform.');
   const deposit=deliveryReport(data).deposits.find(row=>row.id===id);
   if(!deposit)throw new BankError('NOT_FOUND','This deposit changed. Check the refreshed list.');
-  const t=data.transactions.find(row=>row.id===id);
+  const t=data.transactions.find(row=>row.id===id) || data.deliverySavings?.transactions.find(row=>row.id===id);
   delete t.deliveryReview;
   if(platforms.includes(choice)){
    if(!t.deliveryPlatform && deposit.state!=='confirmed'){
@@ -926,6 +968,6 @@ function register(app,{directory,calendarSnapshot,writeMatchedAmount,writeAdjust
    delete t.beforeDelivery;
   }else delete t.deliveryIgnored;
   t.userCategory=category||null;t.userKind=kind;save(data);return present(data,req.body);});
- route('post','disconnect',async req=>{requireConfig();const data=current(req.body),c=ownedConnection(data,req.body.connectionId);await call('/item/remove',{access_token:c.accessToken});delete c.accessToken;c.disconnected=true;c.status='disconnected';data.accounts=data.accounts.map(a=>a.connectionId===c.id?{...a,authorized:false}:a);data.sessions=data.sessions.filter(s=>s.connectionId!==c.id);save(data);return present(data);});
+ route('post','disconnect',async req=>{requireConfig();const data=current(req.body),c=ownedConnection(data,req.body.connectionId);await call('/item/remove',{access_token:c.accessToken});delete c.accessToken;c.disconnected=true;for(const a of data.deliverySavings?.accounts||[])if(a.connectionId===c.id)a.authorized=false;c.status='disconnected';data.accounts=data.accounts.map(a=>a.connectionId===c.id?{...a,authorized:false}:a);data.sessions=data.sessions.filter(s=>s.connectionId!==c.id);save(data);return present(data);});
 }
 module.exports={updateMatchedAmount,adjustCalendar,comparePaidBills,register,configuration,client,collectSync,BankError};

@@ -160,11 +160,11 @@ function create(directory, env=process.env, transport, active=()=>false) {
       } catch { return res.status(503).json({error:'Could not update this device. Try again.'}); }
     });
   }
-  function deposit({cents,source,mask,date}) {
+  function deposit({cents,source,mask,date,delivery=false,savings=false}) {
     const amount=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(cents/100);
-    const account=/^\d{4}$/.test(mask) ? 'Checking •'+mask : 'Checking';
+    const account=savings?'Savings •'+mask:/^\d{4}$/.test(mask) ? 'Checking •'+mask : 'Checking';
     const payer=source.replace(/\d{5,}/g,'…').replace(/\s+/g,' ').trim().slice(0,60);
-    const alert={title:'Direct deposit posted',body:[amount,payer,account].filter(Boolean).join(' · ')};
+    const alert={title:delivery?'Delivery income posted':'Direct deposit posted',body:[amount,payer,account].filter(Boolean).join(' · ')};
     for (const d of devices) if (d.expires>Date.now())
       void deliver(d,false,{kind:'deposit',alert,date,destination:'calendar'});
   }
