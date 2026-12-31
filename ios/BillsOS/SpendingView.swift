@@ -2184,6 +2184,11 @@ struct MorningBalanceFlag: View {
         if let row {
             body["transactionID"] = row["id"].text
             body["itemID"] = item
+            if action == "resize", let id = item as? String,
+               let bill = row["alternatives"].list.first(where: { $0["id"].text == id }) {
+                body["plannedCents"] = Int(bill["cents"].number)
+                body["actualCents"] = Int(row["cents"].number)
+            }
             if let action { body["action"] = action }
             body["revision"] = Int(queue["revision"].number)
             body["calendarRevision"] = Int(queue["calendarRevision"].number)
@@ -2205,6 +2210,41 @@ struct MorningBalanceFlag: View {
 
     @State private var matchAccount = ""
 
+    private struct AmountMatch {
+        let row: JSONValue
+        let bill: JSONValue
+    }
+    @State private var amountMatch: AmountMatch?
+
+    private func amountSummary(_ selection: AmountMatch) -> String {
+        let planned = abs(Int(selection.bill["cents"].number))
+        let actual = abs(Int(selection.row["cents"].number))
+        let difference = money(abs(actual - planned)) + (actual > planned ? " higher" : " lower")
+        let title = selection.bill["name"].text + " · " + Dates.label(selection.bill["date"].text)
+        let bank = selection.row["name"].text + " · " + Dates.label(selection.row["date"].text)
+        return title + " was scheduled for " + money(planned) + ". " + bank + " posted for " + money(actual) + " (" + difference + "). Only this payment will change. Unmatching later keeps the updated amount."
+    }
+
+    @ViewBuilder private func differentAmounts(_ row: JSONValue) -> some View {
+        let bills = row["alternatives"].list
+        if !bills.isEmpty {
+            DisclosureGroup("Match a different amount") {
+                ForEach(bills.indices,id:\.self) { index in
+                    let bill = bills[index]
+                    Button {
+                        amountMatch = AmountMatch(row:row,bill:bill)
+                    } label: {
+                        VStack(alignment:.leading,spacing:4) {
+                            Text(bill["name"].text)
+                            Text(Dates.label(bill["date"].text) + " · " + money(abs(Int(bill["cents"].number))))
+                                .font(.subheadline).monospacedDigit()
+                        }.frame(maxWidth:.infinity,minHeight:44,alignment:.leading)
+                    }
+                }
+            }
+        }
+    }
+
     private func transactionRow(_ row: JSONValue) -> some View {
         let match = row["match"]
         let choices = row["choices"].list
@@ -2218,7 +2258,7 @@ struct MorningBalanceFlag: View {
                 Button(match == .null ? "Restore" : "Unmatch") { choose(row,item:"") }
             } else {
                 if choices.isEmpty {
-                    Text("No calendar item for this amount within 7 days.").font(.footnote).foregroundStyle(.secondary)
+                    Text("No exact amount within 7 days.").font(.footnote).foregroundStyle(.secondary)
                 } else {
                     ForEach(choices.indices,id:\.self) { index in
                         let option = choices[index]
@@ -2227,6 +2267,7 @@ struct MorningBalanceFlag: View {
                         }.frame(minHeight:44)
                     }
                 }
+                differentAmounts(row)
                 Button(row["cents"].number < 0 ? "Include in Other charges" : row["platform"].text.isEmpty ? "Include in Other income" : "Include in Delivery income") { proposed = row }.frame(minHeight:44)
                 Button("Ignore") { choose(row) }.frame(minHeight:44)
             }
@@ -2316,6 +2357,14 @@ struct MorningBalanceFlag: View {
             }
             .disabled(processing)
             .navigationTitle("Match transactions")
+            .confirmationDialog("Update this calendar payment?",isPresented:Binding(get:{ amountMatch != nil },set:{ if !$0 { amountMatch = nil } }),titleVisibility:.visible,presenting:amountMatch) { selection in
+                Button("Match and update calendar") {
+                    choose(selection.row,item:selection.bill["id"].text,action:"resize")
+                }
+                Button("Cancel",role:.cancel) {}
+            } message: { selection in
+                Text(amountSummary(selection))
+            }
             .confirmationDialog("Add a one-time calendar adjustment?",isPresented:Binding(get:{ proposed != nil },set:{ if !$0 { proposed = nil } }),presenting:proposed) { row in
                 Button("Add " + money(Int(row["cents"].number))) { choose(row,action:"add") }
                 Button("Cancel",role:.cancel) {}

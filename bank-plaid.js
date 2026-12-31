@@ -91,7 +91,16 @@ function adjustCalendar(data,legacy,t,name,undo=false){
   throw new BankError('STALE','Check the calendar adjustment.');
  return next;
 }
-function register(app,{directory,calendarSnapshot,writeAdjustment,onDeposit,env=process.env,store=ledger.storage(directory,()=>env.BANK_DATA_ENCRYPTION_KEY),call=client(env),now=()=>new Date()}){
+function updateMatchedAmount(data,legacy,item,cents){
+ const api=require('./mobile-api'),state=api.calendarState(data,legacy);
+ state.amountAdjustments[item.id]={amount:Math.abs(cents)/100,updatedAt:new Date().toISOString()};
+ const next=require('./bills-data-integrity').applyCalendarStatePatch(data,{baseRevision:state.revision,calendarState:state});
+ const rows=api.snapshot(next,legacy).days.flatMap(d=>d.items.filter(i=>i.id===item.id));
+ if(rows.length!==1||rows[0].date!==item.date||Math.round(rows[0].amount*100)!==cents)
+  throw new BankError('STALE','Refresh and check this calendar payment.');
+ return next;
+}
+function register(app,{directory,calendarSnapshot,writeMatchedAmount,writeAdjustment,onDeposit,env=process.env,store=ledger.storage(directory,()=>env.BANK_DATA_ENCRYPTION_KEY),call=client(env),now=()=>new Date()}){
  // One-shot verification only. Never merge the snapshot or persist its contents.
  let auditAttempts=0,auditComplete=false,auditRunning=false;
  async function compareSpending(data,connection){
@@ -313,7 +322,7 @@ function register(app,{directory,calendarSnapshot,writeAdjustment,onDeposit,env=
    t.active!==false&&age(t.date)>=0&&age(t.date)<7);
   const adjusted=t=>calendar.days.find(d=>d.date===t.date)?.items.find(i=>i.sourceId==='balance-intraday-bank-'+digest(t.id));
   const handled=new Set(calendar.days.flatMap(d=>d.reconciledIDs||[]));
-  if(input.action){
+  if(input.action && input.action!=='resize'){
    const t=bankRows.find(t=>t.id===input.transactionID&&!t.pending);
    const undo=input.action==='undo';
    if(!writeAdjustment||!t||calendar.revision!==input.calendarRevision||!['add','undo'].includes(input.action)||
@@ -333,6 +342,15 @@ function register(app,{directory,calendarSnapshot,writeAdjustment,onDeposit,env=
   const link=t=>links.find(l=>l.transactionID===t.id&&l.cents===-t.amountCents);
   const used=new Set(tx.map(t=>link(t)?.itemID).filter(Boolean));
   const fits=(t,i)=>Math.abs(age(i.date)-age(t.date))<=7&&i.cents===-t.amountCents;
+  const available=new Set(items.map(i=>i.id));
+  const seen=new Set();
+  for(const i of items){
+   if(seen.has(i.id))available.delete(i.id);
+   seen.add(i.id);
+  }
+  const editable=(t,i)=>writeMatchedAmount&&available.has(i.id)&&!used.has(i.id)&&
+   Number.isSafeInteger(t.amountCents)&&t.amountCents>0&&t.amountCents<=100000000&&
+   i.cents<0&&i.cents!==-t.amountCents&&Math.abs(age(i.date)-age(t.date))<=7;
   const spending=view.accounts.filter(a=>a.authorized&&a.mask==='3829');
   const paid=comparePaidBills(calendar,data.transactions,account,view.today,spending.length===1?spending[0]:null);
   const strong=paid.rows.filter(r=>r.status==='posted');
@@ -345,6 +363,16 @@ function register(app,{directory,calendarSnapshot,writeAdjustment,onDeposit,env=
    const value={transactionID:t.id,cents:-t.amountCents,itemID};
    if(old)Object.assign(old,value);else links.push(value);
    changed=true;
+  }
+  if(input.action==='resize'){
+   const t=recent.find(t=>t.id===input.transactionID),i=items.find(i=>i.id===input.itemID);
+   if(!t||!i||calendar.revision!==input.calendarRevision||link(t)?.itemID!==undefined&&link(t).itemID!==''||
+      !editable(t,i)||input.plannedCents!==i.cents||input.actualCents!==-t.amountCents)
+    throw new BankError('STALE','Refresh and review the payment amounts again.');
+   writeMatchedAmount(i,-t.amountCents);
+   calendar=calendarSnapshot();
+   i.cents=-t.amountCents;
+   record(t,i.id);
   }
   if(input.action==='undo')record(bankRows.find(t=>t.id===input.transactionID),'');
   if(input.transactionID&&!input.action){
@@ -371,7 +399,9 @@ function register(app,{directory,calendarSnapshot,writeAdjustment,onDeposit,env=
    const id=link(t)?.itemID,match=items.find(i=>i.id===id&&fits(t,i));
    const choices=items.filter(i=>fits(t,i)&&!used.has(i.id)).sort((a,b)=>
     Math.abs(age(a.date)-age(t.date))-Math.abs(age(b.date)-age(t.date)));
-   return {id:t.id,name:t.merchant,platform:platformFor(t),date:t.date,cents:-t.amountCents,match,skipped:id===null,choices};
+   const alternatives=match||id===null?[]:items.filter(i=>editable(t,i)).sort((a,b)=>
+    Math.abs(age(a.date)-age(t.date))-Math.abs(age(b.date)-age(t.date)));
+   return {id:t.id,name:t.merchant,platform:platformFor(t),date:t.date,cents:-t.amountCents,match,skipped:id===null,choices,alternatives};
   });
   const entry=t=>({id:t.id,name:t.merchant,date:t.date,cents:-t.amountCents});
   const added=bankRows.filter(t=>!t.pending&&adjusted(t)).map(t=>({...entry(t),name:adjusted(t).name}));
@@ -898,4 +928,4 @@ function register(app,{directory,calendarSnapshot,writeAdjustment,onDeposit,env=
   t.userCategory=category||null;t.userKind=kind;save(data);return present(data,req.body);});
  route('post','disconnect',async req=>{requireConfig();const data=current(req.body),c=ownedConnection(data,req.body.connectionId);await call('/item/remove',{access_token:c.accessToken});delete c.accessToken;c.disconnected=true;c.status='disconnected';data.accounts=data.accounts.map(a=>a.connectionId===c.id?{...a,authorized:false}:a);data.sessions=data.sessions.filter(s=>s.connectionId!==c.id);save(data);return present(data);});
 }
-module.exports={adjustCalendar,comparePaidBills,register,configuration,client,collectSync,BankError};
+module.exports={updateMatchedAmount,adjustCalendar,comparePaidBills,register,configuration,client,collectSync,BankError};

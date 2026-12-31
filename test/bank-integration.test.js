@@ -1303,3 +1303,32 @@ test('only newly posted direct deposits trigger alerts after sync',async()=>{
  assert.equal((await h.request('sync',{connectionId:connection.id})).code,200);
  assert.deepEqual(sent,[{cents:123456,source:'Acme',mask:'0000',date:'2026-12-04'}]);
 });
+
+for(const actual of [14.23,6.75])test('confirmed bill match updates just one occurrence to '+actual,async()=>{
+ const data=ledger.applySync(fixture(),connection,update([tx('card',actual),tx('refund',-4)]),[{...account,mask:'6189'}],'2026-12-04T15:00:00Z');
+ data.accounts[0].authorized=true;
+ const {snapshot}=require('../mobile-api'),{updateMatchedAmount}=require('../bank-plaid');
+ let cal={income:[],oneTimeEvents:[],bills:[{id:'card',name:'Macys',active:true,frequency:'monthly',dueDay:4,startMonth:'2026-11',amount:10}]};
+ const h=harness(link,data,{calendarSnapshot:()=>snapshot(cal),writeMatchedAmount:(...args)=>{cal=updateMatchedAmount(cal,{},...args);}});
+ const run=extra=>h.request('bill-matches',{accountId:data.accounts[0].id,...extra});
+ const {rows,revision,calendarRevision}= (await run()).value;
+ const row=rows.find(r=>r.cents<0);
+ assert.equal(rows.find(r=>r.cents>0).alternatives.length,0);
+ assert.equal(row.match,undefined);
+ const item=row.alternatives[0];
+ const body={transactionID:row.id,itemID:item.id,revision,calendarRevision,actualCents:row.cents,plannedCents:item.cents};
+ assert.notEqual((await run(body)).code,200);
+ body.action='resize';
+ assert.notEqual((await run({...body,plannedCents:-999})).code,200);
+ const before=snapshot(cal),result=await run(body);
+ assert.equal(result.code,200,JSON.stringify(result.value));
+ assert.equal(result.value.rows.find(r=>r.id===row.id).match.cents,row.cents);
+ const after=snapshot(cal);
+ const day=s=>s.days.find(d=>d.date===item.date);
+ assert.equal(Math.round((day(after).ending-day(before).ending)*100),row.cents-item.cents);
+ assert.equal(cal.bills[0].amount,10);
+ const others=s=>s.days.flatMap(d=>d.items.filter(i=>i.name==='Macys'&&i.id!==item.id));
+ assert.ok(others(before).length);
+ assert.deepEqual(others(after),others(before));
+ assert.notEqual((await run(body)).code,200);
+});

@@ -391,6 +391,10 @@ household.register(app,access);
 pushAlerts.register(app);
 require('./mobile-widget').registerOwner(app,widgetDependencies);
 require('./bank-plaid').register(app,{directory:DATA_DIR,onDeposit:pushAlerts.deposit,
+  writeMatchedAmount:(item,cents)=>{
+    const next=require('./bank-plaid').updateMatchedAmount(readBillsData(),readCheckmarks().completed,item,cents);
+    writeReadonlySnapshot(writeBillsData(next));
+  },
   writeAdjustment:(t,name,undo)=>{
     const next=require('./bank-plaid').adjustCalendar(readBillsData(),readCheckmarks().completed,t,name,undo);
     writeReadonlySnapshot(writeBillsData(next));
