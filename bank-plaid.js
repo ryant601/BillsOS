@@ -259,7 +259,10 @@ function register(app,{directory,calendarSnapshot,writeMatchedAmount,writeAdjust
   return (data.deliverySavings?.accounts||[]).filter(a=>a.authorized && /^\d{4}$/.test(a.mask) &&
    data.connections.some(c=>c.id===a.connectionId && !c.disconnected && c.environment===config().environment));
  }
- function automaticPlatform(t){
+ function automaticPlatform(t,institution){
+  // Keep historical checking reviews intact and use existing review rules
+  // outside TD or for unusually large credits.
+  if(!/^TD\b/i.test(institution)||t.date<'2026-12-31'||-t.amountCents>=200000)return null;
   if(t.deliveryIgnored||t.deliveryReview||t.userCategory||t.userKind==='transfer'||t.amountCents>=0)return null;
   if(t.date<(env.DELIVERY_REVIEW_START??'2026-12-05'))return null;
   if(/INTEREST|DIVIDEND|ACCOUNT_TRANSFER/.test(t.providerDetail||''))return null;
@@ -282,7 +285,7 @@ function register(app,{directory,calendarSnapshot,writeMatchedAmount,writeAdjust
    const targets=savings.filter(a=>a.id===t.accountId && a.connectionId===connection.id);
    const target=account||targets[0];
    if(!target)continue;
-   const platform=automaticPlatform(t)||(t.userCategory==='Delivery income' && t.deliveryPlatform);
+   const platform=automaticPlatform(t,connection.institution)||(t.userCategory==='Delivery income' && t.deliveryPlatform);
    if(platform){
     const rows=account?present(next).accounts:savings;
     if(!account && ['3829','6189'].includes(target.mask))continue;
@@ -776,7 +779,7 @@ function register(app,{directory,calendarSnapshot,writeMatchedAmount,writeAdjust
    for(const t of (checking?data.transactions:data.deliverySavings.transactions)){
     if(t.accountId!==account.id || t.connectionId!==c.id || t.active===false || t.amountCents>=0 || t.date>view.today)continue;
     const label=String(t.userCategory||'').trim().toLowerCase();
-    const automatic=automaticPlatform(t);
+    const automatic=automaticPlatform(t,account.institution);
     const existing=!!automatic || label==='delivery income' && ledger.transactionKind(t)==='income';
     const platform=automatic || (existing && platforms.includes(t.deliveryPlatform)?t.deliveryPlatform:null);
     const merchant=t.merchant||t.description||'Deposit';
