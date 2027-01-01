@@ -240,6 +240,16 @@ struct TodayHome: View {
         }
     }
 
+    private func fullDate(_ iso: String) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier:"en_US_POSIX")
+        formatter.timeZone = Dates.timeZone
+        formatter.dateFormat = "yyyy-MM-dd"
+        guard let day = formatter.date(from:iso) else { return iso }
+        formatter.dateFormat = "EEEE, MMMM d, yyyy"
+        return formatter.string(from:day)
+    }
+
     @ViewBuilder private func calendar(_ date: String) -> some View {
         if let day = store.snapshot?.days.first(where:{ $0.date == date }) {
             let bills = day.items.filter { !$0.isReconciliation && $0.amount < 0 }
@@ -248,11 +258,10 @@ struct TodayHome: View {
             let income = day.items.filter { !$0.isReconciliation && $0.amount > 0 }
             VStack(alignment:.leading,spacing:14) {
                 VStack(alignment:.leading,spacing:8) {
-                    HStack {
-                        Text("DUE TODAY").tracking(1.4)
-                        Spacer()
-                        Text(Dates.label(date))
-                    }.font(.caption.bold()).opacity(0.9)
+                    Text(fullDate(date))
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("DUE TODAY").tracking(1.4).font(.caption.bold()).opacity(0.9)
                     Text(due.reduce(0.0) { $0 - $1.amount }.dollars)
                         .font(.system(size:38,weight:.semibold,design:.rounded))
                         .monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
@@ -264,7 +273,11 @@ struct TodayHome: View {
                         ProgressView(value:Double(paid.count),total:Double(bills.count))
                             .tint(.white).accessibilityLabel("Bills marked paid")
                     }
-                }.padding(20).foregroundStyle(.white)
+                    Divider().overlay(Color.white.opacity(0.35))
+                    LabeledContent("Projected Bills balance tonight", value: day.ending.dollars)
+                        .font(.subheadline.weight(.medium)).monospacedDigit()
+                        .fixedSize(horizontal:false, vertical:true)
+                }.frame(maxWidth:.infinity, alignment:.leading).padding(20).foregroundStyle(.white)
                     .background(LinearGradient(colors:[Color(red:0.05,green:0.19,blue:0.26),Color(red:0.04,green:0.35,blue:0.31)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:22,style:.continuous))
                 if !due.isEmpty || !paid.isEmpty || !income.isEmpty {
                     Panel {
@@ -278,6 +291,21 @@ struct TodayHome: View {
                             Text("Income on the calendar").font(.headline)
                             ForEach(income) { payment in PaymentRow(payment:payment) }
                         }
+                    }
+                }
+                if let next = store.snapshot?.days.filter({ candidate in
+                    candidate.date > date && candidate.items.contains {
+                        !$0.isReconciliation && !$0.completed && $0.amount < 0
+                    }
+                }).min(by: { $0.date < $1.date }) {
+                    let open = next.items.filter { !$0.isReconciliation && !$0.completed && $0.amount < 0 }
+                    Panel {
+                        Text("Next due · " + Dates.label(next.date)).font(.headline)
+                        Text(open.reduce(0.0) { $0 - $1.amount }.dollars)
+                            .font(.title3.bold()).monospacedDigit()
+                        Text(open.prefix(2).map { $0.name }.joined(separator:", ") +
+                             (open.count > 2 ? " and \(open.count - 2) more" : ""))
+                            .font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
             }
