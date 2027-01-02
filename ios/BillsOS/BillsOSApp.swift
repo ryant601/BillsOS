@@ -247,29 +247,20 @@ struct TodayHome: View {
     }
 
     private func todayHeading(_ date: String) -> some View {
-        let title = Text("Today").font(.largeTitle.bold())
-        let stamp = Text(fullDate(date)).font(.headline.bold()).foregroundStyle(.primary)
-        return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 16) {
-                title.fixedSize()
-                stamp.fixedSize()
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                title
-                stamp.fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
+        Text(headingDate(date))
+            .font(.largeTitle.bold())
+            .foregroundStyle(.primary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
     }
 
-    private func fullDate(_ iso: String) -> String {
+    private func headingDate(_ iso: String) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier:"en_US_POSIX")
         formatter.timeZone = Dates.timeZone
         formatter.dateFormat = "yyyy-MM-dd"
         guard let day = formatter.date(from:iso) else { return iso }
-        formatter.dateFormat = "EEEE, MMMM d, yyyy"
+        formatter.dateFormat = "EEEE, MMMM d"
         return formatter.string(from:day)
     }
 
