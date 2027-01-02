@@ -248,7 +248,7 @@ struct TodayHome: View {
 
     private func todayHeading(_ date: String) -> some View {
         let title = Text("Today").font(.largeTitle.bold())
-        let stamp = Text(fullDate(date)).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+        let stamp = Text(fullDate(date)).font(.headline.bold()).foregroundStyle(.primary)
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .firstTextBaseline, spacing: 16) {
                 title.fixedSize()
