@@ -196,6 +196,7 @@ struct TodayHome: View {
                 GeometryReader { bounds in
                     ScrollView {
                         VStack(alignment:.leading,spacing:16) {
+                            todayHeading(date)
                             StatusBanner()
                             if let day = store.snapshot?.days.first(where: { $0.date == date }) {
                                 summary(day)
@@ -227,7 +228,9 @@ struct TodayHome: View {
                 .task(id:date + (owner ? "-owner" : "-limited")) { await load() }
             }
             .background(AppBackground())
-            .navigationTitle("Today")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItemGroup(placement:.billsTrailing) {
                     Button { Task { await refresh() } } label: {
@@ -241,6 +244,23 @@ struct TodayHome: View {
             .onChange(of:store.spendingSyncInProgress) { _, busy in if !busy { Task { await load() } } }
             .onChange(of:store.bankLinkRevision) { _, _ in Task { await load() } }
         }
+    }
+
+    private func todayHeading(_ date: String) -> some View {
+        let title = Text("Today").font(.largeTitle.bold())
+        let stamp = Text(fullDate(date)).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                title.fixedSize()
+                stamp.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                title
+                stamp.fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 
     private func fullDate(_ iso: String) -> String {
@@ -279,9 +299,6 @@ struct TodayHome: View {
             }
         }.min(by: { $0.date < $1.date })
         return VStack(alignment:.leading,spacing:8) {
-            Text(fullDate(day.date))
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
             Text("DUE TODAY").tracking(1.4).font(.caption.bold()).opacity(0.9)
             Text(due.reduce(0.0) { $0 - $1.amount }.dollars)
                 .font(.system(size:38,weight:.semibold,design:.rounded))
